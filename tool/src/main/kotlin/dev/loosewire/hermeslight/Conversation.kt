@@ -69,6 +69,7 @@ data class LiveReply(
     /** One-line tool/process activity. */
     val tool: String? = null,
     val streaming: Boolean = true,
+    val toolName: String? = null,
 )
 
 enum class DecisionStatus {
@@ -763,7 +764,7 @@ private fun Conversation.toolActivity(event: GatewayEvent.Tool): Conversation {
     val line = oneLine(event.name, event.detail) ?: return this
     val reply = stream ?: LiveReply(text = "")
     return copy(
-        stream = reply.copy(tool = line),
+        stream = reply.copy(tool = line, toolName = event.name),
         streamRevision = streamRevision + 1,
     )
 }
@@ -784,7 +785,7 @@ private fun Conversation.processActivity(event: GatewayEvent.Process): Conversat
     val line = detail ?: label
     val reply = stream ?: LiveReply(text = "")
     return copy(
-        stream = reply.copy(tool = line),
+        stream = reply.copy(tool = line, toolName = "process"),
         streamRevision = streamRevision + 1,
     )
 }

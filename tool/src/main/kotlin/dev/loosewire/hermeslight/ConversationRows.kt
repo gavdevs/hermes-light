@@ -65,7 +65,7 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
                 add(ThreadMessageUi("live:reasoning", ThreadMessageKind.Reasoning, reply.reasoning))
             }
             reply.tool?.let {
-                add(ThreadMessageUi("live:tool", ThreadMessageKind.Tool, body = it, title = it))
+                add(ThreadMessageUi("live:tool", ThreadMessageKind.Tool, body = it, title = it, toolName = reply.toolName))
             }
             if (reply.text.isNotBlank() || reply.streaming) {
                 add(

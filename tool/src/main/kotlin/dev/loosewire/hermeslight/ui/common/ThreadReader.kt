@@ -38,7 +38,6 @@ import dev.loosewire.hermeslight.ui.ThreadMessageUi
 import dev.loosewire.hermeslight.ui.ThreadNoticeKind
 import dev.loosewire.hermeslight.ui.ThreadNoticeUi
 import dev.loosewire.hermeslight.ui.ThreadPosition
-import dev.loosewire.hermeslight.ui.toolSummary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filter
@@ -64,6 +63,7 @@ class ThreadReader internal constructor(
     internal var onActivate: ((ThreadMessageUi) -> Unit)? = null
 
     private val expanded = mutableStateMapOf<String, Boolean>()
+    private val measuredLineCounts = mutableStateMapOf<String, Int>()
     private val timestamps = mutableStateMapOf<String, Boolean>()
     internal var onAction: (String) -> Unit = {}
 
@@ -84,7 +84,24 @@ class ThreadReader internal constructor(
         focusId = id
     }
 
-    fun isExpanded(id: String): Boolean = expanded[id] == true
+    /**
+     * The block's explicit collapse state, or null while the measured default applies. Blocks
+     * read this in composition so a user toggle survives every later measurement.
+     */
+    fun expansionOverride(id: String): Boolean? = expanded[id]
+
+    /** Records the SDK's measured line count for a block; explicit toggles are untouched. */
+    fun recordBlockLines(
+        id: String,
+        lineCount: Int,
+    ) {
+        if (lineCount <= 0 || measuredLineCounts[id] == lineCount) return
+        measuredLineCounts[id] = lineCount
+    }
+
+    /** Tool blocks always start collapsed; reasoning follows its real measured height. */
+    fun isExpanded(message: ThreadMessageUi): Boolean =
+        expanded[message.id] ?: defaultBlockExpanded(message.kind, measuredLineCounts[message.id] ?: 0)
 
     fun showsTimestamp(id: String): Boolean = timestamps[id] == true
 
@@ -149,16 +166,18 @@ class ThreadReader internal constructor(
             onAction(it)
             return true
         }
+        // A bordered tool/reasoning block is itself the control. Expansion must win over a
+        // screen-level "open this row" hook, or Home would never let the user read the block.
+        if (message.kind == ThreadMessageKind.Tool || message.kind == ThreadMessageKind.Reasoning) {
+            expanded[message.id] = !isExpanded(message)
+            return true
+        }
         val external = onActivate
         if (external != null) {
             external(message)
             return true
         }
         when (message.kind) {
-            ThreadMessageKind.Tool,
-            ThreadMessageKind.Reasoning,
-            -> expanded[message.id] = !(expanded[message.id] == true)
-
             ThreadMessageKind.Approval,
             ThreadMessageKind.Clarify,
             -> Unit
@@ -477,7 +496,8 @@ private fun ThreadMessageRow(
     modifier: Modifier = Modifier,
 ) {
     val colors = LightThemeTokens.colors
-    val expanded = reader.isExpanded(message.id)
+    val expanded = reader.isExpanded(message)
+    val expandedOverride = reader.expansionOverride(message.id)
     val showsTimestamp = reader.showsTimestamp(message.id)
     val activate: () -> Unit = {
         reader.focusOn(message.id)
@@ -491,30 +511,21 @@ private fun ThreadMessageRow(
     ) {
         when (message.kind) {
             ThreadMessageKind.Tool -> {
-                val summary = message.toolSummary()
-                LightText(
-                    text = summary,
-                    variant = LightTextVariant.Detail,
-                    color = colors.content,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                ToolBlock(
+                    message = message,
+                    expandedOverride = expandedOverride,
+                    onMeasuredLines = { reader.recordBlockLines(message.id, it) },
                 )
-                if (expanded) {
-                    ExpandedText(message)
-                    ExpandedTimestamp(message)
-                }
+                if (expanded) ExpandedTimestamp(message)
             }
 
             ThreadMessageKind.Reasoning -> {
-                LightText(
-                    text = "· reasoning",
-                    variant = LightTextVariant.Detail,
-                    color = colors.content,
+                ReasoningBlock(
+                    message = message,
+                    expandedOverride = expandedOverride,
+                    onMeasuredLines = { reader.recordBlockLines(message.id, it) },
                 )
-                if (expanded) {
-                    ExpandedText(message)
-                    ExpandedTimestamp(message)
-                }
+                if (expanded) ExpandedTimestamp(message)
             }
 
             ThreadMessageKind.Approval,
@@ -584,18 +595,6 @@ private fun ThreadMessageRow(
             )
         }
     }
-}
-
-@Composable
-private fun ExpandedText(message: ThreadMessageUi) {
-    val text = message.expandableText ?: message.body
-    if (text.isBlank()) return
-    LightText(
-        text = text,
-        variant = LightTextVariant.Detail,
-        monospace = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
 }
 
 @Composable
