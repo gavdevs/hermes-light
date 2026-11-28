@@ -106,3 +106,29 @@ nothing at all.
 - [ ] 12.6 Top bar: reduce to one 44 dp row — 32 dp back target, bot/session name at caption size, no second row; reclaim the space for the thread.
 - [ ] 12.7 Tool blocks: keep one 1 dp border, drop inner dividers, keep the caption line.
 - [ ] 12.8 Tests: icon state mapping, collapsed height constant, model selector state, top-bar height constant.
+
+## 13. Clarify arrives as a tool message with JSON — render it (device evidence, 0.3.1)
+
+Captured from the dashboard (`GET api/sessions/<id>/messages`), role `tool`, `display_kind` null:
+
+```json
+{"responses":[{"question":"You asked for three choices — here they are. Which should I pick up now?",
+  "choices_offered":["Hermes Light — next step on the phone app (dev.loosewire.hermeslight)",
+  "Hermes Mobile LP3 — audit loop or next release on hermes-mobile",
+  "Something outside the Light projects (research, planning, Isengard, admin)"],
+  "status":"unanswered","user_response":null}],"outcome":"undelivered"}
+```
+
+On the device this rendered as a framed box reading `CLARIFY` / `clarify` — no question, no options —
+and the turn ended with "The question didn't reach you". So the decision rows must be built from the
+tool message JSON, not from a decision event.
+
+Response shape (reference client): `clarify.respond {session_id, response: <label>, answer: <label>,
+clarify_id?, request_id?, question_id?}`.
+
+- [ ] 13.1 When a `tool` message's content parses as JSON with `responses[].choices_offered`, render a decision block: the `question` text, then one row per choice with the label verbatim, plus the tool caption. Never print raw JSON for these messages.
+- [ ] 13.2 Tapping a row sends `clarify.respond` with the label as both `response` and `answer` (plus ids when present), marks the block `answered` with the chosen label, and disables the other rows.
+- [ ] 13.3 `status: answered` → show the chosen label, no rows. `outcome: undelivered`/expired → rows disabled with `expired — answer on desktop`.
+- [ ] 13.4 Same treatment for an approval-shaped tool message if one exists (inspect a real approval payload first; if approvals also arrive as tool JSON, mirror this).
+- [ ] 13.5 Unit test using the exact JSON above as a fixture: three labels, question text, answered state, expired state.
+- [ ] 13.6 Apply the composer-v4 rules from group 12 to any icon used here (no emoji).
