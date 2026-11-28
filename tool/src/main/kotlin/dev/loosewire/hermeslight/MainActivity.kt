@@ -34,6 +34,7 @@ import dev.loosewire.hermeslight.ui.BotsActions
 import dev.loosewire.hermeslight.ui.BotsScreen
 import dev.loosewire.hermeslight.ui.BotsUi
 import dev.loosewire.hermeslight.ui.ComposerEditor
+import dev.loosewire.hermeslight.ui.DiagnosticsScreen
 import dev.loosewire.hermeslight.ui.HomeActions
 import dev.loosewire.hermeslight.ui.HomeScreen
 import dev.loosewire.hermeslight.ui.HomeUi
@@ -111,7 +112,9 @@ private class PositionCapture(
 private class VoiceAccessState {
     var requested = false
     var gesture = 0
-    var diagnostics by mutableStateOf<String?>(null)
+
+    /** Wheel counters plus microphone and BrightControl state, filled when Diagnostics opens. */
+    var diagnosticsDetails by mutableStateOf<String?>(null)
 }
 
 private class DestinationScreen(
@@ -174,6 +177,22 @@ private fun SimpleLightScreen<Unit>.Surface(
     appList: () -> LightAppList,
 ) {
     val state by controller.state.collectAsState()
+    val diagnosticsRevision by controller.diagnostics.revision.collectAsState()
+    val appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+    var diagnosticsOpen by remember { mutableStateOf(false) }
+    val diagnosticsEvents =
+        remember(diagnosticsRevision, diagnosticsOpen) {
+            if (diagnosticsOpen) controller.diagnostics.snapshot() else emptyList()
+        }
+    val diagnosticLines = remember(diagnosticsEvents) { diagnosticsEvents.takeLast(20).map { it.line() } }
+    val diagnosticsReport =
+        remember(diagnosticsRevision, diagnosticsOpen, state.endpoint) {
+            if (diagnosticsOpen) {
+                controller.diagnostics.report(appVersion, state.endpoint)
+            } else {
+                ""
+            }
+        }
     val back: () -> Unit = { if (route != Route.Home) goBack() }
     val setup: () -> Unit = { if (route != Route.Setup) open(controller, route, Route.Setup, voice) }
     var composing by remember(state.selectedSession, state.profileVersion) { mutableStateOf(false) }
@@ -205,7 +224,6 @@ private fun SimpleLightScreen<Unit>.Surface(
     }
     val thread =
         remember(state) { state.threadUi() }.copy(
-            wheelDiagnostics = voice.diagnostics,
             voiceLevel = voiceLevel,
             voicePartial = voicePartial,
             composerFocusRevision = composerFocusRevision,
@@ -231,6 +249,31 @@ private fun SimpleLightScreen<Unit>.Surface(
             } else {
                 controller.startVoice(onTranscript)
             }
+        }
+    }
+
+    fun openDiagnostics() {
+        voice.diagnosticsDetails = null
+        diagnosticsOpen = true
+        scope.launch {
+            val granted = hasRecordAudioPermission()
+            val installed =
+                try {
+                    if (appList().installed().any { it.packageName == "com.gios.lightcontrol" }) "yes" else "no"
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    "unavailable"
+                }
+            val counters = WheelDiagnostics.snapshot()
+            voice.diagnosticsDetails =
+                "clicks: ${counters.clicks} · turns: ${counters.turns}\n" +
+                "mic granted: ${if (granted) "yes" else "no"} · BrightControl installed: $installed" +
+                if (counters.clicks == 0) {
+                    "\nFix: BrightControl → dev.loosewire.hermeslight → Off / hands-off"
+                } else {
+                    ""
+                }
         }
     }
 
@@ -289,36 +332,25 @@ private fun SimpleLightScreen<Unit>.Surface(
                 }
             },
             onRemoveAttachment = { id -> state.selectedSession?.let { controller.removeAttachment(it, id) } },
-            onDiagnostics = diagnostics@{
-                if (voice.diagnostics != null) {
-                    voice.diagnostics = null
-                    return@diagnostics
-                }
-                scope.launch {
-                    val granted = hasRecordAudioPermission()
-                    val installed =
-                        try {
-                            if (appList().installed().any { it.packageName == "com.gios.lightcontrol" }) "yes" else "no"
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (_: Exception) {
-                            "unavailable"
-                        }
-                    val counters = WheelDiagnostics.snapshot()
-                    voice.diagnostics =
-                        "clicks: ${counters.clicks} · turns: ${counters.turns}\n" +
-                        "mic granted: ${if (granted) "yes" else "no"} · BrightControl installed: $installed" +
-                        if (counters.clicks == 0) {
-                            "\nFix: BrightControl → dev.loosewire.hermeslight → Off / hands-off"
-                        } else {
-                            ""
-                        }
-                }
-            },
+            onDiagnostics = { openDiagnostics() },
         )
     LightTheme(colors = LightThemeColors.Dark) {
         CompositionLocalProvider(LocalScreenWheel provides wheel) {
             when {
+                diagnosticsOpen ->
+                    DiagnosticsScreen(
+                        versionName = BuildConfig.VERSION_NAME,
+                        versionCode = BuildConfig.VERSION_CODE,
+                        endpointHost = diagnosticEndpointHost(state.endpoint),
+                        eventLines = diagnosticLines,
+                        eventCount = diagnosticsEvents.size,
+                        details = voice.diagnosticsDetails,
+                        sending = state.diagnosticsSending,
+                        feedback = state.diagnosticsFeedback,
+                        report = diagnosticsReport,
+                        onSend = { controller.sendDiagnostics(appVersion) },
+                        onClose = { diagnosticsOpen = false },
+                    )
                 !state.initialized -> LightText("connecting…", LightTextVariant.Detail)
                 attaching -> AttachmentSheet(threadActions.onPickAttachment) { attaching = false }
                 composing ->

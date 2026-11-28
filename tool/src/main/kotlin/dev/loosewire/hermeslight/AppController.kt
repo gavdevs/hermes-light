@@ -109,6 +109,8 @@ internal data class AppState(
     val voiceFeedback: String? = null,
     val attachmentFeedback: String? = null,
     val voiceState: Listener.State = Listener.State.Idle,
+    val diagnosticsSending: Boolean = false,
+    val diagnosticsFeedback: String? = null,
 )
 
 /** One foreground connection owner shared by the SDK screen stack. No network work in Compose. */
@@ -118,6 +120,9 @@ internal class AppController(
 ) {
     private val mutable = MutableStateFlow(AppState())
     val state = mutable.asStateFlow()
+    val diagnostics = DiagnosticsBuffer()
+    private var diagnosticsSender: DiagnosticsSender? = null
+    private var diagnosticsOwner: Pair<String, String?>? = null
 
     @Volatile
     private var profile: Profile? = null
@@ -184,6 +189,7 @@ internal class AppController(
             scope,
             object : Gateway.Listener {
                 override fun onState(state: GatewayState) {
+                    diagnostics.connection(state)
                     mutable.update { it.copy(status = connectionLabel(state)) }
                     when (state) {
                         GatewayState.Connected -> {
@@ -205,6 +211,7 @@ internal class AppController(
                 }
             },
             client,
+            diagnostics = diagnostics,
         )
 
     fun resume() {
@@ -346,6 +353,8 @@ internal class AppController(
         persist: Boolean = false,
     ) {
         val epoch = ++connectionEpoch
+        diagnosticsSender = null
+        diagnosticsOwner = null
         historyJob?.cancel()
         sessionsSearchJob?.cancel()
         history.invalidate()
@@ -485,12 +494,14 @@ internal class AppController(
         } catch (error: CancellationException) {
             if (error is kotlinx.coroutines.TimeoutCancellationException) {
                 gateway.disconnect()
+                diagnostics.error("connection")
                 mutable.update { it.copy(status = "error: dashboard unreachable — connection timed out within 25 seconds") }
             } else {
                 throw error
             }
         } catch (error: Exception) {
             gateway.disconnect()
+            diagnostics.error("connection")
             mutable.update { it.copy(status = "error: ${error.message ?: "dashboard unreachable — check address"}") }
         } finally {
             if (epoch == connectionEpoch) {
@@ -595,6 +606,7 @@ internal class AppController(
                             profile = botProfile,
                         )
                     if (epoch != connectionEpoch || revision != sessionListRevision || mutable.value.selectedBot != bot) return@launch
+                    diagnostics.page("history")
                     sessionsOffset = offset + page.sessions.size
                     mutable.update {
                         it.copy(
@@ -730,9 +742,14 @@ internal class AppController(
             update = { transform -> mutable.update(transform) },
             latest = { id ->
                 val page = api.messages(endpoint, id, profile = selectedProfile(saved))
+                diagnostics.page("transcript")
                 MessageWindow(page.messages, page.hasOlder, page.hasNewer, page.total)
             },
-            around = { id, row -> api.messagesAround(endpoint, id, row, profile = selectedProfile(saved)) },
+            around = { id, row ->
+                api.messagesAround(endpoint, id, row, profile = selectedProfile(saved)).also {
+                    diagnostics.page("transcript")
+                }
+            },
             current = { epoch == connectionEpoch && foreground },
         )
     }
@@ -861,6 +878,7 @@ internal class AppController(
     }
 
     private fun operationFailure(error: Exception) {
+        diagnostics.error("dashboard")
         mutable.update { it.copy(operationError = error.message ?: "Dashboard request failed") }
     }
 
@@ -936,6 +954,7 @@ internal class AppController(
     }
 
     fun voicePermissionDenied() {
+        diagnostics.error("voice")
         mutable.update { it.copy(voiceFeedback = "Microphone permission not granted — enable in LightOS Settings") }
     }
 
@@ -944,6 +963,7 @@ internal class AppController(
         val saved = profile
         val session = mutable.value.selectedSession
         if (saved == null || (session == null && onTranscript == null)) {
+            diagnostics.error("voice")
             mutable.update { it.copy(voiceFeedback = "transcription needs the dashboard") }
             return
         }
@@ -953,6 +973,7 @@ internal class AppController(
                 scope = scope,
                 transcribe = { pcm -> api.transcribe(endpoint, WavAudio.dataUrl(pcm)) },
                 onState = { state ->
+                    diagnostics.voice(state)
                     val line =
                         when (state) {
                             Listener.State.Idle -> null
@@ -1000,6 +1021,7 @@ internal class AppController(
         voiceTelemetry = null
         mutableVoiceLevel.value = 0f
         mutableVoicePartial.value = ""
+        diagnostics.voice(Listener.State.Idle)
         mutable.update { it.copy(voiceState = Listener.State.Idle, voiceFeedback = null) }
     }
 
@@ -1011,6 +1033,7 @@ internal class AppController(
     }
 
     fun attachmentPickerFailed(message: String) {
+        diagnostics.error("attachment")
         mutable.update { it.copy(attachmentFeedback = message) }
     }
 
@@ -1088,6 +1111,61 @@ internal class AppController(
         }
     }
 
+    fun sendDiagnostics(version: String) {
+        if (mutable.value.diagnosticsSending) return
+        val saved = profile
+        val runtime = sessionRuntime
+        if (saved == null || runtime == null || !foreground) {
+            mutable.update { it.copy(diagnosticsFeedback = "could not send") }
+            return
+        }
+        val epoch = connectionEpoch
+        val owner = saved.endpoint to saved.botProfile
+        if (diagnosticsOwner != owner) {
+            diagnosticsOwner = owner
+            diagnosticsSender = null
+        }
+        val sender =
+            diagnosticsSender ?: DiagnosticsSender(
+                find = {
+                    mutable.value.sessions
+                        .firstOrNull {
+                            it.title == DIAGNOSTICS_SESSION_TITLE && it.profile == selectedProfile(saved)
+                        }?.id
+                },
+                create = { title ->
+                    check(epoch == connectionEpoch && foreground) { "Connection changed" }
+                    val id = gateway.createSession(title, selectedProfile(saved))
+                    check(epoch == connectionEpoch && foreground) { "Connection changed" }
+                    runtime.registerCreated(id)
+                    mutable.update { it.openCreatedSession(id) }
+                    id
+                },
+                submit = { session, report ->
+                    check(epoch == connectionEpoch && foreground) { "Connection changed" }
+                    val receipt = CompletableDeferred<Boolean>()
+                    submitPrompt(session, report, emptyList()) { receipt.complete(it) }
+                    receipt.await()
+                },
+            ).also { diagnosticsSender = it }
+        val report = diagnostics.report(version, saved.endpoint)
+        mutable.update { it.copy(diagnosticsSending = true, diagnosticsFeedback = null) }
+        scope.launch {
+            var sent = false
+            try {
+                sent = sender.send(report)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                diagnostics.error("diagnostics")
+            } finally {
+                mutable.update {
+                    it.copy(diagnosticsSending = false, diagnosticsFeedback = if (sent) "sent" else "could not send")
+                }
+            }
+        }
+    }
+
     fun submit(
         session: String,
         text: String,
@@ -1104,12 +1182,16 @@ internal class AppController(
         session: String,
         text: String,
         attachments: List<ComposerAttachment>,
+        onSubmitted: (Boolean) -> Unit = {},
     ) {
-        if (text.isBlank() && attachments.isEmpty()) return
-        val saved = profile ?: return
-        val runtime = sessionRuntime ?: return
+        val saved = profile
+        val runtime = sessionRuntime
+        if ((text.isBlank() && attachments.isEmpty()) || saved == null || runtime == null) {
+            onSubmitted(false)
+            return
+        }
         val epoch = connectionEpoch
-        val needsBaseline = mutable.value.threadHasNewer
+        val needsBaseline = mutable.value.selectedSession != session || mutable.value.threadHasNewer
         val id = "phone-${++nextPromptId}"
         val baseline =
             if (needsBaseline) {
@@ -1132,6 +1214,7 @@ internal class AppController(
             }
         }
         scope.launch {
+            var accepted = false
             try {
                 val latestBaseline =
                     if (needsBaseline) {
@@ -1167,6 +1250,11 @@ internal class AppController(
                     throw GatewayRpcException("Dashboard connection changed — reconcile before resending", RpcFailureKind.CONNECTION_LOST)
                 }
                 updateConversation(session) { it.submitResult(id, result) }
+                accepted =
+                    mutable.value.conversations[session]
+                        ?.prompts
+                        ?.firstOrNull { it.id == id }
+                        ?.status != PromptStatus.FAILED
                 startQueuedCheck(session, id, runtime, saved, epoch)
             } catch (error: CancellationException) {
                 throw error
@@ -1180,6 +1268,8 @@ internal class AppController(
                 }
             } catch (error: Exception) {
                 updateConversation(session) { it.submitResult(id, null, error.message ?: "Prompt was not sent") }
+            } finally {
+                onSubmitted(accepted)
             }
         }
     }
@@ -1535,6 +1625,7 @@ internal class AppController(
     private fun storedId(session: String): String = sessionRuntime?.storedId(session) ?: session
 
     private fun receive(event: GatewayEvent) {
+        if (event is GatewayEvent.Failure) diagnostics.error("gateway")
         val session = event.sessionId?.let(::storedId)
         if (menuVisible && event is GatewayEvent.Change) {
             if (event.type == "cron.changed" || event.type == "sessions.changed") loadMenu()

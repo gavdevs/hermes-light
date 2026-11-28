@@ -235,3 +235,41 @@ Verification after the final group-7 code edit, using the requested Android/JDK 
 Coverage includes cold/idle reconnect recovery, malformed snapshot safety, navigation/strip retention,
 tool payload parsing, permission-gated actions, acknowledgement/expiry, and decision-first restoration.
 Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`; no visual or hardware acceptance is claimed.
+
+## 2026-11-28 — group 8: private diagnostics and deliberate report submission
+
+Local/development lane and SDK revision unchanged from group 7; no SDK source changes.
+
+- Diagnostics uses an in-memory, bounded last-200-event ring. It records connection changes,
+  RPC method/code/safe outcome messages, voice transitions, page loads and error categories.
+  Request parameters, credentials, transcript text, drafts and attachment contents are not retained.
+  RPC `message` is a trusted outcome category rather than arbitrary gateway prose: an error can
+  echo unrelated user text that parameter/token matching cannot reliably redact.
+- Status-line long-press opens an SDK-widget overlay, not a seventh permanent navigation screen.
+  It shows app metadata, host-only endpoint, buffer summary, existing wheel/microphone/BrightControl
+  information, and scrollable recent events. `Show` exposes the complete scrollable report without
+  pretending the SDK provides a clipboard action.
+  Metadata and event text share the wheel-scrollable viewport; long endpoint/debug lines cannot
+  push the event area off the short phone display. Show/Send and send feedback remain outside it.
+- `Send to Hermes` is explicit and single-flight. It creates or reuses a session titled
+  `Hermes Light diagnostics`, then submits the entire report as one ordinary prompt through the
+  existing resume/activity/queue/submit/receipt path. A refusal or unknown transport outcome is
+  not labelled sent and never triggers an automatic repeat. Existing session drafts remain hoisted.
+- BuildConfig version fields come from `lighttool.toml`; no second hardcoded application version.
+
+No adb/emulator, installation, live send, screenshots or LP3 visual/wheel acceptance.
+Actual device interaction remains unverified.
+No signing, publication or push. The canonical Obsidian vault remains unavailable; no vault note
+was changed.
+
+Verification after the final group-8 code edit, with the requested Android/JDK environment:
+
+```sh
+./gradlew -Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21" ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug --continue --console=plain
+```
+
+**BUILD SUCCESSFUL in 18s.** All four gates passed. Tests cover exact 200-event eviction,
+whole-buffer report shape/order, host-only endpoints, credential/token/body redaction, gateway
+success/rejection/disconnection outcomes, repeated page-load retention, and one-turn titled-session
+submission/reuse/refusal. Initial wrapping failures and the incorrect assumption that voice State
+was an enum were corrected before this run. Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`.

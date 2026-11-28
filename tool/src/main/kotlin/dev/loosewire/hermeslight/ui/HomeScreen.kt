@@ -17,6 +17,7 @@ import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
+import com.thelightphone.sdk.ui.lightTapAndLongPress
 import dev.loosewire.hermeslight.blockingDecisionFocusId
 import dev.loosewire.hermeslight.ui.common.HintLine
 import dev.loosewire.hermeslight.ui.common.StatusLine
@@ -195,7 +196,15 @@ fun HomeScreen(
                     onAttach = { actions.threadActions.onAction("attach") },
                     onRemove = actions.threadActions.onRemoveAttachment,
                 )
-                StatusLine(status = thread.status)
+                StatusLine(
+                    status = thread.status,
+                    modifier =
+                        Modifier.lightTapAndLongPress(
+                            onTap = {},
+                            onLongPress = actions.threadActions.onDiagnostics,
+                            onLongClickLabel = "Diagnostics",
+                        ),
+                )
             }
         }
     }

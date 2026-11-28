@@ -207,7 +207,6 @@ data class ThreadUi(
     val queued: Boolean = false,
     val running: Boolean = false,
     val voiceFeedback: String? = null,
-    val wheelDiagnostics: String? = null,
     val voicePhase: VoicePhase = VoicePhase.Idle,
     /** Latest microphone RMS, 0..1. Only meaningful while [voicePhase] is Listening. */
     val voiceLevel: Float = 0f,

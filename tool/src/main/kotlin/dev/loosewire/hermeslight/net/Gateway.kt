@@ -8,6 +8,7 @@
 package dev.loosewire.hermeslight.net
 
 import android.util.Log
+import dev.loosewire.hermeslight.DiagnosticsBuffer
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -154,6 +155,13 @@ private val CREDENTIAL_WORD =
     )
 private val BEARER_CREDENTIAL = Regex("""\bBearer\s+[^\s"',;}]+""", RegexOption.IGNORE_CASE)
 
+/**
+ * Long opaque strings are credentials even when no parameter name or known value identifies them.
+ * Thirty-two characters is long enough to avoid ordinary words while covering bearer, base64, and
+ * hex/API token shapes.
+ */
+private val TOKEN_LIKE = Regex("""[A-Za-z0-9_+/=-]{32,}""")
+
 private fun redactGatewayText(
     message: String,
     params: JsonObject? = null,
@@ -163,6 +171,7 @@ private fun redactGatewayText(
     val ranges = mutableListOf<IntRange>()
     CREDENTIAL_WORD.findAll(message).forEach { ranges.add(it.range) }
     BEARER_CREDENTIAL.findAll(message).forEach { ranges.add(it.range) }
+    TOKEN_LIKE.findAll(message).forEach { ranges.add(it.range) }
     if (params != null) addRequestRedactions(message, params, ranges)
     if (!credential.isNullOrEmpty()) addLiteralRedactions(message, credential, ranges)
     if (ranges.isEmpty()) return message
@@ -233,6 +242,8 @@ class Gateway(
     private val listener: Listener,
     private val client: OkHttpClient = defaultHttpClient(),
     private val config: GatewayConfig = GatewayConfig(),
+    /** Optional metadata-only ring; records every [request] outcome, never its params/result. */
+    private val diagnostics: DiagnosticsBuffer? = null,
 ) {
     interface Listener {
         fun onState(state: GatewayState)
@@ -385,6 +396,9 @@ class Gateway(
                         }
                     }
                 }
+            }.also {
+                // Diagnostics must never change the command's outcome.
+                runCatching { diagnostics?.rpc(method) }
             }
         } catch (timeout: TimeoutCancellationException) {
             // Only this call's own deadline becomes a typed outcome; an outer cancellation stays
@@ -479,6 +493,8 @@ class Gateway(
         // change the command's outcome.
         val credential = synchronized(lock) { target?.credential }
         runCatching { Log.d(LOG_TAG, rpcFailureLogLine(method, failure, params, credential)) }
+        // The ring receives only method/kind/code metadata; rpc() never copies message prose.
+        runCatching { diagnostics?.rpc(method, failure, params, credential) }
         return failure
     }
 

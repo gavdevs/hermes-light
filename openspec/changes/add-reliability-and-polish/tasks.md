@@ -55,10 +55,10 @@ Root causes: `Listener` and `DictationTake` share a hard 300 s cap (`CAPTURE_SAM
 
 ## 8. Diagnostics and "send to Hermes"
 
-- [ ] 8.1 A ring buffer (last 200 events) records: connection changes, RPC method + code + message, voice state transitions, page loads, and errors — no tokens, no message bodies.
-- [ ] 8.2 Long-press the status line opens Diagnostics: buffer summary, app version, endpoint, and two actions — `Copy` (SDK has no clipboard; instead `Show` a full-screen scrollable text) and `Send to Hermes`.
-- [ ] 8.3 `Send to Hermes` creates (or reuses) a session titled `Hermes Light diagnostics` and submits the buffer as one turn, then shows `sent`.
-- [ ] 8.4 Tests: buffer trimming, redaction (no token/secret strings), report payload shape.
+- [x] 8.1 A ring buffer (last 200 events) records: connection changes, RPC method + code + safe message category, voice state transitions, page loads, and errors — no tokens, no message bodies.
+- [x] 8.2 Long-press the status line opens Diagnostics: buffer summary, app version, host-only endpoint, the last 20 events, `Show` (full-screen scrollable report), and `Send to Hermes`.
+- [x] 8.3 `Send to Hermes` creates (or reuses) a session titled `Hermes Light diagnostics` and submits the buffer as one turn, then shows `sent` or `could not send`.
+- [x] 8.4 Tests: buffer trimming, redaction (no token/secret strings), report payload shape.
 
 ## 9. Release
 

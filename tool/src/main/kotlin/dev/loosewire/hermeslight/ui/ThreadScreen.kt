@@ -180,13 +180,12 @@ fun ThreadScreen(
                     status = state.status,
                     modifier =
                         Modifier.lightTapAndLongPress(
-                            onTap = { if (state.wheelDiagnostics != null) actions.onDiagnostics() },
+                            onTap = {},
                             onLongPress = actions.onDiagnostics,
-                            onLongClickLabel = "Wheel diagnostics",
+                            onLongClickLabel = "Diagnostics",
                         ),
                 )
                 state.voiceFeedback?.let { HintLine(it) }
-                state.wheelDiagnostics?.let { HintLine(it) }
 
                 when {
                     state.loading && state.messages.isEmpty() -> HintLine("loading transcript…")

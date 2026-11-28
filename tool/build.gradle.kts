@@ -17,6 +17,9 @@ plugins {
 
 android {
     compileSdk = rootProject.ext["compileSdk"] as Int
+    buildFeatures {
+        buildConfig = true
+    }
     signingConfigs {
         create("hermesDev") {
             storeFile =
