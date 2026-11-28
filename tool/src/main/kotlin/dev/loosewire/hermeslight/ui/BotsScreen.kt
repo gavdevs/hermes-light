@@ -113,15 +113,12 @@ fun BotsScreen(
 
     WheelScroll(
         onUp = {
-            if (focusRow > 0) focusRow--
+            focusRow = wheelRowBefore(focusRow)
         },
         onDown = {
             when {
-                focusRow < state.bots.lastIndex -> focusRow++
-                showRetry -> {
-                    focusRow = retryIndex
-                    retry()
-                }
+                focusRow < state.bots.lastIndex -> focusRow = wheelRowAfter(focusRow, state.bots.lastIndex)
+                showRetry && focusRow < retryIndex -> focusRow = retryIndex
                 else -> Unit
             }
         },

@@ -82,7 +82,9 @@ fun HomeScreen(
             if (voiceActive) {
                 if (listening) actions.threadActions.onHoldCancel()
             } else if (wheelFocus == HomeWheelFocus.Thread) {
-                if (!reader.moveUp() && thread.hasOlder) actions.threadActions.onLoadOlder()
+                if (loadsOlderOnWheelUp(reader.moveUp(), thread.hasOlder)) {
+                    actions.threadActions.onLoadOlder()
+                }
             } else {
                 focus = wheelFocus.previous(hasMessages = thread.messages.isNotEmpty())
             }
@@ -90,16 +92,14 @@ fun HomeScreen(
         onDown = {
             if (voiceActive) {
                 if (listening) actions.threadActions.onHoldCancel()
-            } else if (wheelFocus != HomeWheelFocus.Thread || !reader.moveDown()) {
-                if (wheelFocus == HomeWheelFocus.Thread && thread.hasNewer) {
-                    actions.threadActions.onLoadNewer()
-                } else {
-                    focus =
-                        wheelFocus.next(
-                            hasMessages = thread.messages.isNotEmpty(),
-                            hasStatus = state.statusStrip != null,
-                        )
-                }
+            } else if (wheelFocus == HomeWheelFocus.Thread) {
+                reader.moveDown()
+            } else {
+                focus =
+                    wheelFocus.next(
+                        hasMessages = thread.messages.isNotEmpty(),
+                        hasStatus = state.statusStrip != null,
+                    )
             }
         },
         onClick = {

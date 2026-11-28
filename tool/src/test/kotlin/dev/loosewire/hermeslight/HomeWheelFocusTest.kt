@@ -1,12 +1,46 @@
 package dev.loosewire.hermeslight
 
 import dev.loosewire.hermeslight.ui.HomeWheelFocus
+import dev.loosewire.hermeslight.ui.ThreadWheelFocus
+import dev.loosewire.hermeslight.ui.loadsOlderOnWheelUp
+import dev.loosewire.hermeslight.ui.wheelRowAfter
+import dev.loosewire.hermeslight.ui.wheelRowBefore
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class HomeWheelFocusTest {
     @Test
-    fun `empty Home rests on the composer and still reaches Send and Menu`() {
+    fun `populated Home transcript is a hard stop at both ends`() {
+        assertEquals(HomeWheelFocus.Thread, HomeWheelFocus.Thread.previous(hasMessages = true))
+        assertEquals(
+            HomeWheelFocus.Thread,
+            HomeWheelFocus.Thread.next(hasMessages = true, hasStatus = false),
+        )
+        assertEquals(
+            HomeWheelFocus.Thread,
+            HomeWheelFocus.Thread.next(hasMessages = true, hasStatus = true),
+        )
+    }
+
+    @Test
+    fun `Home keeps its other states for explicit entry`() {
+        assertEquals(HomeWheelFocus.Thread, HomeWheelFocus.Composer.previous(hasMessages = true))
+        assertEquals(HomeWheelFocus.Composer, HomeWheelFocus.Send.previous(hasMessages = true))
+        assertEquals(
+            HomeWheelFocus.Menu,
+            HomeWheelFocus.Send.next(hasMessages = true, hasStatus = false),
+        )
+        assertEquals(
+            HomeWheelFocus.Status,
+            HomeWheelFocus.Menu.next(hasMessages = true, hasStatus = true),
+        )
+        assertEquals(HomeWheelFocus.Menu, HomeWheelFocus.Status.previous(hasMessages = true))
+    }
+
+    @Test
+    fun `empty Home cycles composer Send and Menu without entering the transcript`() {
         var focus = HomeWheelFocus.Composer
         assertEquals(HomeWheelFocus.Composer, focus.previous(hasMessages = false))
         focus = focus.next(hasMessages = false, hasStatus = false)
@@ -18,7 +52,7 @@ class HomeWheelFocusTest {
     }
 
     @Test
-    fun `empty Home with attention can reach status and return to the composer`() {
+    fun `empty Home can reach a pending status and return to the composer`() {
         val status = HomeWheelFocus.Menu.next(hasMessages = false, hasStatus = true)
         assertEquals(HomeWheelFocus.Status, status)
         assertEquals(HomeWheelFocus.Menu, status.previous(hasMessages = false))
@@ -26,51 +60,80 @@ class HomeWheelFocusTest {
     }
 
     @Test
-    fun `newest end exposes composer, Send, Menu and pending status then returns to the thread`() {
-        var focus = HomeWheelFocus.Thread
-        val journey = mutableListOf(focus)
-        repeat(5) {
-            focus = focus.next(hasMessages = true, hasStatus = true)
-            journey.add(focus)
-        }
+    fun `Menu and status enter the transcript only when messages exist`() {
         assertEquals(
-            listOf(
-                HomeWheelFocus.Thread,
-                HomeWheelFocus.Composer,
-                HomeWheelFocus.Send,
-                HomeWheelFocus.Menu,
-                HomeWheelFocus.Status,
-                HomeWheelFocus.Thread,
-            ),
-            journey,
+            HomeWheelFocus.Thread,
+            HomeWheelFocus.Menu.next(hasMessages = true, hasStatus = false),
+        )
+        assertEquals(
+            HomeWheelFocus.Thread,
+            HomeWheelFocus.Status.next(hasMessages = true, hasStatus = true),
+        )
+        assertEquals(
+            HomeWheelFocus.Composer,
+            HomeWheelFocus.Menu.next(hasMessages = false, hasStatus = false),
         )
     }
 
     @Test
-    fun `oldest thread boundary stays in the thread regardless of further up turns`() {
-        var focus = HomeWheelFocus.Thread
-        repeat(10) { focus = focus.previous(hasMessages = true) }
-        assertEquals(HomeWheelFocus.Thread, focus)
+    fun `Thread screen transcript is a hard stop at both ends`() {
+        assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Thread.previous(hasMessages = true))
+        assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Thread.next(hasMessages = true))
+        assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Thread.previous(hasMessages = false))
+        assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Thread.next(hasMessages = false))
     }
 
     @Test
-    fun `reverse traversal returns to the newest thread without crossing its oldest end`() {
-        var focus = HomeWheelFocus.Status
-        focus = focus.previous(hasMessages = true)
-        assertEquals(HomeWheelFocus.Menu, focus)
-        focus = focus.previous(hasMessages = true)
-        assertEquals(HomeWheelFocus.Send, focus)
-        focus = focus.previous(hasMessages = true)
-        assertEquals(HomeWheelFocus.Composer, focus)
-        focus = focus.previous(hasMessages = true)
-        assertEquals(HomeWheelFocus.Thread, focus)
-        assertEquals(HomeWheelFocus.Thread, focus.previous(hasMessages = true))
+    fun `Thread screen cycle enters the transcript only when messages exist`() {
+        assertEquals(ThreadWheelFocus.Composer, ThreadWheelFocus.Send.previous(hasMessages = true))
+        assertEquals(ThreadWheelFocus.Composer, ThreadWheelFocus.Composer.previous(hasMessages = false))
+        assertEquals(ThreadWheelFocus.Send, ThreadWheelFocus.Composer.next(hasMessages = false))
+        assertEquals(
+            ThreadWheelFocus.Composer,
+            ThreadWheelFocus.Send.next(hasMessages = false),
+        )
+        assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Composer.previous(hasMessages = true))
+        assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Send.next(hasMessages = true))
     }
 
     @Test
-    fun `idle skips status and the Menu can still reach status on an active Home`() {
-        assertEquals(HomeWheelFocus.Thread, HomeWheelFocus.Menu.next(hasMessages = true, hasStatus = false))
-        assertEquals(HomeWheelFocus.Composer, HomeWheelFocus.Thread.next(hasMessages = true, hasStatus = false))
-        assertEquals(HomeWheelFocus.Status, HomeWheelFocus.Menu.next(hasMessages = false, hasStatus = true))
+    fun `older paging needs the oldest end and the server flag`() {
+        assertTrue(loadsOlderOnWheelUp(moveHandled = false, hasOlder = true))
+        assertFalse(loadsOlderOnWheelUp(moveHandled = false, hasOlder = false))
+        assertFalse(loadsOlderOnWheelUp(moveHandled = true, hasOlder = true))
+        assertFalse(loadsOlderOnWheelUp(moveHandled = true, hasOlder = false))
+    }
+
+    @Test
+    fun `row focus stops at the first row instead of wrapping`() {
+        assertEquals(0, wheelRowBefore(row = 0, firstRow = 0))
+        assertEquals(-2, wheelRowBefore(row = -2, firstRow = -2))
+        assertEquals(2, wheelRowBefore(row = 3, firstRow = 0))
+        assertEquals(-1, wheelRowBefore(row = 0, firstRow = -2))
+    }
+
+    @Test
+    fun `row focus stops at the last row instead of wrapping`() {
+        assertEquals(5, wheelRowAfter(row = 5, lastRow = 5))
+        assertEquals(2, wheelRowAfter(row = 1, lastRow = 5))
+        assertEquals(7, wheelRowAfter(row = 7, lastRow = 7))
+    }
+
+    @Test
+    fun `Sessions rows stop between Search and the Bots footer`() {
+        val firstRow = -2
+        val lastRow = 7
+        assertEquals(firstRow, wheelRowBefore(firstRow, firstRow))
+        assertEquals(-1, wheelRowAfter(firstRow, lastRow))
+        assertEquals(lastRow, wheelRowAfter(lastRow, lastRow))
+    }
+
+    @Test
+    fun `Menu and Bots rows stop at their own ends`() {
+        assertEquals(0, wheelRowBefore(0))
+        assertEquals(0, wheelRowBefore(0, firstRow = 0))
+        assertEquals(5, wheelRowAfter(5, lastRow = 5))
+        assertEquals(6, wheelRowAfter(5, lastRow = 6))
+        assertEquals(6, wheelRowAfter(6, lastRow = 6))
     }
 }

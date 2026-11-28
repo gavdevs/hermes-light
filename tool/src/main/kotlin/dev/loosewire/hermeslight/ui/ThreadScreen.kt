@@ -27,34 +27,12 @@ import dev.loosewire.hermeslight.ui.common.ThreadView
 import dev.loosewire.hermeslight.ui.common.WheelScroll
 import dev.loosewire.hermeslight.ui.common.rememberThreadReader
 
-/** Thread focus order: transcript, composer, its Send action, back to the transcript. */
-private enum class ThreadWheelFocus {
-    Thread,
-    Composer,
-    Send,
-    ;
-
-    fun previous(): ThreadWheelFocus =
-        when (this) {
-            Thread -> Thread
-            Composer -> Thread
-            Send -> Composer
-        }
-
-    fun next(): ThreadWheelFocus =
-        when (this) {
-            Thread -> Composer
-            Composer -> Send
-            Send -> Thread
-        }
-}
-
 /**
  * A full session transcript with explicit prompt and blocking-decision actions.
  *
- * Wheel-up at the oldest loaded row asks for an older window; wheel-down at the newest loaded
- * row asks for a newer window when a restored position left history on both sides. A failed
- * window load leaves the same boundary usable, so the next turn retries honestly.
+ * Wheel-up at the oldest loaded row asks for an older window only while more exist; wheel-down
+ * at the newest loaded row is a hard stop. A failed older load leaves the same boundary usable,
+ * so the next up-turn retries honestly.
  *
  * A live voice take replaces the transcript and composer with the listening panel while keeping
  * the same [WheelScroll] binding, so release and turn-to-cancel are never lost mid-gesture.
@@ -117,21 +95,17 @@ fun ThreadScreen(
             when {
                 voiceActive -> if (listening) actions.onHoldCancel()
                 focus == ThreadWheelFocus.Thread ->
-                    if (!reader.moveUp() && state.hasOlder) {
+                    if (loadsOlderOnWheelUp(reader.moveUp(), state.hasOlder)) {
                         actions.onLoadOlder()
                     }
-                else -> focus = focus.previous()
+                else -> focus = focus.previous(hasMessages = state.messages.isNotEmpty())
             }
         },
         onDown = {
             when {
                 voiceActive -> if (listening) actions.onHoldCancel()
-                focus == ThreadWheelFocus.Thread -> {
-                    if (!reader.moveDown()) {
-                        if (state.hasNewer) actions.onLoadNewer() else focus = ThreadWheelFocus.Composer
-                    }
-                }
-                else -> focus = focus.next()
+                focus == ThreadWheelFocus.Thread -> reader.moveDown()
+                else -> focus = focus.next(hasMessages = state.messages.isNotEmpty())
             }
         },
         onClick = {
@@ -143,7 +117,9 @@ fun ThreadScreen(
                             action != null -> reader.activate()
                             state.running -> actions.onAction("stop")
                             state.composer.isNotBlank() -> actions.onSubmit(state.composer)
-                            else -> reader.activate()
+                            reader.focusedMessage()?.kind == ThreadMessageKind.Tool ||
+                                reader.focusedMessage()?.kind == ThreadMessageKind.Reasoning -> reader.activate()
+                            else -> actions.onAction("compose")
                         }
                     }
                     ThreadWheelFocus.Composer -> actions.onAction("compose")
@@ -199,7 +175,6 @@ fun ThreadScreen(
                     state.loading && state.messages.isEmpty() -> HintLine("loading transcript…")
                     state.loadingOlder -> HintLine("loading older…")
                     error != null -> HintLine(error)
-                    state.hasNewer -> HintLine("turn down for newer messages")
                 }
                 if (state.loadingOlder && error != null) {
                     HintLine("older load failed — turn at the top to retry")

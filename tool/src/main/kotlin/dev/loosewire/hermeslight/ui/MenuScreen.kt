@@ -103,8 +103,8 @@ fun MenuScreen(
         }
 
     WheelScroll(
-        onUp = { if (focusRow > 0) focusRow-- },
-        onDown = { if (focusRow < lastRow) focusRow++ },
+        onUp = { focusRow = wheelRowBefore(focusRow) },
+        onDown = { focusRow = wheelRowAfter(focusRow, lastRow) },
         onClick = {
             when {
                 focusRow == 0 -> actions.onHistory()

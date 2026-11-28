@@ -169,16 +169,15 @@ fun SessionsScreen(
 
     WheelScroll(
         onUp = {
-            if (focusRow > -2) moveFocus(focusRow - 1)
+            moveFocus(wheelRowBefore(focusRow, firstRow = -2))
         },
         onDown = {
             val lastSession = state.sessions.lastIndex
             when {
-                focusRow < lastSession -> moveFocus(focusRow + 1)
-                focusRow == lastSession -> {
-                    if (state.hasMore) requestPage() else moveFocus(footerIndex)
-                }
-                else -> requestPage()
+                focusRow < lastSession -> moveFocus(wheelRowAfter(focusRow, lastSession))
+                focusRow == lastSession ->
+                    if (state.hasMore) requestPage() else moveFocus(wheelRowAfter(focusRow, footerIndex))
+                else -> Unit
             }
         },
         onClick = {

@@ -23,9 +23,9 @@ Root causes: `Listener` and `DictationTake` share a hard 300 s cap (`CAPTURE_SAM
 
 ## 3. Wheel stops at the ends
 
-- [ ] 3.1 At the bottom of a thread, a down-turn does nothing (no focus jump to the composer, no wrap, no reload); at the top, an up-turn loads older only while `hasOlder`, then nothing.
-- [ ] 3.2 The same rule on Sessions, Menu and Bots: ends are ends.
-- [ ] 3.3 Tests for the focus machine: no transition out of the thread at either end.
+- [x] 3.1 At the bottom of a thread, a down-turn does nothing (no focus jump to the composer, no wrap, no reload); at the top, an up-turn loads older only while `hasOlder`, then nothing.
+- [x] 3.2 The same rule on Sessions, Menu and Bots: ends are ends.
+- [x] 3.3 Tests for the focus machine: no transition out of the thread at either end.
 
 ## 4. Bots: the real roster, no "June"
 
