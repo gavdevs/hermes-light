@@ -218,6 +218,159 @@ class GatewayEventParserTest {
             event("approval.request", """{"smart_denied":true,"allow_all":true}""")
                 as GatewayEvent.ApprovalRequested
         assertFalse(smartDenied.allowAll)
+
+        val contradictoryChoices = """["once","always","deny"]"""
+        val allowAllFalse =
+            event("approval.request", """{"choices":$contradictoryChoices,"allow_all":false}""")
+                as GatewayEvent.ApprovalRequested
+        assertFalse(allowAllFalse.allowAll)
+        assertEquals(listOf("once", "deny"), allowAllFalse.choices)
+
+        val allFalse =
+            event("approval.request", """{"choices":$contradictoryChoices,"all":false}""")
+                as GatewayEvent.ApprovalRequested
+        assertFalse(allFalse.allowAll)
+        assertEquals(listOf("once", "deny"), allFalse.choices)
+
+        val permanentFalse =
+            event("approval.request", """{"choices":$contradictoryChoices,"allow_permanent":false}""")
+                as GatewayEvent.ApprovalRequested
+        assertFalse(permanentFalse.allowAll)
+        assertEquals(listOf("once", "deny"), permanentFalse.choices)
+
+        val positiveAliasWins =
+            event("approval.request", """{"allow_all":false,"allow_permanent":true}""")
+                as GatewayEvent.ApprovalRequested
+        assertTrue(positiveAliasWins.allowAll)
+    }
+
+    @Test
+    fun `approval and clarify requests accept a direct params body`() {
+        val approval =
+            GatewayEventParser.parse(
+                """
+                {"jsonrpc":"2.0","method":"event","params":{
+                  "type":"approval.request",
+                  "session_id":"s1",
+                  "request_id":"req-direct",
+                  "description":"Run it?",
+                  "choices":["once","deny"]
+                }}
+                """.trimIndent(),
+            ) as ParsedFrame.Event
+        val requested = approval.event as GatewayEvent.ApprovalRequested
+        assertEquals("req-direct", requested.requestId)
+        assertEquals("Run it?", requested.description)
+        assertEquals(listOf("once", "deny"), requested.choices)
+        assertEquals("s1", requested.sessionId)
+
+        val clarify =
+            GatewayEventParser.parse(
+                """
+                {"jsonrpc":"2.0","method":"event","params":{
+                  "type":"clarify.request",
+                  "session_id":"s1",
+                  "clarify_id":"cl-direct",
+                  "question":"Which environment?",
+                  "choices":["staging","production"],
+                  "multi_select":false,
+                  "tool_name":"terminal",
+                  "host":"deploy.example"
+                }}
+                """.trimIndent(),
+            ) as ParsedFrame.Event
+        val question = clarify.event as GatewayEvent.ClarifyRequested
+        assertEquals("cl-direct", question.clarifyId)
+        assertEquals("Which environment?", question.text)
+        assertEquals(listOf("staging", "production"), question.options)
+        assertEquals("terminal", question.toolName)
+        assertEquals("deploy.example", question.host)
+        assertEquals("s1", question.sessionId)
+
+        val legacyId =
+            (
+                GatewayEventParser.parse(
+                    """
+                    {"jsonrpc":"2.0","method":"event","params":{
+                      "type":"clarify.request",
+                      "stored_session_id":"stored/1",
+                      "request_id":"cl-legacy",
+                      "question_id":"q9",
+                      "question":"Pick",
+                      "options":["x"]
+                    }}
+                    """.trimIndent(),
+                ) as ParsedFrame.Event
+            ).event as GatewayEvent.ClarifyRequested
+        assertEquals("stored/1", legacyId.sessionId)
+        assertEquals("q9", legacyId.questionId)
+        assertEquals(listOf("x"), legacyId.options)
+
+        val runtimeWins =
+            (
+                GatewayEventParser.parse(
+                    """
+                    {"jsonrpc":"2.0","method":"event","params":{
+                      "type":"clarify.request",
+                      "session_id":"runtime/1",
+                      "stored_session_id":"stored/1",
+                      "request_id":"cl-runtime",
+                      "question":"Pick"
+                    }}
+                    """.trimIndent(),
+                ) as ParsedFrame.Event
+            ).event as GatewayEvent.ClarifyRequested
+        assertEquals("runtime/1", runtimeWins.sessionId)
+
+        val partiallyWrapped =
+            (
+                GatewayEventParser.parse(
+                    """
+                    {"jsonrpc":"2.0","method":"event","params":{
+                      "type":"clarify.request",
+                      "session_id":"s1",
+                      "payload":{},
+                      "request_id":"cl-partial",
+                      "question":"Pick",
+                      "options":["x"]
+                    }}
+                    """.trimIndent(),
+                ) as ParsedFrame.Event
+            ).event as GatewayEvent.ClarifyRequested
+        assertEquals("cl-partial", partiallyWrapped.clarifyId)
+        assertEquals("Pick", partiallyWrapped.text)
+        assertEquals(listOf("x"), partiallyWrapped.options)
+    }
+
+    @Test
+    fun `approval pending carries a recovered prompt but keeps bare refreshes`() {
+        val bare = event("approval.pending") as GatewayEvent.ApprovalPending
+        assertEquals("s1", bare.sessionId)
+        assertTrue(
+            event(
+                "approval.pending",
+                """{"request_id":null,"description":null,"choices":[]}""",
+            ) is GatewayEvent.ApprovalPending,
+        )
+
+        val recovered =
+            event(
+                "approval.pending",
+                """
+                {
+                  "request_id":"req-recovered",
+                  "tool_name":"terminal",
+                  "host":"example.com",
+                  "description":"Resume the command?",
+                  "choices":["once","deny"]
+                }
+                """.trimIndent(),
+            ) as? GatewayEvent.ApprovalRequested ?: error("expected recovered approval")
+        assertEquals("req-recovered", recovered.requestId)
+        assertEquals("terminal", recovered.toolName)
+        assertEquals("example.com", recovered.host)
+        assertEquals(listOf("once", "deny"), recovered.choices)
+        assertEquals("s1", recovered.sessionId)
     }
 
     @Test
@@ -273,7 +426,7 @@ class GatewayEventParserTest {
         assertEquals("p-9", canonical.promptId)
         assertEquals("p-9", canonical.clarifyId)
         assertEquals(7, canonical.executionGeneration)
-        assertEquals(mapOf("q1" to "a"), canonical.lockedAnswers)
+        assertEquals(mapOf("q1" to "a", "q2" to ""), canonical.lockedAnswers)
 
         assertEquals(
             GatewayEvent.ClarifyExpired("cl-3", false, "s1"),
@@ -374,7 +527,8 @@ class GatewayEventParserTest {
         assertEquals("s1", request.params["session_id"].toString().trim('"'))
         val projected = request.event as? GatewayEvent.ApprovalRequested ?: error("expected approval projection")
         assertEquals("s1", projected.sessionId)
-        assertNull(projected.requestId)
+        // The JSON-RPC request id is the prompt identity when the params omit one.
+        assertEquals("srv-1", projected.requestId)
 
         val unhandled =
             GatewayEventParser.parse(
@@ -393,7 +547,9 @@ class GatewayEventParserTest {
                 """.trimIndent(),
             ) as ParsedFrame.ServerRequest
         val clarify = canonicalClarify.event as? GatewayEvent.ClarifyRequested ?: error("expected clarify projection")
+        assertEquals("srv-3", clarify.clarifyId)
         assertEquals("q1", clarify.questionId)
+        assertEquals(listOf("a"), clarify.options)
         assertEquals(mapOf("q1" to "a"), clarify.lockedAnswers)
 
         val canonicalApproval =
@@ -409,6 +565,15 @@ class GatewayEventParserTest {
         val approval = canonicalApproval.event as? GatewayEvent.ApprovalRequested ?: error("expected approval projection")
         assertEquals("req-9", approval.requestId)
         assertFalse(approval.allowAll)
+
+        val settled =
+            GatewayEventParser.parse(
+                """{"jsonrpc":"2.0","id":"srv-5","method":"clarify.settled","params":{"session_id":"s1"}}""",
+            ) as ParsedFrame.ServerRequest
+        assertEquals(
+            GatewayEvent.ClarifyExpired("srv-5", true, "s1"),
+            settled.event,
+        )
     }
 
     @Test

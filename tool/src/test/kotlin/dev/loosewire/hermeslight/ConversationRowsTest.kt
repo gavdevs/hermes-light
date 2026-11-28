@@ -1,13 +1,21 @@
 package dev.loosewire.hermeslight
 
+import androidx.compose.foundation.lazy.LazyListState
 import dev.loosewire.hermeslight.net.ApprovalKind
 import dev.loosewire.hermeslight.net.GatewayEvent
+import dev.loosewire.hermeslight.net.GatewayEventParser
+import dev.loosewire.hermeslight.net.ParsedFrame
+import dev.loosewire.hermeslight.net.hermesJson
 import dev.loosewire.hermeslight.ui.ThreadMessageKind
 import dev.loosewire.hermeslight.ui.ThreadMessageUi
 import dev.loosewire.hermeslight.ui.ThreadPosition
+import dev.loosewire.hermeslight.ui.common.ThreadReader
 import dev.loosewire.hermeslight.ui.common.threadRestoreTarget
+import dev.loosewire.hermeslight.ui.readerRows
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -40,29 +48,34 @@ class ConversationRowsTest {
     )
 
     @Test
-    fun `approval actions start on Yes and never invent Always`() {
+    fun `approval keeps one request message through sending acknowledgement and settlement`() {
         val conversation = Conversation().reduce(approval(listOf("once", "deny")))
-        val actions = conversation.liveRows().filter { it.action?.startsWith("approval:") == true }
-        assertEquals(listOf("Yes", "No"), actions.map { it.body })
-        assertEquals("approval:request:with:colons:once", actions.first().action)
+        val message = conversation.liveRows().single()
+        assertEquals(listOf("Yes", "No"), message.actions.map { it.label })
+        assertEquals("approval:request:with:colons:once", message.actions.first().action)
         val sending = conversation.markApprovalSending("request:with:colons", "once")
-        assertTrue(sending.liveRows().none { it.action?.startsWith("approval:") == true })
-        assertTrue(sending.liveRows().any { it.body == "sending…" })
+        assertTrue(
+            sending
+                .liveRows()
+                .single()
+                .actions
+                .isEmpty(),
+        )
+        assertEquals("sending…", sending.liveRows().single().body)
         val acknowledged = sending.reduce(GatewayEvent.ApprovalReceived("request:with:colons", "a"))
-        val acknowledgedRows = acknowledged.liveRows()
-        assertTrue(acknowledgedRows.none { it.body == "sending…" })
-        assertTrue(acknowledgedRows.any { it.body == "acknowledged — awaiting gateway" })
-        // Display acknowledgement is not settlement: no answer rows and no settled claim.
-        assertTrue(acknowledgedRows.none { it.action?.startsWith("approval:") == true })
-        assertTrue(acknowledgedRows.none { it.body == "approval settled" })
-        assertNull(acknowledgedRows.blockingDecisionFocusId())
-        val settled = acknowledged.settleApprovalResponse("request:with:colons")
-        assertTrue(settled.liveRows().any { it.body == "approval settled" })
+        val acknowledgedMessage = acknowledged.liveRows().single()
+        assertEquals("acknowledged — awaiting gateway", acknowledgedMessage.body)
+        assertTrue(acknowledgedMessage.actions.isEmpty())
+        assertNull(acknowledged.liveRows().blockingDecisionFocusId())
+        val settled = acknowledged.settleApprovalResponse("request:with:colons").liveRows().single()
+        assertEquals(message.id, settled.id)
+        assertEquals("approval settled — Yes", settled.body)
+        assertTrue(settled.actions.isEmpty())
         val expired =
             acknowledged.reduce(
-                GatewayEvent.ApprovalCancelled("a", reason = "interrupted", requestIds = listOf("request:with:colons")),
+                GatewayEvent.ApprovalCancelled("a", requestIds = listOf("request:with:colons")),
             )
-        assertTrue(expired.liveRows().any { it.body == "expired — answer on desktop" })
+        assertEquals("expired — answer on desktop", expired.liveRows().single().body)
     }
 
     @Test
@@ -79,12 +92,10 @@ class ConversationRowsTest {
                         allowAll = true,
                     ),
                 ).liveRows()
-        assertTrue(allowed.any { it.body == "Run formatter?" })
-        val context = allowed.single { it.id == "approval:request:with:colons:origin" }.body
-        assertEquals("tool: terminal · path: /work · command: write report · risk: writes files", context)
-        val choices = allowed.filter { it.action?.startsWith("approval:") == true }
-        assertEquals(listOf("Yes", "No", "Always"), choices.map { it.body })
-        assertTrue(allowed.none { it.body == "Session" })
+                .single()
+        assertEquals("Run formatter?", allowed.body)
+        assertEquals("tool: terminal · path: /work · command: write report · risk: writes files", allowed.origin)
+        assertEquals(listOf("Yes", "No", "Always"), allowed.actions.map { it.label })
 
         val unpermitted =
             Conversation()
@@ -95,40 +106,159 @@ class ConversationRowsTest {
                         host = "example.com",
                     ),
                 ).liveRows()
-        assertEquals(
-            listOf("Yes", "No"),
-            unpermitted.filter { it.action?.startsWith("approval:") == true }.map { it.body },
-        )
-        assertTrue(unpermitted.any { it.id == "approval:request:with:colons:origin" && it.body.contains("site: example.com") })
+                .single()
+        assertEquals(listOf("Yes", "No"), unpermitted.actions.map { it.label })
+        assertTrue(unpermitted.origin.orEmpty().contains("site: example.com"))
     }
 
     @Test
-    fun `blocking focus starts on Yes then the first clarify option`() {
-        val approvalRows = Conversation().reduce(approval(listOf("once", "deny"))).liveRows()
-        assertEquals("approval:request:with:colons:once", approvalRows.blockingDecisionFocusId())
+    fun `clarify request and replay produce one message with every option action`() {
+        val request = clarifyRequest()
+        val state = reduceGatewayEvent(reduceGatewayEvent(AppState(selectedSession = "a"), request), request)
+        val message = state.threadUi().messages.single()
+        assertEquals("clarify:c1", message.id)
+        assertEquals("Which?", message.body)
+        assertEquals(listOf("Alpha", "Beta", "Gamma"), message.actions.map { it.label })
+        assertEquals(
+            listOf("clarify:c1:q1:0", "clarify:c1:q1:1", "clarify:c1:q1:2"),
+            message.actions.map { it.action },
+        )
+        assertEquals("tool: clarify · site: example.com", message.origin)
+        val refreshed = reduceGatewayEvent(state, request.copy(options = listOf("Delta", "Epsilon")))
+        assertEquals(
+            listOf("Delta", "Epsilon"),
+            refreshed
+                .threadUi()
+                .messages
+                .single()
+                .actions
+                .map { it.label },
+        )
+    }
 
-        val clarify =
-            GatewayEvent.ClarifyRequested(
-                clarifyId = "c1",
-                questionId = "q1",
-                text = "Which?",
-                options = listOf("Alpha", "Beta"),
-                multiSelect = false,
-                questions = emptyList(),
-                sessionId = "a",
+    @Test
+    fun `late clarify arrival takes wheel selection and click answers the focused option`() {
+        var conversation = Conversation()
+        val earlier = ThreadMessageUi("earlier", ThreadMessageKind.Assistant, body = "previous reply")
+        val reader = ThreadReader(LazyListState(), CoroutineScope(EmptyCoroutineContext), mutableMapOf())
+        reader.messages = listOf(earlier)
+        reader.focusOn(earlier.id)
+        var action: String? = null
+        reader.onAction = { action = it }
+        conversation = conversation.reduce(clarifyRequest())
+        val messages = listOf(earlier) + conversation.liveRows()
+        val target = messages.blockingDecisionFocusId()!!
+        reader.messages = messages.readerRows()
+        assertEquals(2, reader.focusDecision(target))
+        assertEquals("Alpha", reader.focusedMessage()?.body)
+        assertNull(action) // Arrival and focus never auto-answer.
+        assertTrue(reader.activate())
+        assertEquals("clarify:c1:q1:0", action)
+        val selected = conversation.clarifications.single().toggleChoice("q1", reader.focusedMessage()!!.body)
+        val call = selected.responseCalls().single()
+        assertEquals("clarify.respond", call.method)
+        assertEquals("c1", call.params["request_id"]?.toString()?.trim('"'))
+        assertEquals("Alpha", call.params["answer"]?.toString()?.trim('"'))
+        val sending = conversation.copy(clarifications = listOf(selected)).markClarifySending("c1")
+        reader.messages = sending.liveRows().readerRows()
+        assertNull(reader.focusDecision(target))
+        assertEquals("sending…", reader.focusedMessage()?.body)
+        assertNull(sending.liveRows().blockingDecisionFocusId())
+        val settled = sending.reduce(GatewayEvent.ClarifyExpired("c1", true, "a")).liveRows().single()
+        assertEquals("clarification settled — Alpha", settled.body)
+        assertTrue(settled.actions.isEmpty())
+    }
+
+    @Test
+    fun `approval arrival selects Yes without sending until the wheel click`() {
+        val messages = Conversation().reduce(approval(listOf("once", "always", "deny"))).liveRows()
+        val reader = ThreadReader(LazyListState(), CoroutineScope(EmptyCoroutineContext), mutableMapOf())
+        reader.messages = messages.readerRows()
+        var action: String? = null
+        reader.onAction = { action = it }
+        val target = messages.blockingDecisionFocusId()!!
+        assertEquals(1, reader.focusDecision(target))
+        assertEquals("Yes", reader.focusedMessage()?.body)
+        assertNull(action)
+        assertTrue(reader.activate())
+        assertEquals("approval:request:with:colons:once", action)
+        assertEquals(listOf("Yes", "No"), reader.messages.filter { it.action != null }.map { it.body })
+    }
+
+    private fun clarifyRequest(): GatewayEvent.ClarifyRequested {
+        val raw =
+            """{"method":"clarify.request","params":{"session_id":"a","request_id":"c1","qid":"q1",
+                "question":"Which?","options":["Alpha","Beta","Gamma"],"tool_name":"clarify","host":"example.com"}}"""
+        return (GatewayEventParser.parse(raw) as ParsedFrame.Event).event as GatewayEvent.ClarifyRequested
+    }
+
+    @Test
+    fun `cold resume recovers each supported clarify snapshot without duplicate messages`() {
+        val payloads =
+            listOf(
+                """{"pending_clarify":{"request_id":"c1","question":"Which?","options":["Alpha","Beta"]}}""",
+                """{"open_requests":[{"id":"c1","method":"clarify","params":{"session_id":"runtime",
+                    "questions":[{"qid":"q1","question":"Which?","choices":["Alpha","Beta"]}]}}]}""",
+                """{"prompts":[{"kind":"clarify","prompt_id":"c1","execution_generation":7,
+                    "question":"Which?","choices":["Alpha","Beta"]}]}""",
             )
-        val clarifyRows = Conversation().reduce(clarify).liveRows()
-        assertEquals("clarify:c1:q1:0", clarifyRows.blockingDecisionFocusId())
+        for (payload in payloads) {
+            val requests =
+                GatewayEventParser.recoveredClarifications(
+                    hermesJson.parseToJsonElement(payload) as kotlinx.serialization.json.JsonObject,
+                    "runtime",
+                )
+            val request = requests.single()
+            var state = AppState(selectedSession = "stored")
+            repeat(2) { state = reduceGatewayEvent(state, request, "stored") }
+            val message = state.threadUi().messages.single()
+            assertEquals("Which?", message.body)
+            assertEquals(listOf("Alpha", "Beta"), message.actions.map { it.label })
+            assertEquals("stored", state.statusStripUi()?.sessionId)
+        }
+    }
 
-        val settled = Conversation().reduce(clarify).reduce(GatewayEvent.ClarifyExpired("c1", true, "a"))
-        assertNull(settled.liveRows().blockingDecisionFocusId())
+    @Test
+    fun `replayed skipped and locked questions never offer answers again`() {
+        fun replay(answers: String): GatewayEvent.ClarifyRequested {
+            val raw =
+                """{"method":"clarify.request","params":{"session_id":"a","request_id":"c1",
+                    "questions":[{"qid":"q1","question":"First?","choices":["Alpha"]},
+                    {"qid":"q2","question":"Second?","choices":["Beta"]}],"answers":$answers}}"""
+            return (GatewayEventParser.parse(raw) as ParsedFrame.Event).event as GatewayEvent.ClarifyRequested
+        }
+        val pending = reduceGatewayEvent(AppState(selectedSession = "a"), replay("""{"q1":null}"""))
+        val message = pending.threadUi().messages.single()
+        assertEquals(listOf("Beta"), message.actions.filter { it.action != null }.map { it.label })
+        assertTrue(message.actions.any { it.label == "skipped" })
+        val answered = reduceGatewayEvent(pending, replay("""{"q1":null,"q2":"Beta"}"""))
+        val settled =
+            answered.conversations
+                .getValue("a")
+                .clarifications
+                .single()
+        assertEquals(DecisionStatus.SETTLED, settled.status)
+        val settledMessage = answered.threadUi().messages.single()
+        assertTrue(settledMessage.actions.isEmpty())
+        assertNull(answered.statusStripUi())
+    }
+
+    @Test
+    fun `session info carries a waiting clarify through the recovery projection`() {
+        val raw =
+            """{"method":"event","params":{"type":"session.info","session_id":"a","payload":{
+                "pending_clarify":{"request_id":"c1","question":"Which?","choices":["Alpha","Beta"]}}}}"""
+        val info = (GatewayEventParser.parse(raw) as ParsedFrame.Event).event as GatewayEvent.SessionInfo
+        val state = reduceGatewayEvent(AppState(selectedSession = "a"), info.clarifications.single())
+        val message = state.threadUi().messages.single()
+        assertEquals(listOf("Alpha", "Beta"), message.actions.map { it.label })
     }
 
     @Test
     fun `an approval without offered choices is a desktop placeholder with no focus target`() {
         val rows = Conversation().reduce(approval(emptyList(), toolName = "terminal")).liveRows()
-        assertTrue(rows.any { it.body == "Details unavailable — answer on desktop" })
-        assertTrue(rows.none { it.action?.startsWith("approval:") == true })
+        assertTrue(rows.single().body.contains("Details unavailable — answer on desktop"))
+        assertTrue(rows.single().actions.isEmpty())
         assertNull(rows.blockingDecisionFocusId())
     }
 
@@ -139,7 +269,7 @@ class ConversationRowsTest {
                 ThreadMessageUi("1", ThreadMessageKind.User, body = "earlier"),
                 ThreadMessageUi("2", ThreadMessageKind.Assistant, body = "reply"),
             )
-        val rows = earlier + Conversation().reduce(approval(listOf("once", "deny"))).liveRows()
+        val rows = (earlier + Conversation().reduce(approval(listOf("once", "deny"))).liveRows()).readerRows()
         val focusId = rows.blockingDecisionFocusId()
         assertEquals("approval:request:with:colons:once", focusId)
         val blocking = threadRestoreTarget(rows, ThreadPosition("1"), focusId)
@@ -227,9 +357,11 @@ class ConversationRowsTest {
     fun `expired clarify has no remaining selectable options`() {
         val request = GatewayEvent.ClarifyRequested("q", "q1", "Which?", listOf("A", "B"), false, emptyList(), "a")
         val pending = Conversation().reduce(request)
-        assertEquals(listOf("A", "B"), pending.liveRows().filter { it.action?.startsWith("clarify:") == true }.map { it.body })
+        val message = pending.liveRows().single()
+        assertEquals(listOf("A", "B"), message.actions.map { it.label })
         val expired = pending.reduce(GatewayEvent.ClarifyExpired("q", false, "a"))
-        assertTrue(expired.liveRows().none { it.action?.startsWith("clarify:") == true })
+        val expiredMessage = expired.liveRows().single()
+        assertTrue(expiredMessage.actions.isEmpty())
         assertTrue(expired.liveRows().any { it.body == "expired — answer on desktop" })
     }
 }

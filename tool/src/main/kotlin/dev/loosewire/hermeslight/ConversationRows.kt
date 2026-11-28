@@ -1,10 +1,11 @@
 package dev.loosewire.hermeslight
 
 import dev.loosewire.hermeslight.net.GatewayEvent
+import dev.loosewire.hermeslight.ui.ThreadActionUi
 import dev.loosewire.hermeslight.ui.ThreadMessageKind
 import dev.loosewire.hermeslight.ui.ThreadMessageUi
 
-internal fun ApprovalDecision.rowKey(): String = request.requestId ?: "pending"
+internal fun ApprovalDecision.rowKey(): String = request.requestId ?: request.promptId ?: "pending"
 
 internal fun ClarifyDecision.rowKey(): String = request.clarifyId ?: request.promptId ?: "pending"
 
@@ -12,11 +13,22 @@ internal fun ClarifyDecision.rowKey(): String = request.clarifyId ?: request.pro
  * First actionable approval/clarify row. Approvals list Yes before No/Always and clarify lists the
  * offered options in server order, so this is the blocking focus target on screen open.
  */
-internal fun List<ThreadMessageUi>.blockingDecisionFocusId(): String? =
-    firstOrNull { message ->
-        val action = message.action ?: return@firstOrNull false
-        action.startsWith("approval:") || action.startsWith("clarify:")
-    }?.id
+internal fun List<ThreadMessageUi>.blockingDecisionFocusId(): String? {
+    for (message in this) {
+        if (message.action.isDecisionAction()) return message.id
+        message.actions.firstOrNull { it.action.isDecisionAction() }?.let { return it.id }
+    }
+    return null
+}
+
+private fun String?.isDecisionAction(): Boolean = this != null && (startsWith("approval:") || startsWith("clarify:"))
+
+private fun approvalChoiceLabel(choice: String): String =
+    when (choice) {
+        "once" -> "Yes"
+        "deny" -> "No"
+        else -> "Always"
+    }
 
 /** The question as the card states it; never invents detail the gateway did not send. */
 private fun GatewayEvent.ApprovalRequested.displayQuestion(): String =
@@ -126,67 +138,87 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
             val key = approval.rowKey()
             val request = approval.request
             val question = request.displayQuestion()
-            line("approval:$key", question)
-            request.displayContext(question)?.let { line("approval:$key:origin", it) }
-            when (approval.status) {
-                DecisionStatus.PENDING -> {
-                    val choices = approval.allowedChoices()
-                    if (choices.isEmpty()) line("approval:$key:unavailable", "Details unavailable — answer on desktop")
-                    for (choice in choices) {
-                        val label =
-                            when (choice) {
-                                "once" -> "Yes"
-                                "deny" -> "No"
-                                else -> "Always"
-                            }
-                        line("approval:$key:$choice", label, "approval:$key:$choice")
-                    }
+            val choices = if (approval.status == DecisionStatus.PENDING) approval.allowedChoices() else emptyList()
+            val body =
+                when (approval.status) {
+                    DecisionStatus.PENDING ->
+                        if (choices.isEmpty()) "$question\nDetails unavailable — answer on desktop" else question
+                    DecisionStatus.SENDING ->
+                        if (approval.acknowledged) "acknowledged — awaiting gateway" else "sending…"
+                    DecisionStatus.SETTLED ->
+                        "approval settled" + (approval.choice?.let { " — ${approvalChoiceLabel(it)}" } ?: "")
+                    DecisionStatus.EXPIRED -> "expired — answer on desktop"
                 }
-                DecisionStatus.SENDING ->
-                    if (approval.acknowledged) {
-                        line("approval:$key:acknowledged", "acknowledged — awaiting gateway")
-                    } else {
-                        line("approval:$key:sending", "sending…")
-                    }
-                DecisionStatus.SETTLED -> line("approval:$key:settled", "approval settled")
-                DecisionStatus.EXPIRED -> line("approval:$key:expired", "expired — answer on desktop")
-            }
-            approval.error?.let { line("approval:$key:error", it, kind = ThreadMessageKind.Error) }
+            add(
+                ThreadMessageUi(
+                    id = "approval:$key",
+                    kind = ThreadMessageKind.Approval,
+                    body = body + (approval.error?.let { "\n$it" } ?: ""),
+                    origin = request.displayContext(question),
+                    actions =
+                        choices.map { choice ->
+                            val action = "approval:$key:$choice"
+                            ThreadActionUi(action, approvalChoiceLabel(choice), action)
+                        },
+                ),
+            )
         }
         for (clarify in clarifications) {
             val key = clarify.rowKey()
-            when (clarify.status) {
-                DecisionStatus.PENDING -> {
-                    val questions = clarify.questions()
-                    for (question in questions) {
-                        line("clarify:$key:${question.id}", question.question)
+            val questions = clarify.questions()
+            val pending = clarify.status == DecisionStatus.PENDING
+            val body =
+                when (clarify.status) {
+                    DecisionStatus.PENDING -> questions.firstOrNull()?.question?.takeIf { it.isNotBlank() } ?: "Clarification"
+                    DecisionStatus.SENDING -> "sending…"
+                    DecisionStatus.SETTLED -> {
+                        val answers = clarify.answerMap().values.joinToString("; ")
+                        if (answers.isEmpty()) "clarification settled" else "clarification settled — $answers"
+                    }
+                    DecisionStatus.EXPIRED -> "expired — answer on desktop"
+                }
+            val options =
+                buildList {
+                    if (!pending) return@buildList
+                    for ((questionIndex, question) in questions.withIndex()) {
+                        val prefix = "clarify:$key:${question.id}"
+                        if (questionIndex > 0) add(ThreadActionUi(prefix, question.question, null))
                         if (question.id in clarify.lockedAnswers) {
-                            line("clarify:$key:${question.id}:locked", "answered — ${clarify.lockedAnswers[question.id]}")
+                            val answer = clarify.lockedAnswers.getValue(question.id)
+                            add(ThreadActionUi("$prefix:locked", if (answer.isEmpty()) "skipped" else "answered — $answer", null))
                             continue
                         }
                         if (question.choices.isEmpty()) {
-                            line("clarify:$key:${question.id}:desktop", "No options supplied — answer on desktop")
+                            add(ThreadActionUi("$prefix:desktop", "No options supplied — answer on desktop", null))
                         }
                         for ((index, choice) in question.choices.withIndex()) {
+                            val action = "$prefix:$index"
                             val selected = choice in clarify.selectedChoices[question.id].orEmpty()
-                            line(
-                                "clarify:$key:${question.id}:$index",
-                                (if (selected) "✓ " else "") + choice,
-                                "clarify:$key:${question.id}:$index",
-                            )
+                            add(ThreadActionUi(action, (if (selected) "✓ " else "") + choice, action))
                         }
                     }
                     if (questions.size > 1 || questions.any { it.multiSelect }) {
                         val ready =
                             questions.any { it.id !in clarify.lockedAnswers } &&
                                 questions.all { it.id in clarify.lockedAnswers || !clarify.answerFor(it.id).isNullOrBlank() }
-                        line("clarify:$key:send", "Send answers", if (ready) "clarify:$key:send" else null)
+                        val action = "clarify:$key:send"
+                        add(ThreadActionUi(action, "Send answers", if (ready) action else null))
                     }
                 }
-                DecisionStatus.SENDING -> line("clarify:$key:sending", "sending…")
-                DecisionStatus.SETTLED -> line("clarify:$key:settled", "clarification settled")
-                DecisionStatus.EXPIRED -> line("clarify:$key:expired", "expired — answer on desktop")
-            }
-            clarify.error?.let { line("clarify:$key:error", it, kind = ThreadMessageKind.Error) }
+            val request = clarify.request
+            val context =
+                listOfNotNull(
+                    request.toolName?.takeIf { it.isNotBlank() }?.let { "tool: $it" },
+                    request.host?.takeIf { it.isNotBlank() }?.let { "site: $it" },
+                ).joinToString(" · ").takeIf { it.isNotBlank() }
+            add(
+                ThreadMessageUi(
+                    id = "clarify:$key",
+                    kind = ThreadMessageKind.Clarify,
+                    body = body + (clarify.error?.let { "\n$it" } ?: ""),
+                    origin = context,
+                    actions = options,
+                ),
+            )
         }
     }

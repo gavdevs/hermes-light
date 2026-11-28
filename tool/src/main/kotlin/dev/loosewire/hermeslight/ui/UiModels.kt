@@ -136,6 +136,13 @@ enum class ThreadMessageKind {
     System,
 }
 
+/** A real text row within a decision; null action labels a question or locked answer. */
+data class ThreadActionUi(
+    val id: String,
+    val label: String,
+    val action: String?,
+)
+
 data class ThreadMessageUi(
     val id: String,
     val kind: ThreadMessageKind,
@@ -154,7 +161,22 @@ data class ThreadMessageUi(
     val mediaLabel: String? = null,
     /** Explicit row activation; null retains transcript expansion/timestamp behavior. */
     val action: String? = null,
+    /** A request is one message; each choice becomes its own wheel/touch row in the reader. */
+    val actions: List<ThreadActionUi> = emptyList(),
 )
+
+/** Expand choices only at the reading surface, keeping request identity in application state. */
+internal fun List<ThreadMessageUi>.readerRows(): List<ThreadMessageUi> {
+    if (none { it.actions.isNotEmpty() }) return this
+    return buildList {
+        for (message in this@readerRows) {
+            add(message.copy(actions = emptyList()))
+            for (option in message.actions) {
+                add(ThreadMessageUi(option.id, ThreadMessageKind.System, body = option.label, action = option.action))
+            }
+        }
+    }
+}
 
 enum class ThreadNoticeKind {
     Approval,

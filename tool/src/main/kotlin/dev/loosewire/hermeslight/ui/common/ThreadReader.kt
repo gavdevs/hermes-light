@@ -88,6 +88,14 @@ class ThreadReader internal constructor(
         focusId = id
     }
 
+    /** Arrival changes selection, never activation; stale/settled option ids cannot take focus. */
+    internal fun focusDecision(id: String): Int? {
+        val index = messages.indexOfFirst { it.id == id && it.action != null }
+        if (index < 0) return null
+        focusId = id
+        return index
+    }
+
     /**
      * The block's explicit collapse state, or null while the measured default applies. Blocks
      * read this in composition so a user toggle survives every later measurement.
@@ -397,7 +405,7 @@ fun rememberThreadReader(
         latestId = id
         val grew = latestLiveText != null && latestLiveText != liveText
         latestLiveText = liveText
-        if (previous != null && (previous != id || grew) && atBottom) {
+        if (currentInitialFocus.value == null && previous != null && (previous != id || grew) && atBottom) {
             reader.scrollToBottom()
         }
     }
@@ -572,17 +580,12 @@ private fun ThreadMessageRow(
             ThreadMessageKind.Clarify,
             -> {
                 val label = if (message.kind == ThreadMessageKind.Approval) "APPROVAL" else "CLARIFY"
-                val title = message.title?.takeIf { it.isNotBlank() } ?: message.body
+                LightText(text = label, variant = LightTextVariant.Superfine)
                 LightText(
-                    text = "$label · $title",
+                    text = message.body,
                     variant = LightTextVariant.Detail,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
-                LightText(
-                    text = "awaiting desktop · no action on this phone",
-                    variant = LightTextVariant.Superfine,
-                )
+                message.origin?.let { LightText(text = it, variant = LightTextVariant.Superfine) }
             }
 
             ThreadMessageKind.Error -> {

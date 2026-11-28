@@ -446,7 +446,11 @@ internal class AppController(
                         },
                         resumeSession = { tip ->
                             check(epoch == connectionEpoch) { "Connection changed before the session was resumed" }
-                            val id = gateway.resumeSession(tip, selectedProfile(authenticated))
+                            val id =
+                                gateway.resumeSession(tip, selectedProfile(authenticated)) { event ->
+                                    check(epoch == connectionEpoch) { "Connection changed while recovering a decision" }
+                                    receive(event, storedId(tip))
+                                }
                             check(epoch == connectionEpoch) { "Connection changed while the session was resuming" }
                             id
                         },
@@ -1624,9 +1628,11 @@ internal class AppController(
 
     private fun storedId(session: String): String = sessionRuntime?.storedId(session) ?: session
 
-    private fun receive(event: GatewayEvent) {
+    private fun receive(
+        event: GatewayEvent,
+        session: String? = event.sessionId?.let(::storedId),
+    ) {
         if (event is GatewayEvent.Failure) diagnostics.error("gateway")
-        val session = event.sessionId?.let(::storedId)
         if (menuVisible && event is GatewayEvent.Change) {
             if (event.type == "cron.changed" || event.type == "sessions.changed") loadMenu()
             if (event.type == "sessions.changed") loadBots()

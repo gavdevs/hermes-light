@@ -79,7 +79,14 @@ private fun reduceAttention(
             }
         is GatewayEvent.Done -> live(false)
         is GatewayEvent.Failure -> live(false).copy(operationError = "error: ${event.message ?: "gateway error"}")
-        is GatewayEvent.ApprovalRequested ->
+        is GatewayEvent.ApprovalRequested -> {
+            val decision =
+                state.conversations[session]?.approvals?.firstOrNull {
+                    (it.request.requestId ?: it.request.promptId) == (event.requestId ?: event.promptId)
+                }
+            if (decision?.status == DecisionStatus.SETTLED || decision?.status == DecisionStatus.EXPIRED) {
+                return remove(false, event.requestId)
+            }
             notice(
                 DesktopNotice(
                     id = event.requestId ?: "approval:$key",
@@ -89,6 +96,7 @@ private fun reduceAttention(
                     detail = event.label ?: event.description ?: event.command ?: event.path,
                 ),
             )
+        }
         is GatewayEvent.ApprovalPending ->
             if (state.desktopNotices[key].orEmpty().any { !it.clarification }) {
                 state
@@ -104,7 +112,14 @@ private fun reduceAttention(
                 }
             state.copy(desktopNotices = state.desktopNotices + (key to notices))
         }
-        is GatewayEvent.ClarifyRequested ->
+        is GatewayEvent.ClarifyRequested -> {
+            val decision =
+                state.conversations[session]?.clarifications?.firstOrNull {
+                    (it.request.clarifyId ?: it.request.promptId) == (event.clarifyId ?: event.promptId)
+                }
+            if (decision?.status == DecisionStatus.SETTLED || decision?.status == DecisionStatus.EXPIRED) {
+                return remove(true, event.clarifyId)
+            }
             notice(
                 DesktopNotice(
                     id = event.clarifyId ?: "clarify:$key",
@@ -114,6 +129,7 @@ private fun reduceAttention(
                     detail = event.text ?: event.questions.firstOrNull()?.question,
                 ),
             )
+        }
         is GatewayEvent.ClarifyExpired -> remove(true, event.clarifyId)
         else -> state
     }

@@ -415,6 +415,9 @@ fun ApprovalDecision.allowedChoices(): List<String> {
 /**
  * Builds `approval.respond` params. Only `once`, `deny`, and a permitted `always` are allowed;
  * `all` must stay false, and no response is built for a terminal or already-sending decision.
+ * Canonical requests keep their `execution_generation`/`prompt_id` fences while still echoing
+ * the requested `request_id` and the explicit `all:false`, so a stale id cannot resolve another
+ * pending decision. `Always` is never a blanket `all:true`.
  */
 fun ApprovalDecision.respondParams(
     choice: String,
@@ -428,17 +431,13 @@ fun ApprovalDecision.respondParams(
 
     val generation = request.executionGeneration
     val promptId = request.promptId
-    if (generation != null && promptId != null) {
-        return buildJsonObject {
-            put("session_id", session)
-            put("execution_generation", generation)
-            put("prompt_id", promptId)
-            put("choice", normalized)
-        }
-    }
     return buildJsonObject {
         put("session_id", session)
         request.requestId?.let { put("request_id", it) }
+        if (generation != null && promptId != null) {
+            put("execution_generation", generation)
+            put("prompt_id", promptId)
+        }
         put("choice", normalized)
         put("all", false)
     }
@@ -564,9 +563,11 @@ data class ClarifyResponseCall(
 
 /**
  * Builds the exact clarify response calls for this request. Canonical single questions use
- * `clarify.respond {session_id, execution_generation, prompt_id, answer}`; canonical batches lock
- * each answered question via `clarify.lock {request_id, question_id, answer}`. Legacy requests use
- * one `clarify.respond` per answer. Nothing is sent here, and no answer means no call.
+ * `clarify.respond {session_id, execution_generation, prompt_id, answer}` and echo a distinct
+ * requested `request_id` when the request carries one; canonical batches lock each answered
+ * question via `clarify.lock {request_id, question_id, answer}`. Legacy requests use one
+ * `clarify.respond` per answer with the legacy response/answer shape. Nothing is sent here, and
+ * no answer means no call.
  */
 fun ClarifyDecision.responseCalls(
     sessionId: String? = request.sessionId,
@@ -587,6 +588,9 @@ fun ClarifyDecision.responseCalls(
             if (answer.isNullOrBlank() || questionId != null && questionId in lockedAnswers) {
                 return emptyList()
             }
+            // Echo a separate requested id without weakening the canonical fences; when the
+            // request id is the prompt id, prompt_id already carries it.
+            val requestId = request.clarifyId?.takeIf { it != canonicalPromptId }
             return listOf(
                 ClarifyResponseCall(
                     method = "clarify.respond",
@@ -595,6 +599,7 @@ fun ClarifyDecision.responseCalls(
                             put("session_id", session)
                             put("execution_generation", generation)
                             put("prompt_id", canonicalPromptId)
+                            requestId?.let { put("request_id", it) }
                             put("answer", answer)
                         },
                 ),
@@ -822,16 +827,29 @@ private fun Conversation.failTurn(message: String?): Conversation {
 }
 
 private fun Conversation.addApproval(request: GatewayEvent.ApprovalRequested): Conversation {
-    val exists =
-        approvals.any { decision ->
+    val index =
+        approvals.indexOfFirst { decision ->
             if (request.requestId != null) {
                 decision.request.requestId == request.requestId
             } else {
                 decision.request == request
             }
         }
-    if (exists) return this
-    return copy(approvals = approvals + ApprovalDecision(request = request))
+    if (index < 0) return copy(approvals = approvals + ApprovalDecision(request = request))
+
+    val existing = approvals[index]
+    // A replayed request must never reopen a decision the gateway already settled or expired.
+    if (existing.status == DecisionStatus.SETTLED || existing.status == DecisionStatus.EXPIRED) {
+        return this
+    }
+    // Same request, refreshed payload: keep the decision's own progress (pending/sending, the
+    // chosen token, acknowledgement, error) instead of stacking a duplicate row.
+    return copy(
+        approvals =
+            approvals.mapIndexed { position, decision ->
+                if (position == index) decision.copy(request = request) else decision
+            },
+    )
 }
 
 /** `approval.received` acknowledges delivery only; the decision stays sending until resolved. */
@@ -883,9 +901,9 @@ private fun Conversation.cancelApprovals(
 }
 
 private fun Conversation.addClarify(request: GatewayEvent.ClarifyRequested): Conversation {
+    val newId = request.clarifyId ?: request.promptId
     val index =
         clarifications.indexOfFirst { decision ->
-            val newId = request.clarifyId ?: request.promptId
             val oldId = decision.request.clarifyId ?: decision.request.promptId
             if (newId != null) oldId == newId else decision.request == request
         }
@@ -897,19 +915,35 @@ private fun Conversation.addClarify(request: GatewayEvent.ClarifyRequested): Con
                         request = request,
                         executionGeneration = request.executionGeneration,
                         lockedAnswers = request.lockedAnswers,
-                    ),
+                    ).settleLockedAnswers(),
         )
     }
     val existing = clarifications[index]
     if (existing.status == DecisionStatus.SETTLED || existing.status == DecisionStatus.EXPIRED) {
         return this
     }
-    val sameGeneration = existing.executionGeneration == request.executionGeneration
+    // Generations only move forward: a stale replay must not roll a newer prompt back.
+    val stale =
+        existing.executionGeneration != null &&
+            request.executionGeneration != null &&
+            request.executionGeneration < existing.executionGeneration
+    if (stale) return this
+    // A replay without a generation cannot prove a new prompt, so it refreshes the live one.
+    val sameGeneration =
+        request.executionGeneration == null ||
+            existing.executionGeneration == request.executionGeneration
     val merged =
         if (sameGeneration) {
+            // Keep canonical fences a sparse replay omits; only an explicit newer fence resets.
+            val refreshed =
+                request.copy(
+                    promptId = request.promptId ?: existing.request.promptId,
+                    executionGeneration =
+                        request.executionGeneration ?: existing.request.executionGeneration,
+                )
             existing.copy(
-                request = request,
-                executionGeneration = request.executionGeneration,
+                request = refreshed,
+                executionGeneration = request.executionGeneration ?: existing.executionGeneration,
                 lockedAnswers = existing.lockedAnswers + request.lockedAnswers,
             )
         } else {
@@ -922,10 +956,14 @@ private fun Conversation.addClarify(request: GatewayEvent.ClarifyRequested): Con
     return copy(
         clarifications =
             clarifications.mapIndexed { position, decision ->
-                if (position == index) merged else decision
+                if (position == index) merged.settleLockedAnswers() else decision
             },
     )
 }
+
+/** A replay can contain accepted answers (including skips) for every question. */
+private fun ClarifyDecision.settleLockedAnswers(): ClarifyDecision =
+    if (questions().all { it.id in lockedAnswers }) copy(status = DecisionStatus.SETTLED, error = null) else this
 
 private fun Conversation.expireClarify(
     clarifyId: String?,

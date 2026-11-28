@@ -114,4 +114,29 @@ class HonestyTest {
                 .clarification,
         )
     }
+
+    @Test
+    fun `replayed terminal decisions cannot resurrect home attention`() {
+        val approval =
+            GatewayEvent.ApprovalRequested(
+                requestId = "r",
+                kind = ApprovalKind.COMMAND,
+                command = "write report",
+                description = null,
+                path = null,
+                host = null,
+                label = null,
+                risk = null,
+                choices = listOf("once", "deny"),
+                sessionId = "a",
+            )
+        val clarify =
+            GatewayEvent.ClarifyRequested("c", "q", "Which?", listOf("Alpha", "Beta"), false, emptyList(), "a")
+        val pending = reduceGatewayEvent(reduceGatewayEvent(AppState(selectedSession = "a"), approval), clarify)
+        val terminal = reduceGatewayEvent(pending.settleApproval("a", "r"), GatewayEvent.ClarifyExpired("c", false, "a"))
+        val replayed = reduceGatewayEvent(reduceGatewayEvent(terminal, approval), clarify)
+        assertTrue(replayed.desktopNotices.getValue("a").isEmpty())
+        assertTrue(replayed.threadUi().messages.all { it.actions.isEmpty() })
+        assertEquals(terminal.threadUi().messages, replayed.threadUi().messages)
+    }
 }

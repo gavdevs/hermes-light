@@ -296,3 +296,53 @@ Final verification after the version change, with the requested Android/JDK envi
 **BUILD SUCCESSFUL in 11s.** All four requested gates passed at version **0.3.0 / code 110**.
 Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`. No release publication or device proof
 is implied by the successful build.
+
+## 2026-11-28 — group 10: actionable decision messages (0.3.1 / code 111)
+
+The recorded AVD failure is the baseline: a real clarify displayed only `clarify`, no options,
+then timed out after 300 seconds. It was not reproduced in this implementation run.
+
+- Decisions now map to one request-keyed message carrying question, supplied tool/site context,
+  and option actions. The reading surface expands actions into independently focusable/tappable
+  SDK text rows; option labels remain verbatim text, not canvas drawing.
+- Direct notification bodies and wrapped event payloads share ingestion. Approval replay refreshes
+  existing payloads without duplicating or reopening terminal decisions. Explicitly denied blanket
+  permission cannot expose `Always`; the ordinary two choices are `Yes` and `No`.
+- Arrival selects Yes/the first clarify option without activating it. Both Home and Thread use
+  the same reader action path; transcript auto-follow cannot scroll a pending decision away.
+  Unit coverage exercises parsing → conversation/thread mapping → reader focus → explicit click,
+  response parameters, sending, settlement and expiry.
+- Responses retain canonical prompt/generation fences as applicable and request identity.
+  Approval sends `all:false`; `Always` is its permitted choice token, not blanket `all:true`.
+  A display acknowledgement is not settlement. Sending/settled/expired messages have no options;
+  expiry says `expired — answer on desktop`. Terminal replay cannot revive Home attention.
+- Cold connect keeps the existing active/idle-session `approval.pending` recovery path and
+  validates snapshots before treating absence as settlement. Clarify has no pending-query RPC.
+  `session.resume` previously discarded the gateway's still-open decisions; it now projects
+  `pending_clarify`, `open_requests`, and canonical `prompts`, with the same projection on
+  `session.info`. Resume recovery binds the stored conversation before the runtime alias exists.
+  Snapshot representations are alternatives, not duplicate questions. Replayed locked/skipped
+  answers stay non-actionable, and a fully answered replay is settled, not an attention prompt.
+
+Version source: `tool/lighttool.toml`, **0.3.1 / code 111**. Package remains
+`dev.loosewire.hermeslight`; permissions and capabilities unchanged.
+Local/development lane, owner SDK `../light-sdk` main at
+`e7efa62bd29d001a29a261c4b5f188ebfb12eca3`; pre-existing SDK edits remain untouched.
+
+No adb/emulator, installation, live gateway response, screenshot, publication or push.
+Parent acceptance must force a clarify, inspect the real option text nodes, and capture the
+LP3-shaped surface. Automated state coverage is not visual/device proof.
+The Obsidian vault remains unavailable (`/home/gav/Documents/obsidian-vault/Home.md` not found);
+this evidence note is the durable project record instead.
+
+Final verification after the last code/test edit, with the requested Android/JDK environment:
+
+```sh
+./gradlew -Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21" ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug --continue --console=plain
+```
+
+**BUILD SUCCESSFUL in 10s.** All four requested gates passed. Initial wrapping failures and
+two replay tests using fully answered prompts as pending fixtures were corrected; generation
+refresh tests now retain an unanswered batch question, while separate coverage proves fully
+locked/skipped replay settles. Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`.
+This is automated local build/state proof only; parent device acceptance is still outstanding.

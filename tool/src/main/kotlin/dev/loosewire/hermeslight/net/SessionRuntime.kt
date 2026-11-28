@@ -89,6 +89,8 @@ internal class SessionRuntime(
     private suspend fun refresh(storedId: String): String {
         // descendant (stored tip) → resume (runtime id) → submit; REST alone never creates a runtime.
         val tip = resolve(storedId)
+        // Resume snapshots can surface prompts before the returned runtime id is bound.
+        storedIds[tip] = storedId
         val current =
             try {
                 resumeSession(tip)

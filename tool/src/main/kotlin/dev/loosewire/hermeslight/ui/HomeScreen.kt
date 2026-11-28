@@ -40,10 +40,11 @@ fun HomeScreen(
     val colors = LightThemeTokens.colors
     val thread = state.thread
     val decisionFocusId = thread.messages.blockingDecisionFocusId()
+    val rows = remember(thread.messages) { thread.messages.readerRows() }
     val reader =
         rememberThreadReader(
             sessionId = thread.sessionId,
-            messages = thread.messages,
+            messages = rows,
             position = thread.position,
             onPositionChanged = actions.threadActions.onPositionChanged,
             onActivate = { message -> actions.onOpenThread(message.id) },
@@ -62,9 +63,7 @@ fun HomeScreen(
     // click on Home must answer, and the press is still explicit.
     LaunchedEffect(decisionFocusId, reader.restorationCompleted) {
         if (reader.restorationCompleted && decisionFocusId != null) {
-            reader.focusOn(decisionFocusId)
-            val index = thread.messages.indexOfFirst { it.id == decisionFocusId }
-            if (index >= 0) reader.listState.scrollToItem(index)
+            reader.focusDecision(decisionFocusId)?.let { reader.listState.scrollToItem(it) }
             focus = HomeWheelFocus.Thread
         }
     }
@@ -173,7 +172,7 @@ fun HomeScreen(
                     onOpen = actions.onOpenStatus,
                 )
                 ThreadView(
-                    messages = thread.messages,
+                    messages = rows,
                     emptyText = thread.emptyText,
                     reader = reader,
                     agentLabel = thread.botName,

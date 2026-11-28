@@ -5,6 +5,9 @@
  */
 package dev.loosewire.hermeslight.net
 
+import dev.loosewire.hermeslight.AppState
+import dev.loosewire.hermeslight.reduceGatewayEvent
+import dev.loosewire.hermeslight.threadUi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -172,6 +175,61 @@ class GatewayTransportTest {
                     assertEquals("desktop", resume.getValue("source").jsonPrimitive.content)
                     assertEquals("true", resume.getValue("omit_messages").jsonPrimitive.content)
                     assertFalse(resume.containsKey("profile"))
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun `resume recovers a waiting clarify under the stored conversation before runtime binding`() =
+        runBlocking {
+            val server =
+                TestWebSocketServer { ws, _ ->
+                    ws.sendText(readyFrame())
+                    val capabilities = ws.awaitText() ?: error("missing capabilities")
+                    ws.sendText(resultFrame(idOf(capabilities), "{}"))
+                    val command = ws.awaitText() ?: error("missing resume")
+                    ws.sendText(
+                        resultFrame(
+                            idOf(command),
+                            """{"session_id":"runtime","pending_clarify":{
+                                "request_id":"waiting","question":"Choose a site","options":["Alpha","Beta"]}}""",
+                        ),
+                    )
+                    ws.awaitText(100)
+                }
+            val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+            try {
+                server.use {
+                    val listener = RecordingListener()
+                    val gateway = Gateway(scope, listener, newHttpClient(), fastConfig())
+                    gateway.connect(connection(server))
+                    listener.awaitConnected()
+                    var state = AppState(selectedSession = "stored/root")
+                    lateinit var runtime: SessionRuntime
+                    runtime =
+                        SessionRuntime(
+                            resolve = { "stored/tip" },
+                            resumeSession = { tip ->
+                                gateway.resumeSession(tip) { event ->
+                                    state = reduceGatewayEvent(state, event, runtime.storedId(tip))
+                                }
+                            },
+                            request = { gateway.request("prompt.submit", it) },
+                        )
+                    assertEquals("runtime", withTimeout(TEST_TIMEOUT) { runtime.resume("stored/root") })
+                    assertEquals(setOf("stored/root"), state.conversations.keys)
+                    assertEquals(
+                        listOf("Alpha", "Beta"),
+                        state
+                            .threadUi()
+                            .messages
+                            .single()
+                            .actions
+                            .map { it.label },
+                    )
+                    assertEquals("runtime", runtime.runtimeId("stored/root"))
                 }
             } finally {
                 scope.cancel()

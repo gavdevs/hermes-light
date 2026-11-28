@@ -425,6 +425,7 @@ class Gateway(
     suspend fun resumeSession(
         storedTipId: String,
         profile: String? = null,
+        onRecoveredDecision: (GatewayEvent) -> Unit = listener::onEvent,
     ): String {
         require(storedTipId.isNotBlank()) { "storedTipId must not be blank" }
         val params =
@@ -443,6 +444,7 @@ class Gateway(
                 kind = RpcFailureKind.REJECTED,
             )
         }
+        for (event in GatewayEventParser.recoveredClarifications(result as JsonObject, runtimeId)) onRecoveredDecision(event)
         return runtimeId
     }
 
@@ -896,6 +898,9 @@ class Gateway(
                         markConnected(socketGeneration)
                     }
                     emit(frame.event, socketGeneration)
+                    if (frame.event is GatewayEvent.SessionInfo) {
+                        for (event in frame.event.clarifications) emit(event, socketGeneration)
+                    }
                 }
 
                 is ParsedFrame.Response -> completeResult(frame.id, frame.result, socketGeneration)

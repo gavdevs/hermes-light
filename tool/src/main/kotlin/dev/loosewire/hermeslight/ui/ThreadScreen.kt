@@ -49,10 +49,11 @@ fun ThreadScreen(
     // Yes (or the first clarify option) is the blocking decision target; restore must not bury it
     // under the saved reading position.
     val decisionFocusId = state.messages.blockingDecisionFocusId()
+    val rows = remember(state.messages) { state.messages.readerRows() }
     val reader =
         rememberThreadReader(
             sessionId = state.sessionId,
-            messages = state.messages,
+            messages = rows,
             position = state.position,
             onPositionChanged = actions.onPositionChanged,
             onAction = actions.onAction,
@@ -72,9 +73,7 @@ fun ThreadScreen(
     // still lands on the answer row. Recomposition alone does not move focus again.
     LaunchedEffect(decisionFocusId, reader.restorationCompleted) {
         if (reader.restorationCompleted && decisionFocusId != null) {
-            reader.focusOn(decisionFocusId)
-            val index = state.messages.indexOfFirst { it.id == decisionFocusId }
-            if (index >= 0) reader.listState.scrollToItem(index)
+            reader.focusDecision(decisionFocusId)?.let { reader.listState.scrollToItem(it) }
             focus = ThreadWheelFocus.Thread
         }
     }
@@ -198,7 +197,7 @@ fun ThreadScreen(
 
                 ThreadNotices(notices = state.notices)
                 ThreadView(
-                    messages = state.messages,
+                    messages = rows,
                     emptyText = state.emptyText,
                     reader = reader,
                     agentLabel = state.botName,

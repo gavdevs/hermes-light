@@ -10,6 +10,7 @@ package dev.loosewire.hermeslight.net
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -51,6 +52,8 @@ sealed interface GatewayEvent {
         val status: String?,
         val title: String?,
         override val sessionId: String?,
+        /** Resume-style prompt snapshot; the socket delivers these through the normal event path. */
+        val clarifications: List<ClarifyRequested> = emptyList(),
     ) : GatewayEvent
 
     data class SessionStatus(
@@ -116,8 +119,9 @@ sealed interface GatewayEvent {
         override val sessionId: String?,
         /**
          * True only when the payload explicitly grants a blanket "always" choice (`allow_all`,
-         * `all`, or `allow_permanent`, or an "always" entry in the provided choices). Absent
-         * permission stays false; the UI never invents an Always row.
+         * `all`, or `allow_permanent`, or an "always" entry in the provided choices). An explicit
+         * false in any of those permission fields wins over a contradictory "always" choice.
+         * Absent permission stays false; the UI never invents an Always row.
          */
         val allowAll: Boolean = false,
         /** Canonical owner prompt generation when present; approvals ignore it on legacy gateways. */
@@ -162,8 +166,12 @@ sealed interface GatewayEvent {
         val promptId: String? = null,
         /** Canonical prompt fence (`execution_generation`); null on legacy gateways. */
         val executionGeneration: Int? = null,
-        /** Replay-only answers already locked for this batch, keyed by question id. */
+        /** Replay-only locked answers; an empty value represents a server-accepted skip. */
         val lockedAnswers: Map<String, String> = emptyMap(),
+        /** Requesting tool name when the dashboard sends it; never inferred from the question. */
+        val toolName: String? = null,
+        /** Requesting site/host when the dashboard sends it; never inferred from the question. */
+        val host: String? = null,
     ) : GatewayEvent
 
     data class ClarifyExpired(
@@ -289,6 +297,26 @@ object GatewayEventParser {
             "clarify.settled",
         )
 
+    /** Fields only a real approval prompt carries; a bare `approval.pending` refresh has none. */
+    private val approvalPromptFields =
+        setOf(
+            "request_id",
+            "prompt_id",
+            "command",
+            "description",
+            "path",
+            "host",
+            "label",
+            "risk",
+            "kind",
+            "choices",
+            "tool_name",
+            "allow_all",
+            "allow_permanent",
+            "allow_session",
+            "smart_denied",
+        )
+
     fun parse(
         raw: String,
         json: Json = hermesJson,
@@ -298,6 +326,45 @@ object GatewayEventParser {
         } catch (_: Exception) {
             ParsedFrame.Invalid(raw)
         }
+
+    /** Still-open clarify prompts are returned separately from the replay event ring. */
+    internal fun recoveredClarifications(
+        result: JsonObject,
+        sessionId: String?,
+    ): List<GatewayEvent.ClarifyRequested> {
+        if (sessionId.isNullOrBlank()) return emptyList()
+
+        fun recover(
+            payload: JsonObject,
+            id: String? = null,
+        ): GatewayEvent.ClarifyRequested? {
+            val event = parseClarifyRequested(payload, sessionId, id)
+            return event.takeIf {
+                !it.clarifyId.isNullOrBlank() &&
+                    (it.questions.isNotEmpty() || !it.text.isNullOrBlank() || it.options.isNotEmpty())
+            }
+        }
+
+        // These are alternate representations of the same blocking prompt, not extra questions.
+        result.objectOrNull("pending_clarify")?.let { payload ->
+            recover(payload)?.let { return listOf(it) }
+        }
+        val open =
+            (result["open_requests"] as? JsonArray).orEmpty().mapNotNull { item ->
+                val request = item as? JsonObject ?: return@mapNotNull null
+                val method = request.stringOrNull("method")
+                if (method != "clarify" && method != "clarify.request") return@mapNotNull null
+                val payload = request.objectOrNull("params") ?: return@mapNotNull null
+                if (payload.stringOrNull("session_id") != sessionId) return@mapNotNull null
+                recover(payload, request.stringOrNull("id"))
+            }
+        if (open.isNotEmpty()) return open
+        return (result["prompts"] as? JsonArray).orEmpty().mapNotNull { item ->
+            val prompt = item as? JsonObject ?: return@mapNotNull null
+            if (prompt.stringOrNull("kind") != "clarify") return@mapNotNull null
+            recover(prompt)
+        }
+    }
 
     private fun parseFrame(
         raw: String,
@@ -313,7 +380,7 @@ object GatewayEventParser {
                 id = id,
                 method = method,
                 params = params,
-                event = projectServerRequestEvent(method, params, raw),
+                event = projectServerRequestEvent(method, params, raw, id),
             )
         }
         if (id != null) {
@@ -348,6 +415,7 @@ object GatewayEventParser {
         method: String,
         params: JsonObject,
         raw: String,
+        requestId: String,
     ): GatewayEvent? {
         // Same-id server requests name the prompt family `approval`/`clarify`; the push event
         // vocabulary appends `.request`, so both forms project to one event.
@@ -366,15 +434,19 @@ object GatewayEventParser {
                         "payload" to params,
                     ),
             )
-        return parseEvent(type, envelope, raw)
+        return parseEvent(type, envelope, raw, requestId)
     }
 
     private fun parseEvent(
         type: String,
         params: JsonObject,
         raw: String,
+        outerRequestId: String? = null,
     ): GatewayEvent {
-        val payload = params.objectOrNull("payload") ?: JsonObject(emptyMap())
+        // Canonical notifications wrap the body in `payload`; older/plain frames put the same
+        // fields directly in `params`. Merge both, letting an object payload win, so neither a
+        // direct notification nor a partially wrapped one loses a prompt field.
+        val payload = params.objectOrNull("payload")?.let { JsonObject(params + it) } ?: params
         val sessionId =
             params.stringOrNull("session_id")
                 ?: payload.stringOrNull("session_id")
@@ -392,6 +464,7 @@ object GatewayEventParser {
                     status = payload.stringOrNull("status"),
                     title = payload.stringOrNull("title"),
                     sessionId = sessionId,
+                    clarifications = recoveredClarifications(payload, sessionId),
                 )
 
             "session.status" -> {
@@ -486,8 +559,8 @@ object GatewayEventParser {
                     sessionId = sessionId,
                 )
 
-            "approval.request" -> parseApprovalRequested(payload, sessionId)
-            "approval.pending" -> GatewayEvent.ApprovalPending(sessionId = sessionId)
+            "approval.request" -> parseApprovalRequested(payload, sessionId, outerRequestId)
+            "approval.pending" -> parseApprovalPending(payload, sessionId, outerRequestId)
             "approval.cancelled" -> {
                 val requestIds = stringList(payload["request_ids"])
                 val storedSessionId = payload.stringOrNull("stored_session_id")
@@ -506,17 +579,17 @@ object GatewayEventParser {
                     sessionId = sessionId,
                 )
 
-            "clarify.request" -> parseClarifyRequested(payload, sessionId)
+            "clarify.request" -> parseClarifyRequested(payload, sessionId, outerRequestId)
             "clarify.expire" ->
                 GatewayEvent.ClarifyExpired(
-                    clarifyId = clarifyId(payload),
+                    clarifyId = clarifyId(payload, outerRequestId),
                     settled = false,
                     sessionId = sessionId,
                 )
 
             "clarify.settled" ->
                 GatewayEvent.ClarifyExpired(
-                    clarifyId = clarifyId(payload),
+                    clarifyId = clarifyId(payload, outerRequestId),
                     settled = true,
                     sessionId = sessionId,
                 )
@@ -566,9 +639,36 @@ object GatewayEventParser {
         }
     }
 
+    /**
+     * A push `approval.pending` can carry the request body (recovered prompt); a bare refresh asks
+     * the client to re-read the pending snapshot and stays a notice-only event.
+     */
+    private fun parseApprovalPending(
+        payload: JsonObject,
+        sessionId: String?,
+        outerRequestId: String?,
+    ): GatewayEvent =
+        if (hasApprovalPromptBody(payload)) {
+            parseApprovalRequested(payload, sessionId, outerRequestId)
+        } else {
+            GatewayEvent.ApprovalPending(sessionId = sessionId)
+        }
+
+    private fun hasApprovalPromptBody(payload: JsonObject): Boolean =
+        approvalPromptFields.any { field ->
+            when (val value = payload[field]) {
+                null, is JsonNull -> false
+                is JsonArray -> value.isNotEmpty()
+                is JsonObject -> value.isNotEmpty()
+                is JsonPrimitive -> value.isString && value.content.isNotBlank()
+                else -> false
+            }
+        }
+
     private fun parseApprovalRequested(
         payload: JsonObject,
         sessionId: String?,
+        outerRequestId: String? = null,
     ): GatewayEvent.ApprovalRequested {
         val rawKind = payload.stringOrNull("kind")?.lowercase()
         val kind =
@@ -577,19 +677,28 @@ object GatewayEventParser {
                 "network" -> ApprovalKind.NETWORK
                 else -> ApprovalKind.COMMAND
             }
-        val providedChoices = stringList(payload["choices"])
+        val rawChoices = stringList(payload["choices"])
         val smartDenied = payload.booleanOrNull("smart_denied")
         val allowSession = payload.booleanOrNull("allow_session")
-        val allowPermanent = payload.booleanOrNull("allow_permanent")
-        // Only explicit permission counts: a bare request never offers "always".
-        val explicitAll = payload.booleanOrNull("allow_all") ?: payload.booleanOrNull("all") ?: false
+        val explicitAllowAll = payload.booleanOrNull("allow_all")
+        val explicitAll = payload.booleanOrNull("all")
+        val explicitAllowPermanent = payload.booleanOrNull("allow_permanent")
+        // Only explicit permission counts: a bare request never offers "always". An explicit
+        // false must not be overridden by a contradictory "always" entry in the choices.
+        val explicitlyDenied =
+            explicitAllowAll == false || explicitAll == false || explicitAllowPermanent == false
+        val explicitlyGranted =
+            explicitAllowAll == true || explicitAll == true || explicitAllowPermanent == true
+        val choicesAlways = rawChoices.any { it.equals("always", ignoreCase = true) }
         val allowAll =
             smartDenied != true &&
-                (
-                    explicitAll ||
-                        allowPermanent == true ||
-                        providedChoices.any { it.equals("always", ignoreCase = true) }
-                )
+                (explicitlyGranted || (!explicitlyDenied && choicesAlways))
+        val providedChoices =
+            if (allowAll) {
+                rawChoices
+            } else {
+                rawChoices.filterNot { it.equals("always", ignoreCase = true) }
+            }
         val choices =
             providedChoices.ifEmpty {
                 if (smartDenied == true) {
@@ -604,7 +713,10 @@ object GatewayEventParser {
                 }
             }
         return GatewayEvent.ApprovalRequested(
-            requestId = payload.stringOrNull("request_id") ?: payload.stringOrNull("prompt_id"),
+            requestId =
+                payload.stringOrNull("request_id")?.takeIf { it.isNotBlank() }
+                    ?: payload.stringOrNull("prompt_id")?.takeIf { it.isNotBlank() }
+                    ?: outerRequestId?.takeIf { it.isNotBlank() },
             kind = kind,
             command = payload.stringOrNull("command"),
             description = payload.stringOrNull("description"),
@@ -616,7 +728,7 @@ object GatewayEventParser {
             sessionId = sessionId,
             allowAll = allowAll,
             executionGeneration = payload.intOrNull("execution_generation"),
-            promptId = payload.stringOrNull("prompt_id"),
+            promptId = payload.stringOrNull("prompt_id")?.takeIf { it.isNotBlank() },
             toolName = payload.stringOrNull("tool_name"),
         )
     }
@@ -624,6 +736,7 @@ object GatewayEventParser {
     private fun parseClarifyRequested(
         payload: JsonObject,
         sessionId: String?,
+        outerRequestId: String? = null,
     ): GatewayEvent.ClarifyRequested {
         val rawQuestions = payload["questions"] as? JsonArray
         val questions =
@@ -652,7 +765,7 @@ object GatewayEventParser {
                 else -> legacyText
             }
         return GatewayEvent.ClarifyRequested(
-            clarifyId = clarifyId(payload),
+            clarifyId = clarifyId(payload, outerRequestId),
             questionId =
                 primary?.id
                     ?: payload.stringOrNull("qid")
@@ -662,23 +775,33 @@ object GatewayEventParser {
             multiSelect = primary?.multiSelect ?: payload.booleanOrNull("multi_select") ?: false,
             questions = questions,
             sessionId = sessionId,
-            promptId = payload.stringOrNull("prompt_id"),
+            promptId = payload.stringOrNull("prompt_id")?.takeIf { it.isNotBlank() },
             executionGeneration = payload.intOrNull("execution_generation"),
             lockedAnswers = stringMap(payload["answers"] ?: payload["locked_answers"]),
+            toolName = payload.stringOrNull("tool_name"),
+            host = payload.stringOrNull("host"),
         )
     }
 
-    /** Replay-only locked answers: a map of question id to the answer already recorded. */
+    /** Retain null/skipped answer keys so replay cannot offer an already-closed question again. */
     private fun stringMap(element: JsonElement?): Map<String, String> =
         (element as? JsonObject)
-            ?.mapNotNull { (key, value) -> value.asStringOrNull()?.let { key to it } }
-            ?.toMap()
+            ?.mapNotNull { (key, value) ->
+                when (value) {
+                    kotlinx.serialization.json.JsonNull -> key to ""
+                    else -> value.asStringOrNull()?.let { key to it }
+                }
+            }?.toMap()
             .orEmpty()
 
-    private fun clarifyId(payload: JsonObject): String? =
-        payload.stringOrNull("clarify_id")
-            ?: payload.stringOrNull("request_id")
-            ?: payload.stringOrNull("prompt_id")
+    private fun clarifyId(
+        payload: JsonObject,
+        outerRequestId: String?,
+    ): String? =
+        payload.stringOrNull("clarify_id")?.takeIf { it.isNotBlank() }
+            ?: payload.stringOrNull("request_id")?.takeIf { it.isNotBlank() }
+            ?: payload.stringOrNull("prompt_id")?.takeIf { it.isNotBlank() }
+            ?: outerRequestId?.takeIf { it.isNotBlank() }
 
     private fun eventText(
         payload: JsonObject,

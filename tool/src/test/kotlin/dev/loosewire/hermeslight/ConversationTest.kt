@@ -584,6 +584,31 @@ class ConversationTest {
     }
 
     @Test
+    fun `replayed approval request refreshes the payload in place`() {
+        val pending = Conversation().reduce(approval())
+        val refreshed = pending.reduce(approval().copy(command = "ls -la", description = "list all"))
+        assertEquals(1, refreshed.approvals.size)
+        assertEquals(DecisionStatus.PENDING, refreshed.approvals.single().status)
+        val refreshedRequest = refreshed.approvals.single().request
+        assertEquals("ls -la", refreshedRequest.command)
+        assertEquals("list all", refreshedRequest.description)
+
+        val sending = refreshed.markApprovalSending("a1", "once")
+        val acknowledged = sending.reduce(GatewayEvent.ApprovalReceived("a1", "s1"))
+        val replay =
+            acknowledged.reduce(
+                approval().copy(command = "ls -lh", description = "list longer", risk = "high"),
+            )
+        assertEquals(1, replay.approvals.size)
+        val decision = replay.approvals.single()
+        assertEquals(DecisionStatus.SENDING, decision.status)
+        assertEquals("once", decision.choice)
+        assertTrue(decision.acknowledged)
+        assertEquals("ls -lh", decision.request.command)
+        assertEquals("high", decision.request.risk)
+    }
+
+    @Test
     fun `approval cancelled without ids expires every live approval`() {
         val conversation =
             Conversation()
@@ -595,16 +620,28 @@ class ConversationTest {
     }
 
     @Test
-    fun `replayed approval request does not resurrect a settled one`() {
+    fun `replayed approval request does not resurrect a settled or expired one`() {
         val conversation = Conversation().reduce(approval())
         val settled = conversation.settleApprovalResponse("a1")
-        val replay = settled.reduce(approval())
-        assertEquals(1, replay.approvals.size)
-        assertEquals(DecisionStatus.SETTLED, replay.approvals.single().status)
+        val settledReplay = settled.reduce(approval().copy(command = "rm -rf", description = "reopened"))
+        assertEquals(1, settledReplay.approvals.size)
+        assertEquals(DecisionStatus.SETTLED, settledReplay.approvals.single().status)
+        val settledRequest = settledReplay.approvals.single().request
+        assertEquals("ls", settledRequest.command)
+
+        val expired =
+            conversation.reduce(
+                GatewayEvent.ApprovalCancelled(sessionId = "s1", reason = "teardown"),
+            )
+        val expiredReplay = expired.reduce(approval().copy(command = "rm -rf", description = "reopened"))
+        assertEquals(1, expiredReplay.approvals.size)
+        assertEquals(DecisionStatus.EXPIRED, expiredReplay.approvals.single().status)
+        val expiredRequest = expiredReplay.approvals.single().request
+        assertEquals("ls", expiredRequest.command)
     }
 
     @Test
-    fun `canonical approval uses the fenced response shape`() {
+    fun `canonical approval keeps its fences and echoes the requested id`() {
         val decision =
             ApprovalDecision(
                 approval(
@@ -617,12 +654,33 @@ class ConversationTest {
         val params = decision.respondParams("deny")
         assertNotNull(params)
         assertEquals(
-            setOf("session_id", "execution_generation", "prompt_id", "choice"),
+            setOf("session_id", "request_id", "execution_generation", "prompt_id", "choice", "all"),
             params.keys,
         )
+        assertEquals("s1", params["session_id"]?.jsonPrimitive?.content)
+        assertEquals("legacy-1", params["request_id"]?.jsonPrimitive?.content)
         assertEquals("4", params["execution_generation"]?.jsonPrimitive?.content)
         assertEquals("prompt-1", params["prompt_id"]?.jsonPrimitive?.content)
+        assertEquals("deny", params["choice"]?.jsonPrimitive?.content)
+        assertEquals("false", params["all"]?.jsonPrimitive?.content)
         assertNull(decision.respondParams("deny", all = true))
+
+        val withoutRequestId =
+            ApprovalDecision(
+                approval(
+                    requestId = null,
+                    choices = listOf("once", "deny"),
+                    promptId = "prompt-1",
+                    executionGeneration = 4,
+                ),
+            )
+        val fenced = withoutRequestId.respondParams("once")
+        assertNotNull(fenced)
+        assertEquals(
+            setOf("session_id", "execution_generation", "prompt_id", "choice", "all"),
+            fenced.keys,
+        )
+        assertNull(fenced["request_id"])
     }
 
     // ── Clarify ──────────────────────────────────────────────────────────
@@ -666,7 +724,7 @@ class ConversationTest {
     }
 
     @Test
-    fun `canonical single clarify uses the fenced shape only`() {
+    fun `canonical single clarify carries its fences and the distinct requested id`() {
         val request =
             legacyClarify().copy(
                 promptId = "prompt-1",
@@ -676,11 +734,31 @@ class ConversationTest {
         val call = decision.responseCalls(answers = mapOf("q1" to "A")).single()
         assertEquals("clarify.respond", call.method)
         assertEquals(
-            setOf("session_id", "execution_generation", "prompt_id", "answer"),
+            setOf("session_id", "execution_generation", "prompt_id", "request_id", "answer"),
             call.params.keys,
         )
         assertEquals("7", call.params["execution_generation"]?.jsonPrimitive?.content)
         assertEquals("prompt-1", call.params["prompt_id"]?.jsonPrimitive?.content)
+        assertEquals("c1", call.params["request_id"]?.jsonPrimitive?.content)
+        assertEquals("A", call.params["answer"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `canonical single clarify does not duplicate the prompt id as a request id`() {
+        val request =
+            legacyClarify().copy(
+                clarifyId = "prompt-1",
+                promptId = "prompt-1",
+                executionGeneration = 7,
+            )
+        val call =
+            ClarifyDecision(request = request)
+                .responseCalls(answers = mapOf("q1" to "A"))
+                .single()
+        assertEquals(
+            setOf("session_id", "execution_generation", "prompt_id", "answer"),
+            call.params.keys,
+        )
     }
 
     @Test
@@ -777,7 +855,15 @@ class ConversationTest {
 
     @Test
     fun `clarify replay merges locked answers and resets only for a new generation`() {
-        val first = Conversation().reduce(legacyClarify())
+        val request =
+            legacyClarify().copy(
+                questions =
+                    listOf(
+                        ClarifyQuestion("q1", "First?", listOf("A", "B"), false),
+                        ClarifyQuestion("q2", "Second?", listOf("A", "B"), false),
+                    ),
+            )
+        val first = Conversation().reduce(request)
         val selected =
             first.copy(
                 clarifications =
@@ -785,14 +871,14 @@ class ConversationTest {
             )
         val replay =
             selected.reduce(
-                legacyClarify().copy(lockedAnswers = mapOf("q1" to "server")),
+                request.copy(lockedAnswers = mapOf("q1" to "server")),
             )
         assertEquals(listOf("A"), replay.clarifications.single().selectedChoices["q1"])
         assertEquals("server", replay.clarifications.single().lockedAnswers["q1"])
 
         val nextGeneration =
             replay.reduce(
-                legacyClarify().copy(
+                request.copy(
                     promptId = "prompt-2",
                     executionGeneration = 2,
                     lockedAnswers = mapOf("q1" to "fresh"),
@@ -806,6 +892,88 @@ class ConversationTest {
         )
         assertEquals("fresh", nextGeneration.clarifications.single().lockedAnswers["q1"])
         assertEquals(DecisionStatus.PENDING, nextGeneration.clarifications.single().status)
+    }
+
+    @Test
+    fun `clarify replay refreshes the payload and ignores a stale generation`() {
+        val request =
+            legacyClarify().copy(
+                promptId = "prompt-2",
+                executionGeneration = 3,
+                lockedAnswers = mapOf("q1" to "server"),
+                questions =
+                    listOf(
+                        ClarifyQuestion("q1", "First?", listOf("A", "B"), false),
+                        ClarifyQuestion("q2", "Second?", listOf("A", "B"), false),
+                    ),
+            )
+        val first = Conversation().reduce(request)
+        val selected =
+            first.copy(
+                clarifications =
+                    first.clarifications.map { it.toggleChoice("q2", "B") },
+            )
+        val refreshed = selected.reduce(request.copy(text = "Pick again", questionId = "q1"))
+        assertEquals(1, refreshed.clarifications.size)
+        val refreshedDecision = refreshed.clarifications.single()
+        assertEquals("Pick again", refreshedDecision.request.text)
+        assertEquals(listOf("B"), refreshedDecision.selectedChoices["q2"])
+        assertEquals(3, refreshed.clarifications.single().executionGeneration)
+        assertEquals("server", refreshed.clarifications.single().lockedAnswers["q1"])
+
+        val stale =
+            refreshed.reduce(
+                request.copy(
+                    executionGeneration = 2,
+                    text = "stale",
+                    lockedAnswers = mapOf("q1" to "old"),
+                ),
+            )
+        assertEquals(1, stale.clarifications.size)
+        val staleDecision = stale.clarifications.single()
+        assertEquals("Pick again", staleDecision.request.text)
+        assertEquals(listOf("B"), staleDecision.selectedChoices["q2"])
+        assertEquals("server", staleDecision.lockedAnswers["q1"])
+        assertEquals(3, stale.clarifications.single().executionGeneration)
+    }
+
+    @Test
+    fun `clarify replay without a generation refreshes the live decision`() {
+        val canonical =
+            legacyClarify().copy(
+                promptId = "prompt-2",
+                executionGeneration = 3,
+            )
+        val selected =
+            Conversation()
+                .reduce(canonical)
+                .let { conversation ->
+                    conversation.copy(
+                        clarifications =
+                            conversation.clarifications.map { it.toggleChoice("q1", "A") },
+                    )
+                }
+        val replay = selected.reduce(legacyClarify().copy(text = "Pick again"))
+        assertEquals(1, replay.clarifications.size)
+        val replayRequest = replay.clarifications.single().request
+        assertEquals("Pick again", replayRequest.text)
+        assertEquals(listOf("A"), replay.clarifications.single().selectedChoices["q1"])
+        assertEquals(3, replay.clarifications.single().executionGeneration)
+
+        // The canonical fence survives a sparse replay, so the reply stays canonical.
+        val call =
+            replay.clarifications
+                .single()
+                .responseCalls(answers = mapOf("q1" to "A"))
+                .single()
+        assertEquals("clarify.respond", call.method)
+        assertEquals(
+            setOf("session_id", "execution_generation", "prompt_id", "request_id", "answer"),
+            call.params.keys,
+        )
+        assertEquals("3", call.params["execution_generation"]?.jsonPrimitive?.content)
+        assertEquals("prompt-2", call.params["prompt_id"]?.jsonPrimitive?.content)
+        assertEquals("c1", call.params["request_id"]?.jsonPrimitive?.content)
     }
 
     @Test
