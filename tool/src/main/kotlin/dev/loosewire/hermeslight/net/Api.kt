@@ -13,6 +13,7 @@ import dev.loosewire.hermeslight.data.SessionDetail
 import dev.loosewire.hermeslight.data.SessionPage
 import dev.loosewire.hermeslight.data.SessionSummary
 import dev.loosewire.hermeslight.data.TranscriptMessage
+import dev.loosewire.hermeslight.toolClarifications
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -742,6 +743,7 @@ class Api(
             toolName = tool?.name,
             toolOutcome = tool?.outcome,
             toolCalls = toolCallNames(message.tool_calls),
+            toolClarifications = if (tool != null) toolClarifications(message.content) else emptyList(),
         )
     }
 

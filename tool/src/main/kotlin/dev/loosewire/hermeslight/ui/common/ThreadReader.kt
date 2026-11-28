@@ -178,6 +178,7 @@ class ThreadReader internal constructor(
             onAction(it)
             return true
         }
+        if (message.decisionOption) return true
         // A bordered tool/reasoning block is itself the control. Expansion must win over a
         // screen-level "open this row" hook, or Home would never let the user read the block.
         if (message.kind == ThreadMessageKind.Tool || message.kind == ThreadMessageKind.Reasoning) {
@@ -555,6 +556,7 @@ private fun ThreadMessageRow(
     FocusRow(
         focused = focused,
         onClick = activate,
+        enabled = !message.decisionOption || message.action != null,
         modifier = modifier,
     ) {
         when (message.kind) {
@@ -603,7 +605,7 @@ private fun ThreadMessageRow(
 
             ThreadMessageKind.System -> {
                 LightText(
-                    text = "· ${message.body}",
+                    text = if (message.decisionOption) message.body else "· ${message.body}",
                     variant = LightTextVariant.Detail,
                 )
             }

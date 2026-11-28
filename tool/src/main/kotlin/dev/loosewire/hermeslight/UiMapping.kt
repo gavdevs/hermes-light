@@ -118,6 +118,16 @@ internal fun AppState.threadUi(): ThreadUi {
                 message.timestampEpochMs?.let {
                     timeFormat.format(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()))
                 }
+            if (message.toolClarifications.isNotEmpty()) {
+                return@flatMap message.toolClarifications.map { request ->
+                    request.rows(
+                        message.rowId,
+                        timestamp,
+                        message.toolName ?: toolNames[message.toolCallId],
+                        conversation.toolClarifyAnswers[request.key(message.rowId)],
+                    )
+                }
+            }
             val body =
                 ThreadMessageUi(
                     id = id,

@@ -1411,6 +1411,7 @@ internal class AppController(
                 submitPrompt(session, prompt.text, prompt.attachments)
             }
             action.startsWith("cancel:") -> cancelQueued(session, action.removePrefix("cancel:"))
+            action.startsWith("clarify:tool:") -> respondToolClarify(session, action)
             else -> {
                 for (approval in conversation.approvals) {
                     for (choice in approval.allowedChoices()) {
@@ -1527,6 +1528,39 @@ internal class AppController(
                 throw error
             } catch (error: Exception) {
                 updateConversation(session) { it.markApprovalError(id, error.message ?: "Approval response failed") }
+            }
+        }
+    }
+
+    private fun respondToolClarify(
+        session: String,
+        action: String,
+    ) {
+        val snapshot = mutable.value
+        if (snapshot.selectedSession != session) return
+        val choiceIndex = action.substringAfterLast(':').toIntOrNull() ?: return
+        for (message in snapshot.messages) {
+            for (request in message.toolClarifications) {
+                val key = request.key(message.rowId)
+                if (action != "$key:$choiceIndex") continue
+                val label = request.choices.getOrNull(choiceIndex) ?: return
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    answerToolClarification(
+                        request = request,
+                        label = label,
+                        session = runtimeId(session),
+                        current = {
+                            mutable.value.conversations[session]
+                                ?.toolClarifyAnswers
+                                ?.get(key)
+                        },
+                        update = { answer ->
+                            updateConversation(session) { it.copy(toolClarifyAnswers = it.toolClarifyAnswers + (key to answer)) }
+                        },
+                        send = { gateway.request("clarify.respond", it) },
+                    )
+                }
+                return
             }
         }
     }

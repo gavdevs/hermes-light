@@ -383,3 +383,38 @@ owner SDK `../light-sdk`, main at `e7efa62bd29d001a29a261c4b5f188ebfb12eca3`, wi
 edits left untouched. Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`.
 No adb/emulator, device installation, screenshot, physical-wheel/visual acceptance, publication
 or push. The canonical Obsidian vault is unavailable (`Home.md` not found); no vault note changed.
+
+## 2026-11-28 — group 13: clarify tool JSON becomes decision text
+
+- Read-only inspection of the real loopback dashboard confirmed the captured tool-role clarify
+  result: `responses[].question`, `choices_offered`, `status: unanswered`, `user_response: null`,
+  `outcome: undelivered`. No new prompt or decision was submitted to that dashboard.
+- REST ingestion parses **raw tool content**, including JSON strings, before a lossy
+  `display_content: clarify` can hide it. Each response becomes a question plus verbatim SDK text
+  option rows and the tool caption. Neither collapsed nor expanded presentation exposes its JSON.
+- Pending choices use the existing wheel/touch reader path. Activation sends `clarify.respond`
+  with the label as both `response` and `answer`, the current runtime session id, and only the
+  supplied `clarify_id` / `request_id` / `question_id`. This tool-result path does not invent
+  request ids or use the separate event protocol's `clarify.lock`.
+- Acknowledged answers keep the chosen label and remove the choices. Sending disables them;
+  duplicate taps cannot submit again. Authoritative `status: answered` shows the supplied answer,
+  even with an undelivered outcome. Unanswered undelivered/expired results retain every label
+  disabled with `expired — answer on desktop`; wheel activation cannot send or navigate.
+- **Approval payload inspection:** the real approval-probe session contained two completed
+  `terminal` tool results with keys `output`, `exit_code`, `error`, `approval`. `approval` was a
+  string saying the flagged command was **auto-approved by smart approval**, not a pending request
+  or choice list. No approval-shaped tool decision was found in that session. Those results remain
+  ordinary tool output; inventing approval buttons for already-executed commands would be unsafe.
+  Existing gateway-event approval handling is unchanged.
+- Exact long captured JSON and the owner's literal short A/B/C fixture are covered. Tests also
+  cover raw-content precedence over display captions, all labels, answered/expired states,
+  optional ids, multiple questions, verbatim whitespace, explicit wheel activation and double taps.
+  No new icons or emoji glyphs.
+
+Verification is the final four-gate command recorded under group 11, after all code/test edits:
+**BUILD SUCCESSFUL in 18s; 393 tests, zero failures/errors/skips.**
+Package/version remain **dev.loosewire.hermeslight, 0.3.1 / code 111**; SDK and artifact unchanged.
+No adb/emulator, installation, screenshot/UI dump, real response submission, publication or push.
+SDK text-node use and reader state are covered statically/unit-tested, not LP3 visual/device proof.
+Parent acceptance must inspect the actual option text nodes on the phone-shaped surface.
+The canonical Obsidian vault remains unavailable; this evidence note records the durable state.

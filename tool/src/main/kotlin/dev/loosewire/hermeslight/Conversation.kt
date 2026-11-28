@@ -113,6 +113,7 @@ data class Conversation(
     val stream: LiveReply? = null,
     val approvals: List<ApprovalDecision> = emptyList(),
     val clarifications: List<ClarifyDecision> = emptyList(),
+    val toolClarifyAnswers: Map<String, ToolClarifyAnswer> = emptyMap(),
     val error: String? = null,
     /** Bumped whenever [stream] changes, so a REST reconcile cannot wipe a newer reply. */
     val streamRevision: Long = 0L,

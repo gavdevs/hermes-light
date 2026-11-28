@@ -163,6 +163,8 @@ data class ThreadMessageUi(
     val action: String? = null,
     /** A request is one message; each choice becomes its own wheel/touch row in the reader. */
     val actions: List<ThreadActionUi> = emptyList(),
+    /** Choice labels are verbatim text; null actions are genuinely disabled, not navigation. */
+    val decisionOption: Boolean = false,
 )
 
 /** Expand choices only at the reading surface, keeping request identity in application state. */
@@ -172,7 +174,15 @@ internal fun List<ThreadMessageUi>.readerRows(): List<ThreadMessageUi> {
         for (message in this@readerRows) {
             add(message.copy(actions = emptyList()))
             for (option in message.actions) {
-                add(ThreadMessageUi(option.id, ThreadMessageKind.System, body = option.label, action = option.action))
+                add(
+                    ThreadMessageUi(
+                        option.id,
+                        ThreadMessageKind.System,
+                        body = option.label,
+                        action = option.action,
+                        decisionOption = true,
+                    ),
+                )
             }
         }
     }

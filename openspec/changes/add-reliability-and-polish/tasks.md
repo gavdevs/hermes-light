@@ -125,9 +125,9 @@ tool message JSON, not from a decision event.
 Response shape (reference client): `clarify.respond {session_id, response: <label>, answer: <label>,
 clarify_id?, request_id?, question_id?}`.
 
-- [ ] 13.1 When a `tool` message's content parses as JSON with `responses[].choices_offered`, render a decision block: the `question` text, then one row per choice with the label verbatim, plus the tool caption. Never print raw JSON for these messages.
-- [ ] 13.2 Tapping a row sends `clarify.respond` with the label as both `response` and `answer` (plus ids when present), marks the block `answered` with the chosen label, and disables the other rows.
-- [ ] 13.3 `status: answered` → show the chosen label, no rows. `outcome: undelivered`/expired → rows disabled with `expired — answer on desktop`.
-- [ ] 13.4 Same treatment for an approval-shaped tool message if one exists (inspect a real approval payload first; if approvals also arrive as tool JSON, mirror this).
-- [ ] 13.5 Unit test using the exact JSON above as a fixture: three labels, question text, answered state, expired state.
-- [ ] 13.6 Apply the composer-v4 rules from group 12 to any icon used here (no emoji).
+- [x] 13.1 When a `tool` message's content parses as JSON with `responses[].choices_offered`, render a decision block: the `question` text, then one row per choice with the label verbatim, plus the tool caption. Never print raw JSON for these messages.
+- [x] 13.2 Tapping a row sends `clarify.respond` with the label as both `response` and `answer` (plus ids when present), marks the block `answered` with the chosen label, and disables the other rows.
+- [x] 13.3 `status: answered` → show the chosen label, no rows. `outcome: undelivered`/expired → rows disabled with `expired — answer on desktop`.
+- [x] 13.4 Same treatment for an approval-shaped tool message if one exists (inspect a real approval payload first; if approvals also arrive as tool JSON, mirror this).
+- [x] 13.5 Unit test using the exact JSON above as a fixture: three labels, question text, answered state, expired state.
+- [x] 13.6 Apply the composer-v4 rules from group 12 to any icon used here (no emoji).
