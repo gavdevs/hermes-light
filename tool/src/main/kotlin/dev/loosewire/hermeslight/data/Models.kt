@@ -48,7 +48,10 @@ data class SessionSummary(
     val id: String,
     val title: String,
     val source: String?,
-    /** Dashboard profile label when the backend sends one; bots stay source-scoped otherwise. */
+    /**
+     * Dashboard profile label when the backend sends one. The Bots roster resolves this to a
+     * profile display name; rows without one use the selected profile, then `Hermes`.
+     */
     val profile: String?,
     val preview: String?,
     val displayName: String?,
@@ -106,13 +109,20 @@ data class TranscriptMessage(
     val toolCalls: Map<String, String> = emptyMap(),
 )
 
-/** One chronological page of `GET api/sessions/{id}/messages`. */
+/**
+ * One page of `GET api/sessions/{id}/messages`.
+ *
+ * [hasOlder] and [hasNewer] come from the response's pagination metadata only (`has_older`,
+ * `has_newer`, directional `has_more`, or a next cursor); totals and row counts never imply an
+ * edge. Both default to `false` when the dashboard sends no metadata.
+ */
 data class MessagePage(
     val messages: List<TranscriptMessage>,
     val total: Int,
     val offset: Int,
     val limit: Int,
     val hasOlder: Boolean,
+    val hasNewer: Boolean = false,
 )
 
 /** A bounded window returned by `GET api/sessions/{id}/messages/around`. */

@@ -38,6 +38,20 @@ data class CronJobSummary(
     val state: String? = null,
 )
 
+/**
+ * One dashboard profile as listed by `GET api/profiles`.
+ *
+ * [name] is the profile's stable key and its fallback display name; [isDefault] marks the
+ * dashboard's active profile; [gatewayRunning] reports whether that profile's gateway is up, which
+ * lets the Bots roster separate reachable bots from configured-but-idle ones.
+ */
+data class DashboardProfile(
+    val name: String,
+    val isDefault: Boolean = false,
+    val model: String? = null,
+    val gatewayRunning: Boolean = false,
+)
+
 enum class ApiErrorKind {
     UNAUTHORIZED,
     HTTP,
@@ -57,7 +71,7 @@ class ApiException(
 ) : Exception(message, cause)
 
 /**
- * Dashboard REST for sessions, menu snapshots and voice transcription.
+ * Dashboard REST for sessions, profiles, menu snapshots and voice transcription.
  *
  * Loopback token mode authenticates REST with `Authorization: Bearer <token>` (the dashboard
  * rejects a cookie-only request there); gated password mode passes no bearer token and relies on
@@ -108,6 +122,21 @@ class Api(
         profile: String? = null,
     ): List<CronJobSummary> = decode(getJson(endpoint, emptyList(), mapOf("profile" to profile), basePath = "api/cron/jobs"))
 
+    /** Dashboard profiles that make up the Bots roster; blank names are not bots. */
+    suspend fun profiles(endpoint: Endpoint): List<DashboardProfile> {
+        val body = getJson(endpoint, emptyList(), emptyMap(), basePath = "api/profiles")
+        val wire = decode<ProfilesWire>(body)
+        return wire.profiles.mapNotNull { profile ->
+            val name = profile.name?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            DashboardProfile(
+                name = name,
+                isDefault = profile.is_default.asLenientBooleanOrNull() ?: false,
+                model = profile.model?.takeIf { it.isNotBlank() },
+                gatewayRunning = profile.gateway_running.asLenientBooleanOrNull() ?: false,
+            )
+        }
+    }
+
     suspend fun sessions(
         endpoint: Endpoint,
         limit: Int = DEFAULT_PAGE_SIZE,
@@ -144,7 +173,7 @@ class Api(
             total = total,
             limit = pageLimit,
             offset = pageOffset,
-            hasMore = pageHasMore(total, pageOffset, sessions.size, pageLimit),
+            hasMore = sessionHasMore(wire, total, pageOffset, sessions.size, pageLimit),
         )
     }
 
@@ -183,12 +212,7 @@ class Api(
         val total = wire.total ?: sessions.size
         val pageLimit = wire.limit ?: limit
         val pageOffset = wire.offset ?: offset
-        val hasMore =
-            if (wire.total == null && wire.has_more != null) {
-                wire.has_more
-            } else {
-                pageHasMore(total, pageOffset, sessions.size, pageLimit)
-            }
+        val hasMore = sessionHasMore(wire, total, pageOffset, sessions.size, pageLimit)
         return SessionPage(
             sessions = sessions,
             total = total,
@@ -274,16 +298,18 @@ class Api(
                     around = false,
                 )
             }
-        val returned = wire.pagination?.returned ?: messages.size
-        val hasOlder =
-            wire.pagination?.has_older
-                ?: (total > 0 && pageOffset + returned < total)
+        val pageOrder =
+            wire.pagination?.order?.takeIf { it.isNotBlank() }
+                ?: wire.order?.takeIf { it.isNotBlank() }
+                ?: order
+        val (hasOlder, hasNewer) = messagePageEdges(wire, latest = isLatestOrder(pageOrder))
         return MessagePage(
             messages = messages,
             total = total,
             offset = pageOffset,
             limit = pageLimit,
             hasOlder = hasOlder,
+            hasNewer = hasNewer,
         )
     }
 
@@ -326,8 +352,8 @@ class Api(
             }
         return MessageWindow(
             messages = messages,
-            hasOlder = wire.pagination?.has_older ?: false,
-            hasNewer = wire.pagination?.has_newer ?: false,
+            hasOlder = wire.pagination?.has_older ?: wire.has_older ?: false,
+            hasNewer = wire.pagination?.has_newer ?: wire.has_newer ?: false,
             total = wire.pagination?.total ?: wire.total,
         )
     }
@@ -532,6 +558,71 @@ class Api(
             offset + returned < total
         } else {
             returned > 0 && returned >= limit
+        }
+
+    /**
+     * Session rosters must stop when the dashboard says so: an explicit `has_more` (top-level or
+     * under `pagination`) or a next cursor wins over totals and row counts. Only responses with no
+     * paging metadata fall back to inferring from total/offset/returned.
+     */
+    private fun sessionHasMore(
+        wire: SessionListWire,
+        total: Int,
+        offset: Int,
+        returned: Int,
+        limit: Int,
+    ): Boolean {
+        val pagination = wire.pagination
+        val explicit =
+            pagination?.has_more
+                ?: wire.has_more
+                ?: hasNextCursor(
+                    pagination?.next_cursor ?: pagination?.cursor ?: wire.next_cursor ?: wire.cursor,
+                    pagination?.next_offset ?: wire.next_offset,
+                )
+        return explicit ?: pageHasMore(total, offset, returned, limit)
+    }
+
+    /**
+     * Directional edges for a messages page. Explicit per-direction flags win; `has_more` means
+     * "more in the page's reading direction" — older for latest-first pages, newer for
+     * chronological ones — and a nonblank next cursor (or next offset) is the same signal. Absent
+     * metadata leaves both edges false; totals and row counts are never interpreted.
+     */
+    private fun messagePageEdges(
+        wire: MessagesWire,
+        latest: Boolean,
+    ): Pair<Boolean, Boolean> {
+        val pagination = wire.pagination
+        val hasMore =
+            pagination?.has_more
+                ?: wire.has_more
+                ?: hasNextCursor(
+                    pagination?.next_cursor ?: pagination?.cursor ?: wire.next_cursor ?: wire.cursor,
+                    pagination?.next_offset ?: wire.next_offset,
+                )
+        val more = hasMore == true
+        val hasOlder = pagination?.has_older ?: wire.has_older ?: (latest && more)
+        val hasNewer = pagination?.has_newer ?: wire.has_newer ?: (!latest && more)
+        return hasOlder to hasNewer
+    }
+
+    /** Latest-first is the dashboard default; anything explicitly ascending is chronological. */
+    private fun isLatestOrder(order: String): Boolean =
+        when (order.trim().lowercase()) {
+            "oldest", "asc", "ascending", "chronological" -> false
+            else -> true
+        }
+
+    /** A present cursor or follow-up offset is pagination metadata; absence is no signal. */
+    private fun hasNextCursor(
+        cursor: String?,
+        nextOffset: JsonElement?,
+    ): Boolean? =
+        when {
+            !cursor.isNullOrBlank() -> true
+            nextOffset != null && nextOffset !is JsonNull -> true
+            else -> null
         }
 
     private suspend fun getJson(
@@ -739,6 +830,23 @@ private data class LatestDescendantWire(
 )
 
 @Serializable
+private data class ProfilesWire(
+    val profiles: List<ProfileWire> = emptyList(),
+)
+
+@Serializable
+private data class ProfileWire(
+    val name: String? = null,
+    val path: String? = null,
+    val is_default: JsonElement? = null,
+    val model: String? = null,
+    val provider: String? = null,
+    val has_env: JsonElement? = null,
+    val skill_count: JsonElement? = null,
+    val gateway_running: JsonElement? = null,
+)
+
+@Serializable
 private data class SessionListWire(
     val sessions: List<SessionWire>? = null,
     val results: List<SessionWire>? = null,
@@ -746,6 +854,18 @@ private data class SessionListWire(
     val limit: Int? = null,
     val offset: Int? = null,
     val has_more: Boolean? = null,
+    val next_cursor: String? = null,
+    val cursor: String? = null,
+    val next_offset: JsonElement? = null,
+    val pagination: SessionPaginationWire? = null,
+)
+
+@Serializable
+private data class SessionPaginationWire(
+    val has_more: Boolean? = null,
+    val next_cursor: String? = null,
+    val cursor: String? = null,
+    val next_offset: JsonElement? = null,
 )
 
 @Serializable
@@ -788,6 +908,13 @@ private data class MessagesWire(
     val messages: List<MessageWire> = emptyList(),
     val total: Int? = null,
     val offset: Int? = null,
+    val order: String? = null,
+    val has_older: Boolean? = null,
+    val has_newer: Boolean? = null,
+    val has_more: Boolean? = null,
+    val next_cursor: String? = null,
+    val cursor: String? = null,
+    val next_offset: JsonElement? = null,
     val pagination: PaginationWire? = null,
 )
 
@@ -796,6 +923,8 @@ private data class MessagesAroundWire(
     val session_id: String? = null,
     val messages: List<MessageWire> = emptyList(),
     val total: Int? = null,
+    val has_older: Boolean? = null,
+    val has_newer: Boolean? = null,
     val pagination: AroundPaginationWire? = null,
 )
 
@@ -806,6 +935,11 @@ private data class PaginationWire(
     val order: String? = null,
     val returned: Int? = null,
     val has_older: Boolean? = null,
+    val has_newer: Boolean? = null,
+    val has_more: Boolean? = null,
+    val next_cursor: String? = null,
+    val cursor: String? = null,
+    val next_offset: JsonElement? = null,
 )
 
 @Serializable

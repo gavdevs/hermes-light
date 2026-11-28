@@ -1,6 +1,7 @@
 package dev.loosewire.hermeslight
 
 import dev.loosewire.hermeslight.data.AuthMode
+import dev.loosewire.hermeslight.data.MessageWindow
 import dev.loosewire.hermeslight.data.Profile
 import dev.loosewire.hermeslight.data.ProfileStore
 import dev.loosewire.hermeslight.data.SessionPage
@@ -678,6 +679,8 @@ internal class AppController(
                 selectedSession = id,
                 messages = if (it.selectedSession == id) it.messages else emptyList(),
                 positionRow = row,
+                threadHasOlder = if (it.selectedSession == id) it.threadHasOlder else false,
+                threadHasNewer = if (it.selectedSession == id) it.threadHasNewer else false,
                 sessionsRequired = false,
                 positionOffset = saved.readOffsets[id] ?: 0,
                 threadLoading = true,
@@ -688,23 +691,10 @@ internal class AppController(
         threadJob =
             scope.launch {
                 try {
-                    val endpoint = Endpoint.parse(saved.endpoint)
-                    if (row != null) {
-                        val window = api.messagesAround(endpoint, id, row, profile = selectedProfile(saved))
-                        mutable.update {
-                            it.copy(
-                                messages = window.messages,
-                                threadHasOlder = window.hasOlder,
-                                threadHasNewer = window.hasNewer,
-                            )
-                        }
-                    } else {
-                        val page = api.messages(endpoint, id, profile = selectedProfile(saved))
-                        mutable.update { it.copy(messages = page.messages, threadHasOlder = page.hasOlder, threadHasNewer = false) }
-                    }
+                    transcript(saved, epoch).open(id, row)
                     checkNotNull(runtime) { "Not connected to the dashboard — session was not resumed" }.resume(id)
                     reconcileRunning(epoch)
-                    if (remembered && mutable.value.conversations[id]?.stream != null) refreshLatest(id)
+                    if (remembered) refreshLatest(id)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -726,56 +716,39 @@ internal class AppController(
             }
     }
 
-    fun loadOlder() {
-        val current = mutable.value
-        val id = current.selectedSession ?: return
-        val saved = profile ?: return
-        if (current.threadLoading || !current.threadHasOlder) return
-        val anchor = current.messages.firstOrNull()?.rowId ?: return
-        mutable.update { it.copy(threadLoading = true, operationError = null) }
-        threadJob =
-            scope.launch {
-                try {
-                    val window = api.messagesAround(Endpoint.parse(saved.endpoint), id, anchor, profile = selectedProfile(saved))
-                    mutable.update {
-                        it.copy(
-                            messages = (window.messages + it.messages).distinctBy { row -> row.rowId }.sortedBy { row -> row.rowId },
-                            threadHasOlder = window.hasOlder && window.messages.any { row -> row.rowId < anchor },
-                        )
-                    }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    operationFailure(error)
-                } finally {
-                    if (currentCoroutineContext().isActive) mutable.update { it.copy(threadLoading = false) }
-                }
-            }
+    private fun transcript(
+        saved: Profile,
+        epoch: Int,
+    ): ThreadTranscript {
+        val endpoint = Endpoint.parse(saved.endpoint)
+        return ThreadTranscript(
+            state = { mutable.value },
+            update = { transform -> mutable.update(transform) },
+            latest = { id ->
+                val page = api.messages(endpoint, id, profile = selectedProfile(saved))
+                MessageWindow(page.messages, page.hasOlder, page.hasNewer, page.total)
+            },
+            around = { id, row -> api.messagesAround(endpoint, id, row, profile = selectedProfile(saved)) },
+            current = { epoch == connectionEpoch && foreground },
+        )
     }
 
-    fun loadNewer() {
-        val current = mutable.value
-        val id = current.selectedSession ?: return
+    fun loadOlder() = loadThreadPage(older = true)
+
+    fun loadNewer() = loadThreadPage(older = false)
+
+    private fun loadThreadPage(older: Boolean) {
         val saved = profile ?: return
-        if (current.threadLoading || !current.threadHasNewer) return
-        val anchor = current.messages.lastOrNull()?.rowId ?: return
-        mutable.update { it.copy(threadLoading = true, operationError = null) }
+        val epoch = connectionEpoch
+        if (mutable.value.threadLoading) return
         threadJob =
             scope.launch {
                 try {
-                    val window = api.messagesAround(Endpoint.parse(saved.endpoint), id, anchor, profile = selectedProfile(saved))
-                    mutable.update {
-                        it.copy(
-                            messages = (it.messages + window.messages).distinctBy { row -> row.rowId }.sortedBy { row -> row.rowId },
-                            threadHasNewer = window.hasNewer && window.messages.any { row -> row.rowId > anchor },
-                        )
-                    }
+                    transcript(saved, epoch).page(older)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    operationFailure(error)
-                } finally {
-                    if (currentCoroutineContext().isActive) mutable.update { it.copy(threadLoading = false) }
+                    if (epoch == connectionEpoch) operationFailure(error)
                 }
             }
     }
@@ -1446,17 +1419,14 @@ internal class AppController(
         refreshJobs[session] =
             scope.launch {
                 try {
-                    val endpoint = Endpoint.parse(saved.endpoint)
                     val active = reconcileRunning(epoch)
-                    val page = api.messages(endpoint, session, profile = selectedProfile(saved))
+                    val page = transcript(saved, epoch).snapshot(session)
                     if (epoch != connectionEpoch || revision != (eventRevisions[session] ?: 0L)) return@launch
                     mutable.update { current ->
                         val conversation = current.conversations[session] ?: Conversation()
                         val reconciled = conversation.copy(running = session in active).reconcile(page.messages)
-                        current.copy(
-                            messages = if (current.selectedSession == session) page.messages else current.messages,
-                            threadHasOlder = if (current.selectedSession == session) page.hasOlder else current.threadHasOlder,
-                            threadHasNewer = if (current.selectedSession == session) false else current.threadHasNewer,
+                        val next = if (current.selectedSession == session) current.reconcileTranscript(page) else current
+                        next.copy(
                             conversations = current.conversations + (session to reconciled),
                         )
                     }

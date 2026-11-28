@@ -95,13 +95,13 @@ class ApiTest {
             TestHttpServer { exchange ->
                 assertEquals("/dash/api/cron/jobs", exchange.requestURI.path)
                 assertEquals("Bearer menu-token", exchange.requestHeaders.getFirst("Authorization"))
-                assertEquals("june", queryParameters(exchange.requestURI)["profile"])
+                assertEquals("hermes", queryParameters(exchange.requestURI)["profile"])
                 exchange.respondJson(200, """[{"id":"job-1","name":"Morning","state":"paused","extra":true}]""")
             }.use { server ->
                 val api = Api(newHttpClient(), tokenProvider = { "menu-token" })
                 assertEquals(
                     listOf(CronJobSummary("job-1", "Morning", "paused")),
-                    api.cronJobs(Endpoint.parse("${server.baseUrl}dash/"), "june"),
+                    api.cronJobs(Endpoint.parse("${server.baseUrl}dash/"), "hermes"),
                 )
             }
         }
@@ -574,10 +574,10 @@ class ApiTest {
                                 {
                                   "id": "s1",
                                   "title": "One",
-                                  "source": "june",
-                                  "profile": "june",
+                                  "source": "hermes",
+                                  "profile": "hermes",
                                   "preview": "hello",
-                                  "display_name": "June",
+                                  "display_name": "Hermes",
                                   "model": "m1",
                                   "message_count": 4,
                                   "status": "idle",
@@ -613,15 +613,15 @@ class ApiTest {
                         endpoint = endpoint,
                         limit = 2,
                         offset = 0,
-                        source = "june",
+                        source = "hermes",
                         excludeSources = "cron",
-                        profile = "june",
+                        profile = "hermes",
                     )
                 assertEquals(2, page.sessions.size)
                 assertEquals("s1", page.sessions[0].id)
                 assertEquals("One", page.sessions[0].title)
-                assertEquals("june", page.sessions[0].source)
-                assertEquals("june", page.sessions[0].profile)
+                assertEquals("hermes", page.sessions[0].source)
+                assertEquals("hermes", page.sessions[0].profile)
                 assertEquals(4, page.sessions[0].messageCount)
                 assertEquals(1_700_000_000_000L, page.sessions[0].updatedAtEpochMs)
                 assertEquals(false, page.sessions[0].unread)
@@ -637,9 +637,9 @@ class ApiTest {
                 assertEquals("2", observedQuery["limit"])
                 assertEquals("0", observedQuery["offset"])
                 assertEquals("recent", observedQuery["order"])
-                assertEquals("june", observedQuery["source"])
+                assertEquals("hermes", observedQuery["source"])
                 assertEquals("cron", observedQuery["exclude_sources"])
-                assertEquals("june", observedQuery["profile"])
+                assertEquals("hermes", observedQuery["profile"])
                 assertEquals(1, requests.size)
             }
         }
@@ -735,6 +735,7 @@ class ApiTest {
                 assertEquals(3, page.messages.size)
                 assertEquals(8, page.total)
                 assertTrue(page.hasOlder)
+                assertFalse(page.hasNewer)
                 assertEquals("hello", page.messages[0].text)
                 assertEquals(1_700_000_000_000L, page.messages[0].timestampEpochMs)
                 assertEquals("first\nsecond", page.messages[1].text)
@@ -835,7 +836,7 @@ class ApiTest {
                         {
                           "session_id": "s1",
                           "session_key": "key-1",
-                          "title": "June",
+                          "title": "Hermes",
                           "status": "idle",
                           "message_count": 12,
                           "input_tokens": "100",
@@ -851,7 +852,7 @@ class ApiTest {
                 val detail = Api(newHttpClient()).session(Endpoint.parse(server.baseUrl), "s1")
                 assertEquals("s1", detail.id)
                 assertEquals("key-1", detail.sessionKey)
-                assertEquals("June", detail.title)
+                assertEquals("Hermes", detail.title)
                 assertEquals(12, detail.messageCount)
                 assertEquals(100L, detail.inputTokens)
                 assertEquals(50L, detail.outputTokens)
@@ -913,8 +914,8 @@ class ApiTest {
                             {
                               "id": "s1",
                               "title": "One",
-                              "source": "june",
-                              "profile": "june",
+                              "source": "hermes",
+                              "profile": "hermes",
                               "message_count": "2",
                               "last_active": 1700000000,
                               "pinned": 1
@@ -938,13 +939,13 @@ class ApiTest {
                         query = "needle & thread / 2",
                         limit = 2,
                         offset = 4,
-                        profile = "june",
-                        source = "june",
+                        profile = "hermes",
+                        source = "hermes",
                     )
                 assertEquals(2, page.sessions.size)
                 assertEquals("s1", page.sessions[0].id)
                 assertEquals("One", page.sessions[0].title)
-                assertEquals("june", page.sessions[0].profile)
+                assertEquals("hermes", page.sessions[0].profile)
                 assertEquals(2, page.sessions[0].messageCount)
                 assertTrue(page.sessions[0].pinned)
                 assertEquals("Forge", page.sessions[1].title)
@@ -956,8 +957,8 @@ class ApiTest {
             }
             assertEquals("Bearer search-token", authorization)
             assertEquals("needle & thread / 2", observedQuery["q"])
-            assertEquals("june", observedQuery["profile"])
-            assertEquals("june", observedQuery["source"])
+            assertEquals("hermes", observedQuery["profile"])
+            assertEquals("hermes", observedQuery["source"])
             assertEquals("2", observedQuery["limit"])
             assertEquals("4", observedQuery["offset"])
             assertNull(observedQuery["exclude_sources"])
@@ -1009,7 +1010,7 @@ class ApiTest {
                               "session_id": "s1",
                               "snippet": "needle in a message",
                               "title": "One",
-                              "source": "june",
+                              "source": "hermes",
                               "model": "m1",
                               "session_started": 1700000000,
                               "last_active": 1700000300,
@@ -1044,12 +1045,12 @@ class ApiTest {
                         endpoint = Endpoint.parse("${server.baseUrl}dash/"),
                         query = "needle",
                         limit = 3,
-                        profile = "june",
+                        profile = "hermes",
                     )
                 assertEquals(listOf("s1", "s2"), page.sessions.map { it.id })
                 assertEquals(2, page.sessions.size)
                 assertEquals("One", page.sessions[0].title)
-                assertEquals("june", page.sessions[0].source)
+                assertEquals("hermes", page.sessions[0].source)
                 assertEquals("m1", page.sessions[0].model)
                 assertEquals("needle in a message", page.sessions[0].preview)
                 assertEquals(4, page.sessions[0].messageCount)
@@ -1062,7 +1063,7 @@ class ApiTest {
                 assertTrue(page.hasMore)
             }
             assertEquals("needle", observedQuery["q"])
-            assertEquals("june", observedQuery["profile"])
+            assertEquals("hermes", observedQuery["profile"])
         }
 
     @Test
@@ -1136,4 +1137,229 @@ class ApiTest {
             assertEquals(ApiErrorKind.NETWORK, failure.kind)
             assertTrue(failure.cause != null)
         }
+
+    @Test
+    fun `sessions forwards the selected profile to the dashboard`() =
+        runBlocking {
+            var observedQuery: Map<String, String> = emptyMap()
+            TestHttpServer { exchange ->
+                when (exchange.requestURI.path) {
+                    "/api/sessions" -> {
+                        observedQuery = queryParameters(exchange.requestURI)
+                        exchange.respondJson(200, """{"sessions":[],"total":0}""")
+                    }
+
+                    else -> exchange.respondEmpty(404)
+                }
+            }.use { server ->
+                val page =
+                    Api(newHttpClient()).sessions(
+                        endpoint = Endpoint.parse(server.baseUrl),
+                        profile = "chef",
+                    )
+                assertTrue(page.sessions.isEmpty())
+                assertFalse(page.hasMore)
+            }
+            assertEquals("chef", observedQuery["profile"])
+        }
+
+    @Test
+    fun `profiles endpoint maps the dashboard roster with lenient flags`() =
+        runBlocking {
+            var observedPath: String? = null
+            var authorization: String? = null
+            TestHttpServer { exchange ->
+                if (exchange.requestURI.path == "/dash/api/profiles") {
+                    observedPath = exchange.requestURI.path
+                    authorization = exchange.requestHeaders.getFirst("Authorization")
+                    exchange.respondJson(
+                        200,
+                        """
+                        {
+                          "profiles": [
+                            {
+                              "name": "default",
+                              "path": "/profiles/default",
+                              "is_default": true,
+                              "model": "claude-sonnet",
+                              "provider": "anthropic",
+                              "has_env": true,
+                              "skill_count": 12,
+                              "gateway_running": 1
+                            },
+                            {
+                              "name": " chef ",
+                              "is_default": 0,
+                              "gateway_running": "false"
+                            },
+                            {"name": "", "is_default": true},
+                            {"path": "/profiles/forge", "gateway_running": true}
+                          ],
+                          "extra": "ignored"
+                        }
+                        """.trimIndent(),
+                    )
+                } else {
+                    exchange.respondEmpty(404)
+                }
+            }.use { server ->
+                val profiles =
+                    Api(newHttpClient(), tokenProvider = { "profile-token" })
+                        .profiles(Endpoint.parse("${server.baseUrl}dash/"))
+                assertEquals(
+                    listOf(
+                        DashboardProfile(
+                            name = "default",
+                            isDefault = true,
+                            model = "claude-sonnet",
+                            gatewayRunning = true,
+                        ),
+                        DashboardProfile(name = "chef"),
+                    ),
+                    profiles,
+                )
+            }
+            assertEquals("/dash/api/profiles", observedPath)
+            assertEquals("Bearer profile-token", authorization)
+        }
+
+    @Test
+    fun `messages pagination edges require explicit metadata and never infer from totals`() =
+        runBlocking {
+            // No metadata at all: a partial page and a larger total never imply an edge.
+            assertEquals(
+                false to false,
+                messageEdges("""{"messages":[{"role":"user","content":"a"}],"total":40,"offset":0,"limit":1}"""),
+            )
+            // An explicit false wins even when total and row counts suggest more.
+            assertEquals(
+                false to false,
+                messageEdges(
+                    """{"messages":[{"role":"user","content":"a"}],"total":40,"offset":0,"has_older":false}""",
+                ),
+            )
+            assertEquals(
+                false to false,
+                messageEdges(
+                    """{"messages":[{"role":"user","content":"a"}],"total":40,"pagination":{"has_older":false}}""",
+                ),
+            )
+            assertEquals(
+                false to false,
+                messageEdges(
+                    """{"messages":[{"role":"user","content":"a"}],"total":40,"has_more":false}""",
+                ),
+            )
+            // Nested per-direction flags carry both edges.
+            assertEquals(
+                true to true,
+                messageEdges("""{"messages":[],"pagination":{"has_older":true,"has_newer":true}}"""),
+            )
+            // Latest-first pages read downwards, so has_more means older.
+            assertEquals(
+                true to false,
+                messageEdges("""{"messages":[],"has_more":true}"""),
+            )
+            assertEquals(
+                true to false,
+                messageEdges("""{"messages":[],"pagination":{"has_more":true}}"""),
+            )
+            // Chronological pages read upwards, so has_more means newer.
+            assertEquals(
+                false to true,
+                messageEdges("""{"messages":[],"has_more":true}""", order = "oldest"),
+            )
+            assertEquals(
+                false to true,
+                messageEdges("""{"messages":[],"pagination":{"has_more":true}}""", order = "asc"),
+            )
+            // The response's own order wins when it contradicts the request.
+            assertEquals(
+                false to true,
+                messageEdges("""{"messages":[],"pagination":{"order":"oldest","has_more":true}}"""),
+            )
+            assertEquals(
+                false to true,
+                messageEdges("""{"messages":[],"order":"oldest","has_more":true}"""),
+            )
+            // A cursor or follow-up offset is the same "more" signal in the reading direction.
+            assertEquals(
+                true to false,
+                messageEdges("""{"messages":[],"pagination":{"next_cursor":"page-2"}}"""),
+            )
+            assertEquals(
+                true to false,
+                messageEdges("""{"messages":[],"next_cursor":"page-2"}"""),
+            )
+            assertEquals(
+                false to true,
+                messageEdges("""{"messages":[],"next_offset":25}""", order = "asc"),
+            )
+            // Blank cursors are not metadata.
+            assertEquals(
+                false to false,
+                messageEdges("""{"messages":[],"next_cursor":" "}"""),
+            )
+        }
+
+    @Test
+    fun `session pages honor explicit has_more and next cursors over totals and row counts`() =
+        runBlocking {
+            // The dashboard says the roster ends even though total suggests more.
+            assertFalse(
+                sessionHasMore(
+                    """{"sessions":[{"id":"s1"},{"id":"s2"}],"total":100,"limit":2,"offset":0,"has_more":false}""",
+                ),
+            )
+            // ...and keeps going even when the page is exactly full and total agrees.
+            assertTrue(
+                sessionHasMore(
+                    """{"sessions":[{"id":"s1"},{"id":"s2"}],"total":2,"limit":2,"offset":0,"has_more":true}""",
+                ),
+            )
+            assertTrue(
+                sessionHasMore("""{"sessions":[{"id":"s1"}],"pagination":{"has_more":true}}"""),
+            )
+            assertFalse(
+                sessionHasMore(
+                    """{"sessions":[{"id":"s1"}],"pagination":{"has_more":false},"total":99,"limit":1}""",
+                ),
+            )
+            assertTrue(
+                sessionHasMore("""{"sessions":[{"id":"s1"}],"next_cursor":"page-2"}"""),
+            )
+            assertTrue(
+                sessionHasMore("""{"sessions":[{"id":"s1"}],"pagination":{"next_cursor":"page-2"}}"""),
+            )
+        }
+}
+
+private suspend fun messageEdges(
+    body: String,
+    order: String = "latest",
+): Pair<Boolean, Boolean> {
+    var edges: Pair<Boolean, Boolean>? = null
+    TestHttpServer { exchange -> exchange.respondJson(200, body) }.use { server ->
+        val page =
+            Api(newHttpClient()).messages(
+                endpoint = Endpoint.parse(server.baseUrl),
+                id = "s1",
+                order = order,
+            )
+        edges = page.hasOlder to page.hasNewer
+    }
+    return checkNotNull(edges)
+}
+
+private suspend fun sessionHasMore(body: String): Boolean {
+    var hasMore: Boolean? = null
+    TestHttpServer { exchange -> exchange.respondJson(200, body) }.use { server ->
+        hasMore =
+            Api(newHttpClient())
+                .sessions(
+                    endpoint = Endpoint.parse(server.baseUrl),
+                    limit = 2,
+                ).hasMore
+    }
+    return checkNotNull(hasMore)
 }
