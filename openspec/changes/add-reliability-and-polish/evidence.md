@@ -273,3 +273,26 @@ whole-buffer report shape/order, host-only endpoints, credential/token/body reda
 success/rejection/disconnection outcomes, repeated page-load retention, and one-turn titled-session
 submission/reuse/refusal. Initial wrapping failures and the incorrect assumption that voice State
 was an enum were corrected before this run. Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`.
+
+## 2026-11-28 — group 9: 0.3.0 / code 110 metadata
+
+`tool/lighttool.toml` is the version source: **0.3.0 / code 110**, as explicitly requested,
+superseding the task's older code-109 wording. Package remains `dev.loosewire.hermeslight`.
+No permissions, capabilities or server-package changes. Diagnostics reads the generated version
+fields rather than a copied constant.
+
+This remains a local/development debug artifact using the owner's SDK composite at
+`e7efa62bd29d001a29a261c4b5f188ebfb12eca3`. Existing SDK changes remain untouched.
+No adb/emulator, physical approval, visual acceptance, live diagnostic send, release signing,
+publication, installation or push. Tasks 7.3 and 9.2 remain owner acceptance/publication gates.
+The unavailable Obsidian vault was not changed; this evidence is the durable project record.
+
+Final verification after the version change, with the requested Android/JDK environment:
+
+```sh
+./gradlew -Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21" ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug --continue --console=plain
+```
+
+**BUILD SUCCESSFUL in 11s.** All four requested gates passed at version **0.3.0 / code 110**.
+Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`. No release publication or device proof
+is implied by the successful build.

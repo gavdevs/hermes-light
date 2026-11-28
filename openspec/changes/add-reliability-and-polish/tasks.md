@@ -62,4 +62,5 @@ Root causes: `Listener` and `DictationTake` share a hard 300 s cap (`CAPTURE_SAM
 
 ## 9. Release
 
-- [ ] 9.1 Version 0.3.0 / code 109; evidence note; parent signs and publishes alpha9.
+- [x] 9.1 Version 0.3.0 / code 110 (owner-requested override of code 109); append evidence.
+- [ ] 9.2 Parent signs and publishes alpha9 after real-device acceptance.
