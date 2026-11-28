@@ -20,6 +20,7 @@ import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightTapAndLongPress
 import com.thelightphone.sdk.ui.verticalGridUnitsAsDp
+import dev.loosewire.hermeslight.blockingDecisionFocusId
 import dev.loosewire.hermeslight.ui.common.HintLine
 import dev.loosewire.hermeslight.ui.common.StatusLine
 import dev.loosewire.hermeslight.ui.common.ThreadNotices
@@ -45,6 +46,9 @@ fun ThreadScreen(
 ) {
     val colors = LightThemeTokens.colors
     val error = state.error
+    // Yes (or the first clarify option) is the blocking decision target; restore must not bury it
+    // under the saved reading position.
+    val decisionFocusId = state.messages.blockingDecisionFocusId()
     val reader =
         rememberThreadReader(
             sessionId = state.sessionId,
@@ -52,21 +56,25 @@ fun ThreadScreen(
             position = state.position,
             onPositionChanged = actions.onPositionChanged,
             onAction = actions.onAction,
+            initialFocusId = decisionFocusId,
         )
     var focus by remember(state.sessionId) {
         mutableStateOf(
-            if (state.focusComposer || state.messages.isEmpty()) ThreadWheelFocus.Composer else ThreadWheelFocus.Thread,
+            when {
+                decisionFocusId != null -> ThreadWheelFocus.Thread
+                state.focusComposer || state.messages.isEmpty() -> ThreadWheelFocus.Composer
+                else -> ThreadWheelFocus.Thread
+            },
         )
     }
 
-    val firstDecision =
-        state.messages.firstOrNull {
-            it.action?.startsWith("approval:") == true || it.action?.startsWith("clarify:") == true
-        }
-    LaunchedEffect(firstDecision?.id) {
-        if (firstDecision != null) {
-            reader.focusOn(firstDecision.id)
-            reader.listState.scrollToItem(state.messages.indexOf(firstDecision))
+    // Runs after restoration, so a later approval arrival (or a restore that had to scroll first)
+    // still lands on the answer row. Recomposition alone does not move focus again.
+    LaunchedEffect(decisionFocusId, reader.restorationCompleted) {
+        if (reader.restorationCompleted && decisionFocusId != null) {
+            reader.focusOn(decisionFocusId)
+            val index = state.messages.indexOfFirst { it.id == decisionFocusId }
+            if (index >= 0) reader.listState.scrollToItem(index)
             focus = ThreadWheelFocus.Thread
         }
     }
@@ -75,11 +83,11 @@ fun ThreadScreen(
     LaunchedEffect(state.composer) {
         if (state.composer != seenComposer) {
             seenComposer = state.composer
-            if (firstDecision == null && state.composer.isNotBlank()) focus = ThreadWheelFocus.Send
+            if (decisionFocusId == null && state.composer.isNotBlank()) focus = ThreadWheelFocus.Send
         }
     }
     LaunchedEffect(state.composerFocusRevision) {
-        if (firstDecision == null && state.composerFocusRevision > 0 && state.composer.isNotBlank()) {
+        if (decisionFocusId == null && state.composerFocusRevision > 0 && state.composer.isNotBlank()) {
             focus = ThreadWheelFocus.Send
         }
     }

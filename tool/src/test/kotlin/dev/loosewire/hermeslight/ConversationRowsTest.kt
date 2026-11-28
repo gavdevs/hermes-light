@@ -3,27 +3,41 @@ package dev.loosewire.hermeslight
 import dev.loosewire.hermeslight.net.ApprovalKind
 import dev.loosewire.hermeslight.net.GatewayEvent
 import dev.loosewire.hermeslight.ui.ThreadMessageKind
+import dev.loosewire.hermeslight.ui.ThreadMessageUi
+import dev.loosewire.hermeslight.ui.ThreadPosition
+import dev.loosewire.hermeslight.ui.common.threadRestoreTarget
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ConversationRowsTest {
-    private fun approval(choices: List<String>) =
-        GatewayEvent.ApprovalRequested(
-            requestId = "request:with:colons",
-            kind = ApprovalKind.COMMAND,
-            command = "write report",
-            description = null,
-            path = null,
-            host = null,
-            label = null,
-            risk = null,
-            choices = choices,
-            sessionId = "a",
-        )
+    private fun approval(
+        choices: List<String>,
+        toolName: String? = null,
+        label: String? = null,
+        description: String? = null,
+        host: String? = null,
+        path: String? = null,
+        risk: String? = null,
+        allowAll: Boolean = false,
+    ) = GatewayEvent.ApprovalRequested(
+        requestId = "request:with:colons",
+        kind = if (host != null) ApprovalKind.NETWORK else ApprovalKind.COMMAND,
+        command = "write report",
+        description = description,
+        path = path,
+        host = host,
+        label = label,
+        risk = risk,
+        choices = choices,
+        sessionId = "a",
+        allowAll = allowAll,
+        toolName = toolName,
+    )
 
     @Test
     fun `approval actions start on Yes and never invent Always`() {
@@ -35,9 +49,111 @@ class ConversationRowsTest {
         assertTrue(sending.liveRows().none { it.action?.startsWith("approval:") == true })
         assertTrue(sending.liveRows().any { it.body == "sending…" })
         val acknowledged = sending.reduce(GatewayEvent.ApprovalReceived("request:with:colons", "a"))
-        assertTrue(acknowledged.liveRows().any { it.body == "sending…" })
+        val acknowledgedRows = acknowledged.liveRows()
+        assertTrue(acknowledgedRows.none { it.body == "sending…" })
+        assertTrue(acknowledgedRows.any { it.body == "acknowledged — awaiting gateway" })
+        // Display acknowledgement is not settlement: no answer rows and no settled claim.
+        assertTrue(acknowledgedRows.none { it.action?.startsWith("approval:") == true })
+        assertTrue(acknowledgedRows.none { it.body == "approval settled" })
+        assertNull(acknowledgedRows.blockingDecisionFocusId())
         val settled = acknowledged.settleApprovalResponse("request:with:colons")
-        assertTrue(settled.liveRows().none { it.action?.startsWith("approval:") == true })
+        assertTrue(settled.liveRows().any { it.body == "approval settled" })
+        val expired =
+            acknowledged.reduce(
+                GatewayEvent.ApprovalCancelled("a", reason = "interrupted", requestIds = listOf("request:with:colons")),
+            )
+        assertTrue(expired.liveRows().any { it.body == "expired — answer on desktop" })
+    }
+
+    @Test
+    fun `approval rows pair the question with the requesting tool and permitted choices`() {
+        val allowed =
+            Conversation()
+                .reduce(
+                    approval(
+                        listOf("once", "session", "always", "deny"),
+                        toolName = "terminal",
+                        label = "Run formatter?",
+                        path = "/work",
+                        risk = "writes files",
+                        allowAll = true,
+                    ),
+                ).liveRows()
+        assertTrue(allowed.any { it.body == "Run formatter?" })
+        val context = allowed.single { it.id == "approval:request:with:colons:origin" }.body
+        assertEquals("tool: terminal · path: /work · command: write report · risk: writes files", context)
+        val choices = allowed.filter { it.action?.startsWith("approval:") == true }
+        assertEquals(listOf("Yes", "No", "Always"), choices.map { it.body })
+        assertTrue(allowed.none { it.body == "Session" })
+
+        val unpermitted =
+            Conversation()
+                .reduce(
+                    approval(
+                        listOf("once", "always", "deny"),
+                        toolName = "terminal",
+                        host = "example.com",
+                    ),
+                ).liveRows()
+        assertEquals(
+            listOf("Yes", "No"),
+            unpermitted.filter { it.action?.startsWith("approval:") == true }.map { it.body },
+        )
+        assertTrue(unpermitted.any { it.id == "approval:request:with:colons:origin" && it.body.contains("site: example.com") })
+    }
+
+    @Test
+    fun `blocking focus starts on Yes then the first clarify option`() {
+        val approvalRows = Conversation().reduce(approval(listOf("once", "deny"))).liveRows()
+        assertEquals("approval:request:with:colons:once", approvalRows.blockingDecisionFocusId())
+
+        val clarify =
+            GatewayEvent.ClarifyRequested(
+                clarifyId = "c1",
+                questionId = "q1",
+                text = "Which?",
+                options = listOf("Alpha", "Beta"),
+                multiSelect = false,
+                questions = emptyList(),
+                sessionId = "a",
+            )
+        val clarifyRows = Conversation().reduce(clarify).liveRows()
+        assertEquals("clarify:c1:q1:0", clarifyRows.blockingDecisionFocusId())
+
+        val settled = Conversation().reduce(clarify).reduce(GatewayEvent.ClarifyExpired("c1", true, "a"))
+        assertNull(settled.liveRows().blockingDecisionFocusId())
+    }
+
+    @Test
+    fun `an approval without offered choices is a desktop placeholder with no focus target`() {
+        val rows = Conversation().reduce(approval(emptyList(), toolName = "terminal")).liveRows()
+        assertTrue(rows.any { it.body == "Details unavailable — answer on desktop" })
+        assertTrue(rows.none { it.action?.startsWith("approval:") == true })
+        assertNull(rows.blockingDecisionFocusId())
+    }
+
+    @Test
+    fun `restoring a thread prioritises the blocking decision over the saved position`() {
+        val earlier =
+            listOf(
+                ThreadMessageUi("1", ThreadMessageKind.User, body = "earlier"),
+                ThreadMessageUi("2", ThreadMessageKind.Assistant, body = "reply"),
+            )
+        val rows = earlier + Conversation().reduce(approval(listOf("once", "deny"))).liveRows()
+        val focusId = rows.blockingDecisionFocusId()
+        assertEquals("approval:request:with:colons:once", focusId)
+        val blocking = threadRestoreTarget(rows, ThreadPosition("1"), focusId)
+        assertEquals(focusId, blocking?.id)
+        assertEquals(rows.indexOfFirst { it.id == focusId }, blocking?.index)
+
+        val saved = threadRestoreTarget(rows, ThreadPosition("1"))
+        assertEquals("1", saved?.id)
+        // A stale action id (for example, answered between composition and restore) falls back.
+        val stale = threadRestoreTarget(rows, ThreadPosition("1"), "approval:gone:once")
+        assertEquals("1", stale?.id)
+        val newest = threadRestoreTarget(rows, null)
+        assertEquals(rows.last().id, newest?.id)
+        assertTrue(newest?.alignBottom == true)
     }
 
     @Test

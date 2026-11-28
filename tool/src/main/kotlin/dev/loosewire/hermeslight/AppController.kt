@@ -48,7 +48,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -698,6 +697,7 @@ internal class AppController(
                     transcript(saved, epoch).open(id, row)
                     checkNotNull(runtime) { "Not connected to the dashboard — session was not resumed" }.resume(id)
                     reconcileRunning(epoch)
+                    refreshAttention()
                     if (remembered) refreshLatest(id)
                 } catch (error: CancellationException) {
                     throw error
@@ -1460,55 +1460,38 @@ internal class AppController(
         attentionJob =
             scope.launch {
                 try {
-                    val active = reconcileRunning(epoch)
+                    val revisions = activityRevisions.toMap()
+                    val result = gateway.request("session.active_list", buildJsonObject {})
+                    check(epoch == connectionEpoch) { "Dashboard connection changed before approvals were checked" }
+                    val active = activeSessionIds(result, ::storedId)
+                    val changed = activityRevisions.keys.filter { activityRevisions[it] != revisions[it] }.toSet()
+                    mutable.update { it.reconcileActivity(active, changed) }
+                    // Include idle runtime sessions too: a waiting decision is not transcript activity.
+                    val known = activeSessionIds(result, ::storedId, includeIdle = true)
                     val sessions =
                         (
-                            mutable.value.desktopNotices.keys + active +
-                                listOfNotNull(
-                                    mutable.value.selectedSession?.takeIf { id -> mutable.value.sessions.any { it.id == id } },
-                                )
+                            mutable.value.desktopNotices.keys + mutable.value.conversations.keys + known +
+                                listOfNotNull(mutable.value.selectedSession)
                         ) - GLOBAL_NOTICE
                     for (session in sessions) {
-                        val revision = eventRevisions[session] ?: 0L
-                        val result =
-                            gateway.request(
-                                "approval.pending",
-                                buildJsonObject { put("session_id", runtimeId(session)) },
-                            )
-                        val approvals =
-                            (result as? JsonObject)?.get("approvals") as? JsonArray
-                                ?: continue
-                        if (epoch != connectionEpoch || revision != (eventRevisions[session] ?: 0L)) continue
-                        val events =
-                            approvals.mapNotNull { approval ->
-                                val payload = approval as? JsonObject ?: return@mapNotNull null
-                                val frame =
+                        try {
+                            val revision = eventRevisions[session] ?: 0L
+                            val snapshot =
+                                gateway.request(
+                                    "approval.pending",
                                     buildJsonObject {
-                                        put("method", "event")
-                                        put(
-                                            "params",
-                                            buildJsonObject {
-                                                put("type", "approval.request")
-                                                put("session_id", session)
-                                                put("payload", payload)
-                                            },
-                                        )
-                                    }
-                                val parsed =
-                                    dev.loosewire.hermeslight.net.GatewayEventParser
-                                        .parse(frame.toString())
-                                (parsed as? dev.loosewire.hermeslight.net.ParsedFrame.Event)?.event as? GatewayEvent.ApprovalRequested
-                            }
-                        mutable.update { current ->
-                            var next = current
-                            val present = events.map { it.requestId ?: "approval:$session" }.toSet()
-                            for (notice in current.desktopNotices[session].orEmpty()) {
-                                if (!notice.clarification && notice.id !in present) {
-                                    next = next.settleApproval(session, notice.id)
-                                }
-                            }
-                            for (event in events) next = reduceGatewayEvent(next, event)
-                            next
+                                        put("session_id", runtimeId(session))
+                                        profile?.let(::selectedProfile)?.let { put("profile", it) }
+                                    },
+                                )
+                            if (epoch != connectionEpoch || revision != (eventRevisions[session] ?: 0L)) continue
+                            val events = pendingApprovals(session, snapshot)
+                            mutable.update { it.reconcileApprovals(session, events) }
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            if (epoch != connectionEpoch) return@launch
+                            operationFailure(error)
                         }
                     }
                 } catch (error: CancellationException) {

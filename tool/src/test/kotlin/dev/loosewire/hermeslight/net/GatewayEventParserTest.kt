@@ -104,6 +104,7 @@ class GatewayEventParserTest {
                   "path": "/etc",
                   "access": "read",
                   "risk": "sensitive",
+                  "tool_name": "filesystem",
                   "choices": ["once", "deny"]
                 }
                 """.trimIndent(),
@@ -112,6 +113,7 @@ class GatewayEventParserTest {
         assertEquals(ApprovalKind.ACCESS, requested.kind)
         assertEquals("cat secrets", requested.command)
         assertEquals("/etc", requested.path)
+        assertEquals("filesystem", requested.toolName)
         assertEquals(listOf("once", "deny"), requested.choices)
         assertEquals("s1", requested.sessionId)
         assertFalse(requested.allowAll)
@@ -124,6 +126,7 @@ class GatewayEventParserTest {
         assertEquals(ApprovalKind.COMMAND, defaults.kind)
         assertEquals(listOf("once", "deny"), defaults.choices)
         assertFalse(defaults.allowAll)
+        assertNull(defaults.toolName)
 
         assertEquals(
             GatewayEvent.ApprovalPending("s1"),

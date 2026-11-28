@@ -198,3 +198,40 @@ handling of a connection closed before its request was written. Existing SDK pub
 deprecation and AGP compile-SDK-37 warnings remain.
 
 Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`. Version stays **0.2.4 / code 108**.
+
+## 2026-11-28 — group 7: device approvals and reconnect recovery
+
+Local/development lane; owner SDK `../light-sdk`, `main` at
+`e7efa62bd29d001a29a261c4b5f188ebfb12eca3` (`gavdevs/light-sdk`).
+Pre-existing SDK edits are untouched. Package remains `dev.loosewire.hermeslight`.
+
+- Reconnect queries pending approvals for all runtime sessions, including idle ones, plus the
+  selected and hoisted conversations. Opening a session queries again after runtime resume,
+  eliminating the initial session-list/selection race. One stale session cannot prevent recovery
+  of another. Snapshot parsing validates every entry before absence may settle old requests;
+  connection/event revision guards retain newer pushes.
+- Pending decisions remain hoisted across navigation and feed the Home strip. No recovery path
+  submits a decision. Only explicit wheel/touch activation sends the permitted response.
+- Approval wire choices remain `once` / `deny` / permitted `always`, with `all:false`; clarification
+  uses its actual `clarify.respond` / `clarify.lock` protocol. `approval.received` is a display
+  acknowledgement, not proof the user answered: attention clears only on confirmed settlement
+  or expiry. This safety distinction follows the gateway contract, not the older spec's wording.
+- The requesting tool/site is rendered separately from the question. Initial decision wheel focus
+  wins over restored transcript position; expiry removes actions and shows
+  `expired — answer on desktop`.
+
+No adb/emulator, real-phone approval, live gateway, screenshots, signing, publication or push.
+Task 7.3 remains unchecked: the owner's real approval/thumb verification is not performed.
+The Obsidian vault is unavailable (`/home/gav/Documents/obsidian-vault/Home.md` not found);
+this evidence note records the durable update instead.
+
+Verification after the final group-7 code edit, using the requested Android/JDK environment:
+
+```sh
+./gradlew -Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21" ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug --continue --console=plain
+```
+
+**BUILD SUCCESSFUL in 11s.** All four gates passed. Initial ktlint wrapping failures were corrected.
+Coverage includes cold/idle reconnect recovery, malformed snapshot safety, navigation/strip retention,
+tool payload parsing, permission-gated actions, acknowledgement/expiry, and decision-first restoration.
+Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`; no visual or hardware acceptance is claimed.

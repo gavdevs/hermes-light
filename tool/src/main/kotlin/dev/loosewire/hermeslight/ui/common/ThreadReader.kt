@@ -58,6 +58,10 @@ class ThreadReader internal constructor(
     var focusId by mutableStateOf<String?>(null)
         private set
 
+    /** True once the session's saved position or blocking decision focus has been applied. */
+    var restorationCompleted by mutableStateOf(false)
+        private set
+
     internal var messages: List<ThreadMessageUi> = emptyList()
     internal var onPositionChanged: (ThreadPosition) -> Unit = {}
     internal var onActivate: ((ThreadMessageUi) -> Unit)? = null
@@ -191,21 +195,22 @@ class ThreadReader internal constructor(
         return true
     }
 
-    internal suspend fun restore(position: ThreadPosition?) {
+    internal suspend fun restore(
+        position: ThreadPosition?,
+        initialFocusId: String? = null,
+    ) {
         val current = messages
-        if (current.isEmpty()) return
-        val index =
-            position?.let { p ->
-                current.indexOfFirst { it.id == p.messageId }.takeIf { it >= 0 }
-                    ?: current.indexOfFirst { sameRow(it.id, p.messageId) }
-            } ?: -1
-        if (index >= 0 && position != null) {
-            focusId = current[index].id
-            listState.scrollToItem(index, position.offsetPx.coerceAtLeast(0))
-        } else {
-            focusId = current.last().id
+        val target = threadRestoreTarget(current, position, initialFocusId) ?: return
+        focusId = target.id
+        if (target.alignBottom) {
             scrollToBottomInternal()
+        } else {
+            listState.scrollToItem(target.index, target.offsetPx)
         }
+    }
+
+    internal fun markRestorationCompleted() {
+        restorationCompleted = true
     }
 
     internal fun scrollToBottom() {
@@ -255,6 +260,38 @@ private fun sameRow(
     right: String,
 ): Boolean = left == right || left.substringBefore(':') == right.substringBefore(':')
 
+/**
+ * Where an opening transcript starts. A blocking approval/clarify action outranks the saved
+ * reading position so the first wheel click answers the oldest decision, not a scrolled-away row.
+ */
+internal data class ThreadRestoreTarget(
+    val index: Int,
+    val id: String,
+    val offsetPx: Int = 0,
+    val alignBottom: Boolean = false,
+)
+
+internal fun threadRestoreTarget(
+    messages: List<ThreadMessageUi>,
+    position: ThreadPosition?,
+    initialFocusId: String? = null,
+): ThreadRestoreTarget? {
+    if (messages.isEmpty()) return null
+    val initial = initialFocusId?.let { id -> messages.indexOfFirst { it.id == id } } ?: -1
+    if (initial >= 0) {
+        return ThreadRestoreTarget(initial, messages[initial].id)
+    }
+    val index =
+        position?.let { saved ->
+            messages.indexOfFirst { it.id == saved.messageId }.takeIf { it >= 0 }
+                ?: messages.indexOfFirst { sameRow(it.id, saved.messageId) }
+        } ?: -1
+    if (index >= 0 && position != null) {
+        return ThreadRestoreTarget(index, messages[index].id, position.offsetPx.coerceAtLeast(0))
+    }
+    return ThreadRestoreTarget(messages.lastIndex, messages.last().id, alignBottom = true)
+}
+
 @Composable
 fun rememberThreadReader(
     sessionId: String?,
@@ -263,6 +300,7 @@ fun rememberThreadReader(
     onPositionChanged: (ThreadPosition) -> Unit,
     onActivate: ((ThreadMessageUi) -> Unit)? = null,
     onAction: (String) -> Unit = {},
+    initialFocusId: String? = null,
 ): ThreadReader {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -273,6 +311,7 @@ fun rememberThreadReader(
     val currentPositionCallback = rememberUpdatedState(onPositionChanged)
     val currentActivate = rememberUpdatedState(onActivate)
     val currentAction = rememberUpdatedState(onAction)
+    val currentInitialFocus = rememberUpdatedState(initialFocusId)
     var restored by remember(sessionId) { mutableStateOf(false) }
     var restoreSettled by remember(sessionId) { mutableStateOf(false) }
     var anchorId by remember(sessionId) { mutableStateOf<String?>(null) }
@@ -290,7 +329,8 @@ fun rememberThreadReader(
     LaunchedEffect(sessionId, messages.isNotEmpty()) {
         if (restored || messages.isEmpty()) return@LaunchedEffect
         restored = true
-        reader.restore(currentPosition.value)
+        reader.restore(currentPosition.value, currentInitialFocus.value)
+        reader.markRestorationCompleted()
         restoreSettled = true
     }
 

@@ -17,6 +17,7 @@ import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
+import dev.loosewire.hermeslight.blockingDecisionFocusId
 import dev.loosewire.hermeslight.ui.common.HintLine
 import dev.loosewire.hermeslight.ui.common.StatusLine
 import dev.loosewire.hermeslight.ui.common.ThreadView
@@ -37,6 +38,7 @@ fun HomeScreen(
 ) {
     val colors = LightThemeTokens.colors
     val thread = state.thread
+    val decisionFocusId = thread.messages.blockingDecisionFocusId()
     val reader =
         rememberThreadReader(
             sessionId = thread.sessionId,
@@ -45,6 +47,7 @@ fun HomeScreen(
             onPositionChanged = actions.threadActions.onPositionChanged,
             onActivate = { message -> actions.onOpenThread(message.id) },
             onAction = actions.threadActions.onAction,
+            initialFocusId = decisionFocusId,
         )
     var focus by remember(thread.sessionId) {
         mutableStateOf(if (thread.messages.isEmpty()) HomeWheelFocus.Composer else HomeWheelFocus.Thread)
@@ -53,6 +56,16 @@ fun HomeScreen(
         if (focus == HomeWheelFocus.Status && state.statusStrip == null) HomeWheelFocus.Menu else focus
     LaunchedEffect(state.statusStrip == null) {
         if (state.statusStrip == null && focus == HomeWheelFocus.Status) focus = HomeWheelFocus.Menu
+    }
+    // Never let restoration or a late decision leave the wheel on a scrolled-away row: the first
+    // click on Home must answer, and the press is still explicit.
+    LaunchedEffect(decisionFocusId, reader.restorationCompleted) {
+        if (reader.restorationCompleted && decisionFocusId != null) {
+            reader.focusOn(decisionFocusId)
+            val index = thread.messages.indexOfFirst { it.id == decisionFocusId }
+            if (index >= 0) reader.listState.scrollToItem(index)
+            focus = HomeWheelFocus.Thread
+        }
     }
 
     LaunchedEffect(thread.attachments.isEmpty()) {
@@ -64,11 +77,11 @@ fun HomeScreen(
     LaunchedEffect(thread.composer) {
         if (thread.composer != seenComposer) {
             seenComposer = thread.composer
-            if (thread.composer.isNotBlank()) focus = HomeWheelFocus.Send
+            if (decisionFocusId == null && thread.composer.isNotBlank()) focus = HomeWheelFocus.Send
         }
     }
     LaunchedEffect(thread.composerFocusRevision) {
-        if (thread.composerFocusRevision > 0 && thread.composer.isNotBlank()) {
+        if (decisionFocusId == null && thread.composerFocusRevision > 0 && thread.composer.isNotBlank()) {
             focus = HomeWheelFocus.Send
         }
     }

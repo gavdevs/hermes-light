@@ -124,6 +124,8 @@ sealed interface GatewayEvent {
         val executionGeneration: Int? = null,
         /** Canonical owner prompt id (`prompt_id`), echoed by canonical approval.respond. */
         val promptId: String? = null,
+        /** Requesting tool name when the dashboard sends it; never inferred from the command. */
+        val toolName: String? = null,
     ) : GatewayEvent
 
     data class ApprovalPending(
@@ -615,6 +617,7 @@ object GatewayEventParser {
             allowAll = allowAll,
             executionGeneration = payload.intOrNull("execution_generation"),
             promptId = payload.stringOrNull("prompt_id"),
+            toolName = payload.stringOrNull("tool_name"),
         )
     }
 

@@ -1,11 +1,46 @@
 package dev.loosewire.hermeslight
 
+import dev.loosewire.hermeslight.net.GatewayEvent
 import dev.loosewire.hermeslight.ui.ThreadMessageKind
 import dev.loosewire.hermeslight.ui.ThreadMessageUi
 
 internal fun ApprovalDecision.rowKey(): String = request.requestId ?: "pending"
 
 internal fun ClarifyDecision.rowKey(): String = request.clarifyId ?: request.promptId ?: "pending"
+
+/**
+ * First actionable approval/clarify row. Approvals list Yes before No/Always and clarify lists the
+ * offered options in server order, so this is the blocking focus target on screen open.
+ */
+internal fun List<ThreadMessageUi>.blockingDecisionFocusId(): String? =
+    firstOrNull { message ->
+        val action = message.action ?: return@firstOrNull false
+        action.startsWith("approval:") || action.startsWith("clarify:")
+    }?.id
+
+/** The question as the card states it; never invents detail the gateway did not send. */
+private fun GatewayEvent.ApprovalRequested.displayQuestion(): String =
+    listOf(label, description, command, path, host)
+        .firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotEmpty) }
+        ?: "Approval"
+
+/** The requesting tool, site or path, with the server's risk line; skips the question's echo. */
+private fun GatewayEvent.ApprovalRequested.displayContext(question: String): String? {
+    fun part(
+        label: String,
+        value: String?,
+    ): String? = value?.trim()?.takeIf { it.isNotEmpty() && it != question }?.let { "$label: $it" }
+
+    return listOfNotNull(
+        part("tool", toolName),
+        part("site", host),
+        part("path", path),
+        part("command", command?.takeIf { it != toolName }),
+        part("risk", risk),
+    ).distinct()
+        .takeIf { it.isNotEmpty() }
+        ?.joinToString(" · ")
+}
 
 /** Temporary rows never claim prompt delivery or request settlement from a button press. */
 internal fun Conversation.liveRows(): List<ThreadMessageUi> =
@@ -90,11 +125,9 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
         for (approval in approvals) {
             val key = approval.rowKey()
             val request = approval.request
-            val question = request.label ?: request.description ?: request.command ?: request.path ?: request.host ?: "Approval"
+            val question = request.displayQuestion()
             line("approval:$key", question)
-            listOfNotNull(request.host, request.path, request.risk).distinct().takeIf { it.isNotEmpty() }?.let {
-                line("approval:$key:origin", it.joinToString(" · "))
-            }
+            request.displayContext(question)?.let { line("approval:$key:origin", it) }
             when (approval.status) {
                 DecisionStatus.PENDING -> {
                     val choices = approval.allowedChoices()
@@ -109,7 +142,12 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
                         line("approval:$key:$choice", label, "approval:$key:$choice")
                     }
                 }
-                DecisionStatus.SENDING -> line("approval:$key:sending", "sending…")
+                DecisionStatus.SENDING ->
+                    if (approval.acknowledged) {
+                        line("approval:$key:acknowledged", "acknowledged — awaiting gateway")
+                    } else {
+                        line("approval:$key:sending", "sending…")
+                    }
                 DecisionStatus.SETTLED -> line("approval:$key:settled", "approval settled")
                 DecisionStatus.EXPIRED -> line("approval:$key:expired", "expired — answer on desktop")
             }

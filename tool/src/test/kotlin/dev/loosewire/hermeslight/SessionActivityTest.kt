@@ -102,7 +102,7 @@ class SessionActivityTest {
     fun `malformed active lists cannot turn a remembered run into an idle send`() {
         for (json in listOf("{}", "null", """{"sessions":[{}]}""", """{"sessions":[{"session_key":"s","status":null}]}""")) {
             assertFailsWith<IllegalStateException> {
-                activeSessionIds(Json.parseToJsonElement(json)) { it }
+                activeSessionIds(Json.parseToJsonElement(json), { it })
             }
         }
     }

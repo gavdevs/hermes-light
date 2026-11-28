@@ -49,8 +49,8 @@ Root causes: `Listener` and `DictationTake` share a hard 300 s cap (`CAPTURE_SAM
 
 ## 7. Approvals on the device
 
-- [ ] 7.1 Render `approval.request` as the blocking row set the spec defines (question, tool, Yes / No / Always when allowed), reachable by wheel, focus on Yes.
-- [ ] 7.2 Nothing auto-answers; a pending approval survives navigation and shows in the Home strip.
+- [x] 7.1 Render `approval.request` as the blocking row set the spec defines (question, tool, Yes / No / Always when allowed), reachable by wheel, focus on Yes.
+- [x] 7.2 Nothing auto-answers; a pending approval survives navigation and shows in the Home strip.
 - [ ] 7.3 Verification on the phone with a real approval (owner's thumb) — recorded in evidence.
 
 ## 8. Diagnostics and "send to Hermes"

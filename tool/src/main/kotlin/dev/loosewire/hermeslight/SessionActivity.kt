@@ -12,6 +12,7 @@ internal val LIVE_STATUSES = setOf("starting", "waiting", "working", "streaming"
 internal fun activeSessionIds(
     result: JsonElement?,
     storedId: (String) -> String,
+    includeIdle: Boolean = false,
 ): Set<String> {
     val entries = (result as? JsonObject)?.get("sessions") as? JsonArray
     checkNotNull(entries) { "Dashboard returned no active-session snapshot" }
@@ -23,7 +24,7 @@ internal fun activeSessionIds(
                     ?: (row["session_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             val status = (row["status"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             check(!id.isNullOrBlank() && !status.isNullOrBlank()) { "Dashboard returned an incomplete active session" }
-            if (status.lowercase() in LIVE_STATUSES) add(storedId(id))
+            if (includeIdle || status.lowercase() in LIVE_STATUSES) add(storedId(id))
         }
     }
 }
