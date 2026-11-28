@@ -131,3 +131,14 @@ clarify_id?, request_id?, question_id?}`.
 - [x] 13.4 Same treatment for an approval-shaped tool message if one exists (inspect a real approval payload first; if approvals also arrive as tool JSON, mirror this).
 - [x] 13.5 Unit test using the exact JSON above as a fixture: three labels, question text, answered state, expired state.
 - [x] 13.6 Apply the composer-v4 rules from group 12 to any icon used here (no emoji).
+
+## 14. Decision block must come into view (evidence on 0.3.2)
+
+Confirmed on the AVD: the clarify block DOES render from the tool-message JSON — caption `CLARIFY`,
+`tool: clarify`, then one row per choice with the labels verbatim. It was simply **above the viewport**;
+without scrolling up, the screen showed only the assistant's prose re-ask, which is why it reads as
+"nothing came through".
+
+- [ ] 14.1 When a decision arrives (live event or recovered on open), scroll the thread so the decision block is fully visible and give it focus; never rely on the user finding it.
+- [ ] 14.2 If the block is already above the fold when the thread opens, mark it in the Home strip ("1 decision") and lead with it on open.
+- [ ] 14.3 Test: a thread whose last message is prose and whose decision block sits above scrolls to the block on open.
