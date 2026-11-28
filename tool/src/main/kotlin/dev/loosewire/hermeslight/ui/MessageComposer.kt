@@ -1,44 +1,73 @@
 package dev.loosewire.hermeslight.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightThemeTokens
+import com.thelightphone.sdk.ui.gridUnitsAsDp
+import com.thelightphone.sdk.ui.lightClickable
 import dev.loosewire.hermeslight.ui.common.FRAMED_BLOCK_BORDER_WIDTH
 import dev.loosewire.hermeslight.ui.common.FRAMED_BLOCK_SHAPE
-import dev.loosewire.hermeslight.ui.common.FocusRow
 import dev.loosewire.hermeslight.ui.common.HintLine
 
-/** Full-width SDK-text field; the SDK keyboard owns editing and hold-wheel dictation. */
+/** Which drawn mark a control uses; no control depends on an emoji-font glyph. */
+private enum class ComposerGlyph {
+    Attach,
+    Send,
+    Stop,
+}
+
+/**
+ * One compact row inside the only border the composer draws. The draft preview opens the SDK
+ * editor; hold-wheel dictation is owned by the SDK keyboard, not this field.
+ */
 @Composable
 fun MessageComposer(
     state: ThreadUi,
     fieldFocused: Boolean,
+    modelFocused: Boolean,
     sendFocused: Boolean,
+    stopFocused: Boolean,
     attachFocused: Boolean,
     attachmentsFocused: Boolean,
     onOpenEditor: () -> Unit,
     onSend: () -> Unit,
+    onStop: () -> Unit,
     onAttach: () -> Unit,
+    onOpenModels: () -> Unit,
     onRemove: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LightThemeTokens.colors
-    val canSend = state.running || ((state.composer.isNotBlank() || state.attachments.isNotEmpty()) && state.attachments.all { it.ready })
-    Column(modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) {
+    val controls = composerControls(state.running, state.queued)
+    val canSend = state.canSendDraft()
+    Column(modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
         state.attachmentFeedback?.let { HintLine(it) }
         if (state.attachments.isNotEmpty()) {
             val photos = state.attachments.count { it.photo }
@@ -48,9 +77,18 @@ fun MessageComposer(
                     photos.takeIf { it > 0 }?.let { "$it photo${if (it == 1) "" else "s"}" },
                     files.takeIf { it > 0 }?.let { "$it file${if (it == 1) "" else "s"}" },
                 ).joinToString(" · ")
-            FocusRow(
-                focused = attachmentsFocused,
-                onClick = { state.attachments.forEach { onRemove(it.id) } },
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(COMPOSER_ICON_TARGET)
+                        .drawBehind { if (attachmentsFocused) focusUnderline(colors.content) }
+                        .lightClickable(
+                            role = Role.Button,
+                            onClickLabel = "Remove attachments",
+                            onClick = { state.attachments.forEach { onRemove(it.id) } },
+                        ).padding(horizontal = 6.dp),
+                contentAlignment = Alignment.CenterStart,
             ) {
                 LightText("$summary · remove", LightTextVariant.Superfine, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -61,36 +99,51 @@ fun MessageComposer(
                 }
             }
         }
-        Column(Modifier.fillMaxWidth().border(FRAMED_BLOCK_BORDER_WIDTH, colors.content, FRAMED_BLOCK_SHAPE)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                ComposerAction("+", attachFocused, true, onAttach, Modifier.size(40.dp))
-                LightText(
-                    "Message",
-                    LightTextVariant.Superfine,
-                    modifier = Modifier.weight(1f).padding(start = 8.dp),
-                    lighten = true,
-                    align = TextAlign.Start,
-                )
-                ComposerAction(
-                    composerGlyph(state.running, state.queued),
-                    sendFocused,
-                    canSend,
-                    onSend,
-                    Modifier.size(48.dp),
-                )
-            }
-            FocusRow(
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(COMPOSER_COLLAPSED_HEIGHT)
+                    .border(FRAMED_BLOCK_BORDER_WIDTH, colors.content, FRAMED_BLOCK_SHAPE)
+                    .padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ComposerGlyphTarget(
+                glyph = ComposerGlyph.Attach,
+                focused = attachFocused,
+                enabled = true,
+                description = COMPOSER_ATTACH_LABEL,
+                onClick = onAttach,
+            )
+            ComposerModelTarget(
+                label = state.modelSelector.composerLabel(),
+                focused = modelFocused,
+                onClick = onOpenModels,
+                modifier = Modifier.widthIn(max = 8f.gridUnitsAsDp()),
+            )
+            ComposerField(
+                state = state,
                 focused = fieldFocused,
                 onClick = onOpenEditor,
-                contentPadding = PaddingValues(start = 12.dp, end = 14.dp, top = 4.dp, bottom = 12.dp),
-            ) {
-                LightText(
-                    text = state.composer.ifBlank { "hold the wheel to talk" },
-                    variant = LightTextVariant.Copy,
-                    align = TextAlign.Start,
-                    modifier = Modifier.fillMaxWidth(),
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (controls.showStop) {
+                ComposerGlyphTarget(
+                    glyph = ComposerGlyph.Stop,
+                    focused = stopFocused,
+                    enabled = state.running,
+                    description = COMPOSER_STOP_LABEL,
+                    onClick = onStop,
+                )
+            }
+            if (controls.showSend) {
+                ComposerGlyphTarget(
+                    glyph = ComposerGlyph.Send,
+                    focused = sendFocused,
+                    enabled = canSend,
+                    description = COMPOSER_SEND_LABEL,
+                    onClick = onSend,
+                    queued = controls.queued,
                 )
             }
         }
@@ -98,22 +151,180 @@ fun MessageComposer(
 }
 
 @Composable
-private fun ComposerAction(
-    glyph: String,
+private fun ComposerGlyphTarget(
+    glyph: ComposerGlyph,
     focused: Boolean,
     enabled: Boolean,
+    description: String,
     onClick: () -> Unit,
-    modifier: Modifier,
+    queued: Boolean = false,
 ) {
-    FocusRow(
-        focused = focused,
-        enabled = enabled,
-        onClick = if (enabled) onClick else null,
-        modifier = modifier,
-        contentPadding = PaddingValues(4.dp),
+    val colors = LightThemeTokens.colors
+    val tint = if (enabled) colors.content else colors.contentSecondary
+    val focusColor = colors.content
+    Box(
+        modifier =
+            Modifier
+                .size(COMPOSER_ICON_TARGET)
+                .drawBehind { if (focused) focusUnderline(focusColor) }
+                .lightClickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClickLabel = description,
+                    onClick = onClick,
+                ).semantics {
+                    contentDescription = description
+                    if (queued) stateDescription = "queued"
+                },
+        contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-            LightText(glyph, LightTextVariant.Copy, lighten = !enabled, align = TextAlign.Center)
+        Canvas(Modifier.size(COMPOSER_ICON_GLYPH)) {
+            drawComposerGlyph(glyph, tint, queued)
+        }
+    }
+}
+
+@Composable
+private fun ComposerModelTarget(
+    label: String,
+    focused: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val focusColor = LightThemeTokens.colors.content
+    Box(
+        modifier =
+            modifier
+                .height(COMPOSER_ICON_TARGET)
+                .drawBehind { if (focused) focusUnderline(focusColor) }
+                .lightClickable(
+                    role = Role.Button,
+                    onClickLabel = "Choose model",
+                    onClick = onClick,
+                ).semantics {
+                    contentDescription = "Model: $label"
+                },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        LightText(
+            text = label,
+            variant = LightTextVariant.Superfine,
+            lighten = true,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun ComposerField(
+    state: ThreadUi,
+    focused: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val focusColor = LightThemeTokens.colors.content
+    Box(
+        modifier =
+            modifier
+                .height(COMPOSER_ICON_TARGET)
+                .drawBehind { if (focused) focusUnderline(focusColor) }
+                .lightClickable(
+                    role = Role.Button,
+                    onClickLabel = "Edit message",
+                    onClick = onClick,
+                ).semantics {
+                    contentDescription = COMPOSER_FIELD_LABEL
+                }.padding(horizontal = 6.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        LightText(
+            text = state.composer.ifBlank { "hold the wheel to talk" },
+            variant = LightTextVariant.Detail,
+            align = TextAlign.Start,
+            lighten = state.composer.isBlank(),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** A focus mark that stays inside the control: a short bottom rule, never an inner border. */
+private fun DrawScope.focusUnderline(color: Color) {
+    val thickness = 1.dp.toPx()
+    val width = size.width * 0.5f
+    drawRect(
+        color = color,
+        topLeft = Offset((size.width - width) / 2f, size.height - thickness),
+        size = Size(width, thickness),
+    )
+}
+
+/** Monochrome marks drawn at [COMPOSER_ICON_GLYPH]; the queued dot rides the send arrow. */
+private fun DrawScope.drawComposerGlyph(
+    glyph: ComposerGlyph,
+    color: Color,
+    queued: Boolean,
+) {
+    val width = size.width
+    val height = size.height
+    val stroke = 1.8.dp.toPx()
+    when (glyph) {
+        ComposerGlyph.Attach -> {
+            drawLine(
+                color = color,
+                start = Offset(width * 0.5f, height * 0.16f),
+                end = Offset(width * 0.5f, height * 0.84f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = color,
+                start = Offset(width * 0.16f, height * 0.5f),
+                end = Offset(width * 0.84f, height * 0.5f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+        }
+        ComposerGlyph.Send -> {
+            val tip = Offset(width * 0.5f, height * 0.14f)
+            drawLine(
+                color = color,
+                start = Offset(width * 0.5f, height * 0.86f),
+                end = tip,
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = color,
+                start = Offset(width * 0.22f, height * 0.42f),
+                end = tip,
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = color,
+                start = tip,
+                end = Offset(width * 0.78f, height * 0.42f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round,
+            )
+            if (queued) {
+                drawCircle(
+                    color = color,
+                    radius = width * 0.14f,
+                    center = Offset(width * 0.86f, height * 0.84f),
+                )
+            }
+        }
+        ComposerGlyph.Stop -> {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(width * 0.22f, height * 0.22f),
+                size = Size(width * 0.56f, height * 0.56f),
+                cornerRadius = CornerRadius(2.dp.toPx()),
+            )
         }
     }
 }

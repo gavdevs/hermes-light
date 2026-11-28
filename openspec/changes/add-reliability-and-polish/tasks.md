@@ -97,14 +97,14 @@ on `stopping`; a stale-false running flag made the tap a no-op.
 
 ## 12. Composer v4 and chrome (owner feedback)
 
-- [ ] 12.1 No emoji anywhere in the UI. Replace `↑ ⏸ ⏳ +` with drawn monochrome icons (or SDK icons): arrow, square, and a small dot/clock for queued. Nothing may depend on the emoji font.
-- [ ] 12.2 Remove the divider/left border on the send control; only the outer field border remains.
-- [ ] 12.3 While a turn runs, show BOTH controls: a square stop and an arrow send (send queues). While idle, the arrow only.
-- [ ] 12.4 Shrink the composer: collapsed field height ≤ 56 dp, icon targets 40 dp with a 20 dp glyph, top row padding tightened; the send icon may not dominate the row.
-- [ ] 12.5 Model picker in the composer area: a compact model label (current model, truncated) that opens a wheel list of available models from `GET api/config` (provider + model); selecting sets the model for this session and the label updates.
-- [ ] 12.6 Top bar: reduce to one 44 dp row — 32 dp back target, bot/session name at caption size, no second row; reclaim the space for the thread.
-- [ ] 12.7 Tool blocks: keep one 1 dp border, drop inner dividers, keep the caption line.
-- [ ] 12.8 Tests: icon state mapping, collapsed height constant, model selector state, top-bar height constant.
+- [x] 12.1 No emoji anywhere in the UI. Replace `↑ ⏸ ⏳ +` with drawn monochrome icons (or SDK icons): arrow, square, and a small dot/clock for queued. Nothing may depend on the emoji font.
+- [x] 12.2 Remove the divider/left border on the send control; only the outer field border remains.
+- [x] 12.3 While a turn runs, show BOTH controls: a square stop and an arrow send (send queues). While idle, the arrow only.
+- [x] 12.4 Shrink the composer: collapsed field height ≤ 56 dp, icon targets 40 dp with a 20 dp glyph, top row padding tightened; the send icon may not dominate the row.
+- [x] 12.5 Model picker in the composer area: a compact model label (current model, truncated) that opens a wheel list of available models from `GET api/config` (provider + model); selecting sets the model for this session and the label updates.
+- [x] 12.6 Top bar: reduce to one 44 dp row — 32 dp back target, bot/session name at caption size, no second row; reclaim the space for the thread.
+- [x] 12.7 Tool blocks: keep one 1 dp border, drop inner dividers, keep the caption line.
+- [x] 12.8 Tests: icon state mapping, collapsed height constant, model selector state, top-bar height constant.
 
 ## 13. Clarify arrives as a tool message with JSON — render it (device evidence, 0.3.1)
 

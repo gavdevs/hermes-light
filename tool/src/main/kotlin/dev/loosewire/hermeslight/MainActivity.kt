@@ -42,6 +42,7 @@ import dev.loosewire.hermeslight.ui.ListPosition
 import dev.loosewire.hermeslight.ui.MenuActions
 import dev.loosewire.hermeslight.ui.MenuScreen
 import dev.loosewire.hermeslight.ui.MenuUi
+import dev.loosewire.hermeslight.ui.ModelSelectorSheet
 import dev.loosewire.hermeslight.ui.ProviderUi
 import dev.loosewire.hermeslight.ui.SessionsActions
 import dev.loosewire.hermeslight.ui.SessionsScreen
@@ -198,6 +199,7 @@ private fun SimpleLightScreen<Unit>.Surface(
     var composing by remember(state.selectedSession, state.profileVersion) { mutableStateOf(false) }
     var composerFocusRevision by remember(state.selectedSession, state.profileVersion) { mutableIntStateOf(0) }
     var attaching by remember(state.selectedSession, state.profileVersion) { mutableStateOf(false) }
+    var choosingModel by remember(state.selectedSession, state.profileVersion) { mutableStateOf(false) }
     var pickerOwner by remember { mutableStateOf<Triple<String, Boolean, Int>?>(null) }
     val picker =
         rememberContentPickerLauncher { result ->
@@ -333,6 +335,12 @@ private fun SimpleLightScreen<Unit>.Surface(
             },
             onRemoveAttachment = { id -> state.selectedSession?.let { controller.removeAttachment(it, id) } },
             onDiagnostics = { openDiagnostics() },
+            onOpenModels = {
+                choosingModel = true
+                controller.loadModels()
+            },
+            onSelectModel = controller::selectModel,
+            onConfirmModel = controller::confirmModel,
         )
     LightTheme(colors = LightThemeColors.Dark) {
         CompositionLocalProvider(LocalScreenWheel provides wheel) {
@@ -353,6 +361,17 @@ private fun SimpleLightScreen<Unit>.Surface(
                     )
                 !state.initialized -> LightText("connecting…", LightTextVariant.Detail)
                 attaching -> AttachmentSheet(threadActions.onPickAttachment) { attaching = false }
+                choosingModel ->
+                    ModelSelectorSheet(
+                        state = thread.modelSelector,
+                        onSelect = threadActions.onSelectModel,
+                        onRefresh = controller::loadModels,
+                        onConfirm = threadActions.onConfirmModel,
+                        onClose = {
+                            controller.dismissModels()
+                            choosingModel = false
+                        },
+                    )
                 composing ->
                     ComposerEditor(thread, threadActions) {
                         composerFocusRevision++

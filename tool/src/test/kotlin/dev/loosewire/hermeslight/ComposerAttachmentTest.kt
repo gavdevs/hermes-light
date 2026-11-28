@@ -4,7 +4,6 @@ import dev.loosewire.hermeslight.data.TranscriptMessage
 import dev.loosewire.hermeslight.net.GatewayRpcException
 import dev.loosewire.hermeslight.net.RpcFailureKind
 import dev.loosewire.hermeslight.net.SessionRuntime
-import dev.loosewire.hermeslight.ui.composerGlyph
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -108,14 +107,6 @@ class ComposerAttachmentTest {
         assertTrue(unknown.attachments.isEmpty())
         assertEquals(listOf(ready), unknown.prompts.single().attachments)
         assertTrue(unknown.prompts.single().outcomeUnknown)
-    }
-
-    @Test
-    fun `control maps send stop and queued with running taking priority`() {
-        assertEquals("↑", composerGlyph(running = false, queued = false))
-        assertEquals("⏸", composerGlyph(running = true, queued = false))
-        assertEquals("⏳", composerGlyph(running = false, queued = true))
-        assertEquals("⏸", composerGlyph(running = true, queued = true))
     }
 
     @Test

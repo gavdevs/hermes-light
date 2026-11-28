@@ -201,6 +201,7 @@ internal fun AppState.threadUi(): ThreadUi {
         focusComposer = selectedSession != null && selectedSession == createdSession,
         running = conversation.running,
         voiceFeedback = voiceFeedback,
+        modelSelector = modelSelector,
         voicePhase =
             when (voiceState) {
                 Listener.State.Listening -> VoicePhase.Listening

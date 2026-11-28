@@ -54,6 +54,12 @@ sealed interface GatewayEvent {
         override val sessionId: String?,
         /** Resume-style prompt snapshot; the socket delivers these through the normal event path. */
         val clarifications: List<ClarifyRequested> = emptyList(),
+        /** Session-authoritative model after a `/model` commit; absent when the event omits it. */
+        val model: String? = null,
+        val provider: String? = null,
+        /** Owner counters the next fenced edit must quote. */
+        val revision: Int? = null,
+        val executionGeneration: Int? = null,
     ) : GatewayEvent
 
     data class SessionStatus(
@@ -459,13 +465,19 @@ object GatewayEventParser {
                     replayEpoch = payload.stringOrNull("replay_epoch"),
                 )
 
-            "session.info" ->
+            "session.info" -> {
+                val info = payload.objectOrNull("info")
                 GatewayEvent.SessionInfo(
                     status = payload.stringOrNull("status"),
                     title = payload.stringOrNull("title"),
                     sessionId = sessionId,
                     clarifications = recoveredClarifications(payload, sessionId),
+                    model = payload.stringOrNull("model") ?: info?.stringOrNull("model"),
+                    provider = payload.stringOrNull("provider") ?: info?.stringOrNull("provider"),
+                    revision = payload.intOrNull("revision"),
+                    executionGeneration = payload.intOrNull("execution_generation"),
                 )
+            }
 
             "session.status" -> {
                 val status = payload.stringOrNull("status")

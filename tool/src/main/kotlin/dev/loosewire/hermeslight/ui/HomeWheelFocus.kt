@@ -1,18 +1,21 @@
 package dev.loosewire.hermeslight.ui
 
 /**
- * Home focus: transcript; plus → attachments → composer → Send → Menu → attention strip.
+ * Home focus: transcript; plus → attachments → model → stop (while running) → Send → Menu →
+ * attention strip.
  *
  * The transcript is a hard stop at both ends: a wheel turn never crosses out of it. When the
  * turn reaches an end, older/newer paging happens only while the server reports more. The
- * composer, Send and Menu stay reachable through their explicit controls; the remaining states
- * are entered when Home starts there (an empty transcript or a restored draft) or from that
- * explicit traversal.
+ * composer, model, stop, Send and Menu stay reachable through their explicit controls; the
+ * remaining states are entered when Home starts there (an empty transcript or a restored draft)
+ * or from that explicit traversal.
  */
 internal enum class HomeWheelFocus {
     Thread,
     Attach,
     Attachments,
+    Model,
+    Stop,
     Composer,
     Send,
     Menu,
@@ -22,13 +25,16 @@ internal enum class HomeWheelFocus {
     fun previous(
         hasMessages: Boolean,
         hasAttachments: Boolean = false,
+        running: Boolean = false,
     ): HomeWheelFocus =
         when (this) {
             Thread -> Thread
             Attach -> if (hasMessages) Thread else Attach
             Attachments -> Attach
+            Model -> if (hasAttachments) Attachments else Attach
+            Stop -> Model
             Composer -> if (hasAttachments) Attachments else Attach
-            Send -> Composer
+            Send -> if (running) Stop else Model
             Menu -> Send
             Status -> Menu
         }
@@ -37,11 +43,14 @@ internal enum class HomeWheelFocus {
         hasMessages: Boolean,
         hasStatus: Boolean,
         hasAttachments: Boolean = false,
+        running: Boolean = false,
     ): HomeWheelFocus =
         when (this) {
             Thread -> Thread
-            Attach -> if (hasAttachments) Attachments else Composer
-            Attachments -> Composer
+            Attach -> if (hasAttachments) Attachments else Model
+            Attachments -> Model
+            Model -> if (running) Stop else Send
+            Stop -> Send
             Composer -> Send
             Send -> Menu
             Menu ->
@@ -55,15 +64,18 @@ internal enum class HomeWheelFocus {
 }
 
 /**
- * Thread chrome focus order: plus, attachment removal, composer, Send.
+ * Thread chrome focus order: plus, attachment removal, model, stop (while running), composer,
+ * Send.
  *
  * The transcript never crosses into chrome on a turn. An empty transcript is not focusable at
- * all. From the composer, up reaches removal/plus; the plus stops at an empty thread's top.
+ * all. From the composer, up reaches the chrome row; the plus stops at an empty thread's top.
  */
 internal enum class ThreadWheelFocus {
     Thread,
     Attach,
     Attachments,
+    Model,
+    Stop,
     Composer,
     Send,
     ;
@@ -71,23 +83,29 @@ internal enum class ThreadWheelFocus {
     fun previous(
         hasMessages: Boolean,
         hasAttachments: Boolean = false,
+        running: Boolean = false,
     ): ThreadWheelFocus =
         when (this) {
             Thread -> Thread
             Attach -> if (hasMessages) Thread else Attach
             Attachments -> Attach
+            Model -> if (hasAttachments) Attachments else Attach
+            Stop -> Model
             Composer -> if (hasAttachments) Attachments else Attach
-            Send -> Composer
+            Send -> if (running) Stop else Model
         }
 
     fun next(
         hasMessages: Boolean,
         hasAttachments: Boolean = false,
+        running: Boolean = false,
     ): ThreadWheelFocus =
         when (this) {
             Thread -> Thread
-            Attach -> if (hasAttachments) Attachments else Composer
-            Attachments -> Composer
+            Attach -> if (hasAttachments) Attachments else Model
+            Attachments -> Model
+            Model -> if (running) Stop else Send
+            Stop -> Send
             Composer -> Send
             Send -> if (hasMessages) Thread else Composer
         }

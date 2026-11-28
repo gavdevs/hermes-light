@@ -495,6 +495,20 @@ class GatewayEventParserTest {
     }
 
     @Test
+    fun `session info carries the session model and mutation fences`() {
+        val info =
+            event(
+                "session.info",
+                """{"status":"idle","model":"gpt-5","provider":"openai","revision":7,"execution_generation":2}""",
+            ) as GatewayEvent.SessionInfo
+
+        assertEquals("gpt-5", info.model)
+        assertEquals("openai", info.provider)
+        assertEquals(7, info.revision)
+        assertEquals(2, info.executionGeneration)
+    }
+
+    @Test
     fun `json-rpc responses and server requests are classified`() {
         val response =
             GatewayEventParser.parse(

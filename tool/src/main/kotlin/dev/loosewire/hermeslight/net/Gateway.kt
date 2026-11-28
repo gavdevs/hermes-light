@@ -425,6 +425,7 @@ class Gateway(
     suspend fun resumeSession(
         storedTipId: String,
         profile: String? = null,
+        onSnapshot: (JsonObject) -> Unit = {},
         onRecoveredDecision: (GatewayEvent) -> Unit = listener::onEvent,
     ): String {
         require(storedTipId.isNotBlank()) { "storedTipId must not be blank" }
@@ -444,6 +445,7 @@ class Gateway(
                 kind = RpcFailureKind.REJECTED,
             )
         }
+        (result as? JsonObject)?.let(onSnapshot)
         for (event in GatewayEventParser.recoveredClarifications(result as JsonObject, runtimeId)) onRecoveredDecision(event)
         return runtimeId
     }

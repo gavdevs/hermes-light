@@ -20,6 +20,10 @@ SessionRenameRequest and SessionSearchModels contracts; integer/string runtime c
 their JSON types.
 Photo/file upload data-URL request models, uploaded-path attachment RPCs and file reference text
 follow Hermes Mobile's HermesApiService, ManagedFile and ChatViewModel attachment contracts.
+Session model selection follows its ChatModelSwitchDelegate and SessionMutations contracts:
+model options come from `GET api/config` providers plus `GET api/model/options`, a pick becomes a
+revision/generation-fenced `session.mutate operation=model`, and guarded targets require the
+owner's explicit `confirmation_required` token retry; no reference UI was copied.
 
 Light SDK and its dependencies retain their respective licenses.
 BrightHermes patterns are reused with the owner's permission.

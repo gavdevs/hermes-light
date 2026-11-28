@@ -418,3 +418,81 @@ No adb/emulator, installation, screenshot/UI dump, real response submission, pub
 SDK text-node use and reader state are covered statically/unit-tested, not LP3 visual/device proof.
 Parent acceptance must inspect the actual option text nodes on the phone-shaped surface.
 The canonical Obsidian vault remains unavailable; this evidence note records the durable state.
+
+## 2026-11-28 — group 12: composer v4 and compact chrome (0.3.2 / code 112)
+
+Owner feedback replaces the composer-v3 text glyph contract; app-owned controls must not rely
+on an emoji font. Version source is `tool/lighttool.toml`: **0.3.2 / code 112**, package
+**dev.loosewire.hermeslight**.
+
+- Composer: monochrome drawing paths, independent Stop and Send (Send queues during a running
+  turn), no left rule/divider on icon controls, one outer 1 dp field border. Collapsed field is
+  bounded at 56 dp with 40 dp action targets and 20 dp icons.
+- Model picker: composer-owned wheel-list overlay, not a seventh navigation destination.
+  Selection is session-scoped; a gateway confirmation is a separate explicit action, never
+  automatically accepted. Errors retain the previously confirmed model and the draft.
+- Chrome: one 44 dp Home/Thread header, 32 dp back target and caption-size name; tool blocks
+  retain their caption and single outer 1 dp border without inner rules.
+- The SDK editor and hold-wheel draft flow remain separate from Send; closing the model picker
+  returns to the existing composer without submitting text.
+
+Reference-client evidence: `hermes-mobile`'s `ChatModelSwitchDelegate` sends a session model
+selection through its config-set abstraction; `data/ws/SessionMutations.kt` translates that into
+**`session.mutate`, operation `model`**, with revision/generation fences and `{model, provider,
+confirm?}` payload. That authority path, not a global config PATCH, is the session choice contract.
+The configuration source is **`GET api/config`** (selected profile, `include_defaults=false`).
+Like the reference picker, **`GET api/model/options`** optionally enriches provider catalogs.
+The session model and revision/execution-generation fences come from resume/info and the
+session-list snapshot; missing fences are shown as an error rather than guessed.
+Regression coverage includes catalog shapes, session-versus-default precedence, loading/failure
+state retention, acknowledged model changes, explicit confirmation, stale scopes and event parsing.
+
+Local/development lane: owner SDK `../light-sdk`, branch `main`, revision
+`e7efa62bd29d001a29a261c4b5f188ebfb12eca3`, origin `gavdevs/light-sdk`. Existing SDK edits were
+left untouched. No official-builder compatibility or signed release is implied.
+
+No adb/emulator, installation, live model mutation, screenshot of the actual app, physical-wheel
+acceptance, publication or push. The task explicitly forbids adb/emulator; LP3 visual acceptance
+remains pending. The canonical Obsidian vault is unavailable (`Home.md` not found); this change's
+evidence and roadmap are the durable project record, with no vault note changed.
+
+12.7 required no code change: `FramedBlock` already draws the one 1 dp border; `ToolBlock` and
+`ReasoningBlock` contain only their caption, measured output and optional expansion caption.
+The rule in `ThreadNotices` is outside these blocks. Existing outer wheel-focus indication is
+not an inner divider.
+
+Throwaway host geometry check read the actual dimension constants: **56 / 40 / 20 / 44 / 32 dp**
+(field / target / icon / header / back). All bounds passed for the **411×472 dp** budget.
+Header plus field leaves 372 dp before the model row, notices and spacing; three icon targets
+leave 279 dp before text padding at 399 dp inner width. This is only dimensional proof, not
+Compose rendering or actual LP3 visual acceptance. No temporary script was retained.
+
+Initial implementation verification (superseded by the wheel-access correction below):
+
+```sh
+export ANDROID_HOME="$HOME/.local/share/light-tern-toolchain/android-sdk"
+export JAVA_HOME="$HOME/.local/opt/temurin21"
+export PATH="$JAVA_HOME/bin:$PATH"
+./gradlew -Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21" ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug --continue --console=plain
+```
+
+**BUILD SUCCESSFUL in 12s.** All four requested gates passed. JUnit XML totals: **418 tests across
+40 classes; zero failures, errors or skips**. The initial run caught ktlint wrapping and one
+focus-test traversal that skipped the Attach step; these were corrected before the final run.
+Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`. Existing SDK publication/compile-SDK
+and redundant-branch warnings remain. This proves local build/state behavior, not actual
+rendering, live gateway mutation or physical-wheel acceptance.
+
+Post-review wheel-access correction: nonempty Home/Thread readers now end with an explicit
+**Message controls** action row. A wheel click there focuses Model; the next down-turn reaches
+Stop while running (then Send). Turns at transcript ends retain their hard stops, tool clicks
+still expand, and approval focus still wins on arrival. This closes the tool-only-history case
+without requiring touch, a draft or a successful voice take merely to reach Model/Stop.
+The new reader-activation test exercises default selection, explicit entry, idle/running control
+traversal, no external message activation, and preservation of the empty-thread placeholder.
+
+Final verification after the wheel-access correction and the last test import edit used the
+same four-gate command above: **BUILD SUCCESSFUL in 2s**. JUnit XML totals: **419 tests across
+40 classes; zero failures, errors or skips**. The correction's first run found only import
+ordering, corrected before this final run. Artifact path and no-adb/emulator/visual-acceptance
+limits are unchanged.

@@ -200,7 +200,7 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
                         for ((index, choice) in question.choices.withIndex()) {
                             val action = "$prefix:$index"
                             val selected = choice in clarify.selectedChoices[question.id].orEmpty()
-                            add(ThreadActionUi(action, (if (selected) "✓ " else "") + choice, action))
+                            add(ThreadActionUi(action, (if (selected) "selected — " else "") + choice, action))
                         }
                     }
                     if (questions.size > 1 || questions.any { it.multiSelect }) {

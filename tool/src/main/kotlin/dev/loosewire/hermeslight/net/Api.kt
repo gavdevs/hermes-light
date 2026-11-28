@@ -53,6 +53,12 @@ data class DashboardProfile(
     val gatewayRunning: Boolean = false,
 )
 
+/** Owner counters a session-authority mutation must quote: revision, plus the execution generation. */
+data class SessionFence(
+    val revision: Int,
+    val generation: Int?,
+)
+
 enum class ApiErrorKind {
     UNAUTHORIZED,
     HTTP,
@@ -136,6 +142,56 @@ class Api(
                 gatewayRunning = profile.gateway_running.asLenientBooleanOrNull() ?: false,
             )
         }
+    }
+
+    /**
+     * Saved dashboard config. `model` is the profile's default model id and `providers` maps each
+     * provider slug to its models, which is all the session model picker needs.
+     */
+    suspend fun config(
+        endpoint: Endpoint,
+        profile: String? = null,
+    ): JsonObject =
+        decode(
+            getJson(
+                endpoint,
+                emptyList(),
+                mapOf("profile" to profile, "include_defaults" to "false"),
+                basePath = "api/config",
+            ),
+        )
+
+    /** Authenticated provider/model catalog; optional enrichment for [config]. */
+    suspend fun modelOptions(
+        endpoint: Endpoint,
+        profile: String? = null,
+    ): JsonObject =
+        decode(
+            getJson(
+                endpoint,
+                emptyList(),
+                mapOf(
+                    "profile" to profile,
+                    "refresh" to "false",
+                    "include_unconfigured" to "false",
+                ),
+                basePath = "api/model/options",
+            ),
+        )
+
+    /** Owner counters for a fenced gateway edit, read from the dashboard's session snapshot. */
+    suspend fun sessionFence(
+        endpoint: Endpoint,
+        id: String,
+    ): SessionFence {
+        val fence = mutationFence(endpoint, id)
+        val revision =
+            fence.revision.asIntOrNull()
+                ?: throw ApiException(
+                    message = "Dashboard returned an unexpected session revision",
+                    kind = ApiErrorKind.INVALID_RESPONSE,
+                )
+        return SessionFence(revision, fence.generation?.asIntOrNull())
     }
 
     suspend fun sessions(

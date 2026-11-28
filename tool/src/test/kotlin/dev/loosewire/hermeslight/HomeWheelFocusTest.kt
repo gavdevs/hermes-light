@@ -27,7 +27,8 @@ class HomeWheelFocusTest {
     @Test
     fun `Home keeps its other states for explicit entry`() {
         assertEquals(HomeWheelFocus.Attach, HomeWheelFocus.Composer.previous(hasMessages = true))
-        assertEquals(HomeWheelFocus.Composer, HomeWheelFocus.Send.previous(hasMessages = true))
+        assertEquals(HomeWheelFocus.Model, HomeWheelFocus.Send.previous(hasMessages = true))
+        assertEquals(HomeWheelFocus.Stop, HomeWheelFocus.Send.previous(hasMessages = true, running = true))
         assertEquals(
             HomeWheelFocus.Menu,
             HomeWheelFocus.Send.next(hasMessages = true, hasStatus = false),
@@ -40,9 +41,30 @@ class HomeWheelFocusTest {
     }
 
     @Test
-    fun `empty Home cycles composer Send and Menu without entering the transcript`() {
+    fun `chrome row reaches the model picker and a conditional stop without leaving the thread ends`() {
+        assertEquals(HomeWheelFocus.Model, HomeWheelFocus.Attach.next(hasMessages = true, hasStatus = false))
+        assertEquals(HomeWheelFocus.Send, HomeWheelFocus.Model.next(hasMessages = true, hasStatus = false))
+        assertEquals(HomeWheelFocus.Stop, HomeWheelFocus.Model.next(hasMessages = true, hasStatus = false, running = true))
+        assertEquals(HomeWheelFocus.Send, HomeWheelFocus.Stop.next(hasMessages = true, hasStatus = false, running = true))
+        assertEquals(HomeWheelFocus.Model, HomeWheelFocus.Stop.previous(hasMessages = true, running = true))
+
+        assertEquals(ThreadWheelFocus.Model, ThreadWheelFocus.Attach.next(hasMessages = true))
+        assertEquals(ThreadWheelFocus.Send, ThreadWheelFocus.Model.next(hasMessages = true))
+        assertEquals(ThreadWheelFocus.Stop, ThreadWheelFocus.Model.next(hasMessages = true, running = true))
+        assertEquals(ThreadWheelFocus.Send, ThreadWheelFocus.Stop.next(hasMessages = true, running = true))
+        assertEquals(ThreadWheelFocus.Stop, ThreadWheelFocus.Send.previous(hasMessages = true, running = true))
+        val afterStop = ThreadWheelFocus.Stop.next(hasMessages = true, running = true)
+        assertEquals(ThreadWheelFocus.Thread, afterStop.next(hasMessages = true, running = true))
+        assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Thread.next(hasMessages = true, running = true))
+    }
+
+    @Test
+    fun `empty Home cycles composer chrome Send and Menu without entering the transcript`() {
         var focus = HomeWheelFocus.Composer
-        assertEquals(HomeWheelFocus.Attach, focus.previous(hasMessages = false))
+        focus = focus.previous(hasMessages = false)
+        assertEquals(HomeWheelFocus.Attach, focus)
+        focus = focus.next(hasMessages = false, hasStatus = false)
+        assertEquals(HomeWheelFocus.Model, focus)
         focus = focus.next(hasMessages = false, hasStatus = false)
         assertEquals(HomeWheelFocus.Send, focus)
         focus = focus.next(hasMessages = false, hasStatus = false)
@@ -85,7 +107,7 @@ class HomeWheelFocusTest {
 
     @Test
     fun `Thread screen cycle enters the transcript only when messages exist`() {
-        assertEquals(ThreadWheelFocus.Composer, ThreadWheelFocus.Send.previous(hasMessages = true))
+        assertEquals(ThreadWheelFocus.Model, ThreadWheelFocus.Send.previous(hasMessages = true))
         assertEquals(ThreadWheelFocus.Attach, ThreadWheelFocus.Composer.previous(hasMessages = false))
         assertEquals(ThreadWheelFocus.Send, ThreadWheelFocus.Composer.next(hasMessages = false))
         assertEquals(
@@ -103,12 +125,12 @@ class HomeWheelFocusTest {
         assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Attach.previous(true))
         assertEquals(ThreadWheelFocus.Attach, ThreadWheelFocus.Attach.previous(false))
         assertEquals(ThreadWheelFocus.Attachments, ThreadWheelFocus.Attach.next(false, hasAttachments = true))
-        assertEquals(ThreadWheelFocus.Composer, ThreadWheelFocus.Attachments.next(false, hasAttachments = true))
+        assertEquals(ThreadWheelFocus.Model, ThreadWheelFocus.Attachments.next(false, hasAttachments = true))
         assertEquals(HomeWheelFocus.Attachments, HomeWheelFocus.Composer.previous(true, hasAttachments = true))
         assertEquals(HomeWheelFocus.Attach, HomeWheelFocus.Attachments.previous(true, hasAttachments = true))
         assertEquals(HomeWheelFocus.Thread, HomeWheelFocus.Attach.previous(true))
         assertEquals(HomeWheelFocus.Attachments, HomeWheelFocus.Attach.next(false, false, hasAttachments = true))
-        assertEquals(HomeWheelFocus.Composer, HomeWheelFocus.Attachments.next(false, false, hasAttachments = true))
+        assertEquals(HomeWheelFocus.Model, HomeWheelFocus.Attachments.next(false, false, hasAttachments = true))
     }
 
     @Test

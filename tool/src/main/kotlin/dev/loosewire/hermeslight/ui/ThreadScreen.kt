@@ -12,17 +12,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.thelightphone.sdk.ui.LightBarButton
-import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.LightThemeTokens
-import com.thelightphone.sdk.ui.LightTopBar
-import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
-import com.thelightphone.sdk.ui.lightTapAndLongPress
-import com.thelightphone.sdk.ui.verticalGridUnitsAsDp
 import dev.loosewire.hermeslight.blockingDecisionFocusId
 import dev.loosewire.hermeslight.ui.common.HintLine
-import dev.loosewire.hermeslight.ui.common.StatusLine
 import dev.loosewire.hermeslight.ui.common.ThreadNotices
 import dev.loosewire.hermeslight.ui.common.ThreadView
 import dev.loosewire.hermeslight.ui.common.WheelScroll
@@ -49,16 +42,6 @@ fun ThreadScreen(
     // Yes (or the first clarify option) is the blocking decision target; restore must not bury it
     // under the saved reading position.
     val decisionFocusId = state.messages.blockingDecisionFocusId()
-    val rows = remember(state.messages) { state.messages.readerRows() }
-    val reader =
-        rememberThreadReader(
-            sessionId = state.sessionId,
-            messages = rows,
-            position = state.position,
-            onPositionChanged = actions.onPositionChanged,
-            onAction = actions.onAction,
-            initialFocusId = decisionFocusId,
-        )
     var focus by remember(state.sessionId) {
         mutableStateOf(
             when {
@@ -68,6 +51,22 @@ fun ThreadScreen(
             },
         )
     }
+    val rows = remember(state.messages) { state.messages.readerRows(includeComposerControls = true) }
+    val reader =
+        rememberThreadReader(
+            sessionId = state.sessionId,
+            messages = rows,
+            position = state.position,
+            onPositionChanged = actions.onPositionChanged,
+            onAction = { action ->
+                if (action == COMPOSER_CONTROLS_ACTION) {
+                    focus = ThreadWheelFocus.Model
+                } else {
+                    actions.onAction(action)
+                }
+            },
+            initialFocusId = decisionFocusId,
+        )
 
     // Runs after restoration, so a later approval arrival (or a restore that had to scroll first)
     // still lands on the answer row. Recomposition alone does not move focus again.
@@ -96,48 +95,65 @@ fun ThreadScreen(
     LaunchedEffect(state.attachments.isEmpty()) {
         if (state.attachments.isEmpty() && focus == ThreadWheelFocus.Attachments) focus = ThreadWheelFocus.Composer
     }
+    // The stop target only exists while a turn runs; never strand focus on a control that is gone.
+    LaunchedEffect(state.running) {
+        if (!state.running && focus == ThreadWheelFocus.Stop) focus = ThreadWheelFocus.Send
+    }
 
     fun sendDraft() {
-        when {
-            state.running -> actions.onAction("stop")
-            state.composer.isNotBlank() || state.attachments.isNotEmpty() -> actions.onSubmit(state.composer)
-        }
+        // The running flag never turns Send into Stop: a running turn queues the same arrow.
+        if (state.canSendDraft()) actions.onSubmit(state.composer)
     }
+    // A stop target that no longer exists never keeps focus: fall back to Send immediately.
+    val wheelFocus = if (focus == ThreadWheelFocus.Stop && !state.running) ThreadWheelFocus.Send else focus
 
     WheelScroll(
         onUp = {
             when {
                 voiceActive -> if (listening) actions.onHoldCancel()
-                focus == ThreadWheelFocus.Thread ->
+                wheelFocus == ThreadWheelFocus.Thread ->
                     if (loadsOlderOnWheelUp(reader.moveUp(), state.hasOlder)) {
                         actions.onLoadOlder()
                     }
-                else -> focus = focus.previous(hasMessages = state.messages.isNotEmpty(), hasAttachments = state.attachments.isNotEmpty())
+                else ->
+                    focus =
+                        wheelFocus.previous(
+                            hasMessages = state.messages.isNotEmpty(),
+                            hasAttachments = state.attachments.isNotEmpty(),
+                            running = state.running,
+                        )
             }
         },
         onDown = {
             when {
                 voiceActive -> if (listening) actions.onHoldCancel()
-                focus == ThreadWheelFocus.Thread -> reader.moveDown()
-                else -> focus = focus.next(hasMessages = state.messages.isNotEmpty(), hasAttachments = state.attachments.isNotEmpty())
+                wheelFocus == ThreadWheelFocus.Thread -> reader.moveDown()
+                else ->
+                    focus =
+                        wheelFocus.next(
+                            hasMessages = state.messages.isNotEmpty(),
+                            hasAttachments = state.attachments.isNotEmpty(),
+                            running = state.running,
+                        )
             }
         },
         onClick = {
             if (!voiceActive) {
-                when (focus) {
+                when (wheelFocus) {
                     ThreadWheelFocus.Thread -> {
                         val action = reader.focusedMessage()?.action
                         when {
                             action != null -> reader.activate()
                             reader.focusedMessage()?.kind == ThreadMessageKind.Tool ||
                                 reader.focusedMessage()?.kind == ThreadMessageKind.Reasoning -> reader.activate()
-                            state.running -> actions.onAction("stop")
-                            state.composer.isNotBlank() || state.attachments.isNotEmpty() -> actions.onSubmit(state.composer)
+                            state.canSendDraft() -> actions.onSubmit(state.composer)
                             else -> actions.onAction("compose")
                         }
                     }
                     ThreadWheelFocus.Attach -> actions.onAction("attach")
                     ThreadWheelFocus.Attachments -> state.attachments.forEach { actions.onRemoveAttachment(it.id) }
+                    ThreadWheelFocus.Model -> actions.onOpenModels()
+                    ThreadWheelFocus.Stop -> actions.onAction("stop")
                     ThreadWheelFocus.Composer -> actions.onAction("compose")
                     ThreadWheelFocus.Send -> sendDraft()
                 }
@@ -155,17 +171,11 @@ fun ThreadScreen(
                     .fillMaxSize()
                     .background(colors.background),
         ) {
-            LightTopBar(
-                leftButton =
-                    LightBarButton.LightIcon(
-                        icon = LightIcons.BACK,
-                        onClick = actions.onBack,
-                    ),
-                center =
-                    LightTopBarCenter.Text(
-                        state.botName.ifBlank { state.title.ifBlank { "Thread" } },
-                    ),
-                modifier = Modifier.padding(bottom = 0.4f.verticalGridUnitsAsDp()),
+            CompactTopBar(
+                title = state.botName.ifBlank { state.title.ifBlank { "Thread" } },
+                onBack = actions.onBack,
+                status = state.status,
+                onStatusLongPress = actions.onDiagnostics,
             )
             if (voiceActive) {
                 ListeningPanel(
@@ -175,15 +185,6 @@ fun ThreadScreen(
                     modifier = Modifier.weight(1f),
                 )
             } else {
-                StatusLine(
-                    status = state.status,
-                    modifier =
-                        Modifier.lightTapAndLongPress(
-                            onTap = {},
-                            onLongPress = actions.onDiagnostics,
-                            onLongClickLabel = "Diagnostics",
-                        ),
-                )
                 state.voiceFeedback?.let { HintLine(it) }
 
                 when {
@@ -210,13 +211,17 @@ fun ThreadScreen(
                 )
                 MessageComposer(
                     state = state,
-                    fieldFocused = focus == ThreadWheelFocus.Composer,
-                    sendFocused = focus == ThreadWheelFocus.Send,
-                    attachFocused = focus == ThreadWheelFocus.Attach,
-                    attachmentsFocused = focus == ThreadWheelFocus.Attachments,
+                    fieldFocused = wheelFocus == ThreadWheelFocus.Composer,
+                    modelFocused = wheelFocus == ThreadWheelFocus.Model,
+                    sendFocused = wheelFocus == ThreadWheelFocus.Send,
+                    stopFocused = wheelFocus == ThreadWheelFocus.Stop,
+                    attachFocused = wheelFocus == ThreadWheelFocus.Attach,
+                    attachmentsFocused = wheelFocus == ThreadWheelFocus.Attachments,
                     onOpenEditor = { actions.onAction("compose") },
                     onSend = { sendDraft() },
+                    onStop = { actions.onAction("stop") },
                     onAttach = { actions.onAction("attach") },
+                    onOpenModels = actions.onOpenModels,
                     onRemove = actions.onRemoveAttachment,
                 )
             }

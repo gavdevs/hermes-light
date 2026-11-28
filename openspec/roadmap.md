@@ -40,6 +40,13 @@ Sessions; no seventh navigation destination. Alpha8 device testing confirmed sea
 interaction but exposed unfenced mutation rejection and page-local search. Task group 5 addresses
 those contracts; new live-dashboard and LP3 acceptance remain pending (no adb/emulator in this task).
 
+`add-reliability-and-polish` group 12 delivers composer v4 in 0.3.2 / code 112: drawn monochrome
+controls, separate Stop and queue-capable Send, a compact session-model picker within the composer,
+and a single-row 44 dp header. The picker is an overlay, not a seventh destination. Model changes
+use the dashboard's session authority rather than modifying the global default. LP3 visual and
+physical-wheel acceptance remain separate from local build/unit-test evidence; no adb/emulator
+is allowed in this implementation run.
+
 ## Standing constraints
 
 - Six screens maximum: Home (conditional strip + thread), Menu (status + destinations + recents),

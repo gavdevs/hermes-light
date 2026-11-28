@@ -1,6 +1,8 @@
 package dev.loosewire.hermeslight.ui
 
 import dev.loosewire.hermeslight.ComposerAttachment
+import dev.loosewire.hermeslight.ModelOption
+import dev.loosewire.hermeslight.ModelSelectorState
 
 /*
  * The complete, immutable surface the screens need from the application layer.
@@ -168,11 +170,11 @@ data class ThreadMessageUi(
 )
 
 /** Expand choices only at the reading surface, keeping request identity in application state. */
-internal fun List<ThreadMessageUi>.readerRows(): List<ThreadMessageUi> {
-    if (none { it.actions.isNotEmpty() }) return this
+internal fun List<ThreadMessageUi>.readerRows(includeComposerControls: Boolean = false): List<ThreadMessageUi> {
+    if (isEmpty() || (!includeComposerControls && none { it.actions.isNotEmpty() })) return this
     return buildList {
         for (message in this@readerRows) {
-            add(message.copy(actions = emptyList()))
+            add(if (message.actions.isEmpty()) message else message.copy(actions = emptyList()))
             for (option in message.actions) {
                 add(
                     ThreadMessageUi(
@@ -184,6 +186,16 @@ internal fun List<ThreadMessageUi>.readerRows(): List<ThreadMessageUi> {
                     ),
                 )
             }
+        }
+        if (includeComposerControls) {
+            add(
+                ThreadMessageUi(
+                    id = COMPOSER_CONTROLS_ACTION,
+                    kind = ThreadMessageKind.System,
+                    body = "Message controls",
+                    action = COMPOSER_CONTROLS_ACTION,
+                ),
+            )
         }
     }
 }
@@ -234,6 +246,8 @@ data class ThreadUi(
     val emptyText: String = "No messages yet.",
     val status: StatusLineModel = StatusLineModel(""),
     val composer: String = "",
+    /** Current session model and the wheel picker's list, owned by the application layer. */
+    val modelSelector: ModelSelectorState = ModelSelectorState(),
     val attachments: List<ComposerAttachment> = emptyList(),
     val attachmentFeedback: String? = null,
     val queued: Boolean = false,
@@ -259,6 +273,10 @@ data class ThreadActions(
     val onDraftChange: (String) -> Unit = {},
     val onSubmit: (String) -> Unit = {},
     val onAction: (String) -> Unit = {},
+    /** Opens the composer's model picker; the wheel list itself belongs to the app layer. */
+    val onOpenModels: () -> Unit = {},
+    val onSelectModel: (ModelOption) -> Unit = {},
+    val onConfirmModel: () -> Unit = {},
     val onHoldStart: () -> Unit = {},
     val onHoldEnd: () -> Unit = {},
     val onHoldCancel: () -> Unit = {},

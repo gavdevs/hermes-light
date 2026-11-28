@@ -21,6 +21,7 @@ import dev.loosewire.hermeslight.net.GatewayRpcException
 import dev.loosewire.hermeslight.net.GatewayState
 import dev.loosewire.hermeslight.net.ProbeResult
 import dev.loosewire.hermeslight.net.RpcFailureKind
+import dev.loosewire.hermeslight.net.SessionFence
 import dev.loosewire.hermeslight.net.SessionRuntime
 import dev.loosewire.hermeslight.net.SignInResult
 import dev.loosewire.hermeslight.net.TicketResult
@@ -48,6 +49,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -62,6 +64,20 @@ internal data class BotSource(
     val count: Int,
     val model: String? = null,
     val gatewayRunning: Boolean = false,
+)
+
+/** One session-authority fence in the form `session.mutate` needs: both counters non-null. */
+private data class ModelFence(
+    val revision: Int,
+    val generation: Int,
+)
+
+/** The exact pick awaiting the owner's guarded-model token; only the token retry reuses it. */
+private data class PendingModelSwitch(
+    val scope: ModelRequestScope,
+    val target: ModelOption,
+    val token: String,
+    val fence: ModelFence,
 )
 
 internal data class AppState(
@@ -111,6 +127,8 @@ internal data class AppState(
     val voiceState: Listener.State = Listener.State.Idle,
     val diagnosticsSending: Boolean = false,
     val diagnosticsFeedback: String? = null,
+    /** Model picker for the open thread; session-scoped and only changed by server acks. */
+    val modelSelector: ModelSelectorState = ModelSelectorState(),
 )
 
 /** One foreground connection owner shared by the SDK screen stack. No network work in Compose. */
@@ -148,6 +166,13 @@ internal class AppController(
     private val queuedChecks = mutableMapOf<String, Job>()
     private val refreshJobs = mutableMapOf<String, Job>()
     private var attentionJob: Job? = null
+    private var modelJob: Job? = null
+    private var pendingModelSwitch: PendingModelSwitch? = null
+    private var modelFence: ModelFence? = null
+    private var modelFenceSession: String? = null
+    private var modelFenceEpoch = -1
+    private var confirmedSessionModel: ModelOption? = null
+    private var confirmedSessionModelSession: String? = null
     private val api = Api(client, tokenProvider = { profile?.takeIf { it.authMode == AuthMode.TOKEN }?.token })
     private val history =
         SessionManagement(
@@ -275,6 +300,8 @@ internal class AppController(
         queuedChecks.values.forEach { it.cancel() }
         queuedChecks.clear()
         attentionJob?.cancel()
+        modelJob?.cancel()
+        pendingModelSwitch = null
         gateway.onForeground(false)
         mutable.update {
             it.copy(
@@ -286,6 +313,7 @@ internal class AppController(
                 historyAction = null,
                 historyBusy = false,
                 historyError = null,
+                modelSelector = it.modelSelector.copy(loading = false, saving = false, confirmation = null),
             )
         }
     }
@@ -362,6 +390,13 @@ internal class AppController(
         queuedChecks.clear()
         gateway.disconnect()
         sessionRuntime = null
+        modelJob?.cancel()
+        pendingModelSwitch = null
+        modelFence = null
+        modelFenceSession = null
+        modelFenceEpoch = -1
+        confirmedSessionModel = null
+        confirmedSessionModelSession = null
         mutable.update {
             it.copy(
                 connecting = true,
@@ -369,6 +404,7 @@ internal class AppController(
                 operationError = null,
                 sessionsSearch = null,
                 sessionsSearchLoading = false,
+                modelSelector = ModelSelectorState(),
             )
         }
         try {
@@ -447,7 +483,15 @@ internal class AppController(
                         resumeSession = { tip ->
                             check(epoch == connectionEpoch) { "Connection changed before the session was resumed" }
                             val id =
-                                gateway.resumeSession(tip, selectedProfile(authenticated)) { event ->
+                                gateway.resumeSession(
+                                    tip,
+                                    selectedProfile(authenticated),
+                                    onSnapshot = { snapshot ->
+                                        if (epoch == connectionEpoch) {
+                                            adoptModelSnapshot(storedId(tip), snapshot)
+                                        }
+                                    },
+                                ) { event ->
                                     check(epoch == connectionEpoch) { "Connection changed while recovering a decision" }
                                     receive(event, storedId(tip))
                                 }
@@ -692,7 +736,27 @@ internal class AppController(
         val runtime = sessionRuntime
         val epoch = connectionEpoch
         threadJob?.cancel()
+        modelJob?.cancel()
+        pendingModelSwitch = null
+        modelFence = null
+        modelFenceSession = null
+        modelFenceEpoch = -1
+        confirmedSessionModel = null
+        confirmedSessionModelSession = null
         val row = saved.readPositions[id]
+        val summaryModel =
+            (
+                mutable.value.sessions
+                    .firstOrNull { it.id == id }
+                    ?.model
+                    ?: mutable.value.menuSessions
+                        .firstOrNull { it.id == id }
+                        ?.model
+            )?.let { ModelConfig.parseModelId(it) }
+        if (summaryModel != null) {
+            confirmedSessionModel = summaryModel
+            confirmedSessionModelSession = id
+        }
         mutable.update {
             it.copy(
                 selectedSession = id,
@@ -704,6 +768,12 @@ internal class AppController(
                 positionOffset = saved.readOffsets[id] ?: 0,
                 threadLoading = true,
                 operationError = null,
+                modelSelector =
+                    ModelSelectorState(
+                        current = summaryModel,
+                        options = it.modelSelector.options,
+                        loading = true,
+                    ),
             )
         }
         persist { it.copy(selectedSessionId = id) }
@@ -712,6 +782,9 @@ internal class AppController(
                 try {
                     transcript(saved, epoch).open(id, row)
                     checkNotNull(runtime) { "Not connected to the dashboard — session was not resumed" }.resume(id)
+                    if (epoch == connectionEpoch && mutable.value.selectedSession == id) {
+                        loadModels(force = true)
+                    }
                     reconcileRunning(epoch)
                     refreshAttention()
                     if (remembered) refreshLatest(id)
@@ -731,7 +804,16 @@ internal class AppController(
                         operationFailure(error)
                     }
                 } finally {
-                    if (currentCoroutineContext().isActive) mutable.update { it.copy(threadLoading = false) }
+                    if (currentCoroutineContext().isActive) {
+                        val loadingModels = modelJob?.isActive == true
+                        mutable.update {
+                            it.copy(
+                                threadLoading = false,
+                                modelSelector =
+                                    if (loadingModels) it.modelSelector else it.modelSelector.copy(loading = false),
+                            )
+                        }
+                    }
                 }
             }
     }
@@ -815,6 +897,13 @@ internal class AppController(
         threadJob?.cancel()
         historyJob?.cancel()
         sessionsSearchJob?.cancel()
+        modelJob?.cancel()
+        pendingModelSwitch = null
+        modelFence = null
+        modelFenceSession = null
+        modelFenceEpoch = -1
+        confirmedSessionModel = null
+        confirmedSessionModelSession = null
         history.invalidate()
         persist { it.copy(botProfile = source, selectedSessionId = null) }
         mutable.update {
@@ -830,10 +919,391 @@ internal class AppController(
                 historyAction = null,
                 historyBusy = false,
                 historyError = null,
+                modelSelector = ModelSelectorState(),
             )
         }
         loadSessions(reset = true)
     }
+
+    /**
+     * Loads the model catalog for the open thread: `GET api/config` supplies the profile default
+     * and provider models, `GET api/model/options` optionally adds authenticated provider models.
+     * Results are discarded when the selected session, connection or dashboard profile moved on.
+     */
+    fun loadModels() {
+        loadModels(force = false)
+    }
+
+    private fun loadModels(force: Boolean) {
+        val saved = profile ?: return
+        val session = mutable.value.selectedSession ?: return
+        if (mutable.value.modelSelector.saving) return
+        if (mutable.value.modelSelector.loading && !force) return
+        val requestScope = ModelRequestScope(session, connectionEpoch, selectedProfile(saved))
+        val endpoint = Endpoint.parse(saved.endpoint)
+        modelJob?.cancel()
+        pendingModelSwitch = null
+        mutable.update { it.copy(modelSelector = it.modelSelector.loadStarted()) }
+        modelJob =
+            scope.launch {
+                try {
+                    val config = api.config(endpoint, requestScope.profileId)
+                    val enriched =
+                        try {
+                            api.modelOptions(endpoint, requestScope.profileId)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            null
+                        }
+                    if (!modelScopeOwned(requestScope)) return@launch
+                    val fromConfig = ModelConfig.parseConfig(config)
+                    val catalog =
+                        ModelCatalog(
+                            current = fromConfig.current,
+                            options =
+                                ModelConfig.merge(
+                                    fromConfig.options,
+                                    enriched?.let(ModelConfig::parseOptions).orEmpty(),
+                                ),
+                        )
+                    val sessionCurrent =
+                        confirmedSessionModel.takeIf { confirmedSessionModelSession == requestScope.sessionId }
+                    mutable.update { state ->
+                        state.copy(modelSelector = state.modelSelector.modelsLoaded(catalog, sessionCurrent))
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (modelScopeOwned(requestScope)) {
+                        mutable.update { state ->
+                            state.copy(
+                                modelSelector =
+                                    state.modelSelector.modelsFailed(
+                                        error.message ?: "Model list unavailable — reconnect and try again",
+                                    ),
+                            )
+                        }
+                    }
+                }
+            }
+    }
+
+    /**
+     * Switches the open session's model through the session authority. The label moves only after
+     * `session.mutate operation=model` accepts the pick; a guarded model becomes an explicit
+     * [ModelSelectorState.confirmation] answered by [confirmModel], never an automatic accept.
+     */
+    fun selectModel(option: ModelOption) {
+        val saved = profile ?: return
+        val session = mutable.value.selectedSession ?: return
+        val runtime = sessionRuntime ?: return
+        if (mutable.value.modelSelector.saving) return
+        if (confirmedSessionModelSession == session &&
+            confirmedSessionModel?.sameModelAs(option) == true
+        ) {
+            pendingModelSwitch = null
+            mutable.update { it.copy(modelSelector = it.modelSelector.dismissed()) }
+            return
+        }
+        val requestScope = ModelRequestScope(session, connectionEpoch, selectedProfile(saved))
+        val endpoint = Endpoint.parse(saved.endpoint)
+        modelJob?.cancel()
+        pendingModelSwitch = null
+        mutable.update { it.copy(modelSelector = it.modelSelector.switchStarted()) }
+        modelJob =
+            scope.launch {
+                try {
+                    val runtimeId = runtime.resume(session)
+                    if (!modelScopeOwned(requestScope)) return@launch
+                    val fence = modelFenceFor(requestScope, endpoint)
+                    if (!modelScopeOwned(requestScope)) return@launch
+                    val result =
+                        gateway.request(
+                            "session.mutate",
+                            modelMutationParams(runtimeId, option, fence),
+                        ) as? JsonObject
+                    if (!modelScopeOwned(requestScope)) return@launch
+                    settleModelFence(requestScope.sessionId, result)
+                    when (val reply = ModelConfig.parseSwitch(result, option)) {
+                        is ModelSwitchReply.Applied -> {
+                            confirmedSessionModel = reply.option
+                            confirmedSessionModelSession = requestScope.sessionId
+                            mutable.update { state ->
+                                state.copy(modelSelector = state.modelSelector.switchApplied(reply.option))
+                            }
+                        }
+
+                        is ModelSwitchReply.ConfirmationRequired -> {
+                            val token = reply.token
+                            if (token == null) {
+                                mutable.update { state ->
+                                    state.copy(
+                                        modelSelector =
+                                            state.modelSelector.switchFailed(
+                                                "Dashboard asked for confirmation but sent no token — pick the model again.",
+                                            ),
+                                    )
+                                }
+                            } else {
+                                pendingModelSwitch =
+                                    PendingModelSwitch(requestScope, option, token, fence)
+                                mutable.update { state ->
+                                    state.copy(
+                                        modelSelector = state.modelSelector.switchConfirmationRequired(reply.message),
+                                    )
+                                }
+                            }
+                        }
+
+                        is ModelSwitchReply.Refused ->
+                            mutable.update { state ->
+                                state.copy(modelSelector = state.modelSelector.switchFailed(reply.message))
+                            }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (modelScopeOwned(requestScope)) {
+                        mutable.update { state ->
+                            state.copy(
+                                modelSelector =
+                                    state.modelSelector.switchFailed(error.message ?: "Model switch failed"),
+                            )
+                        }
+                    }
+                }
+            }
+    }
+
+    /** Retries the exact guarded pick with the dashboard's one-time token; never re-picks. */
+    fun confirmModel() {
+        val saved = profile ?: return
+        val session = mutable.value.selectedSession ?: return
+        val pending = pendingModelSwitch ?: return
+        val runtime = sessionRuntime ?: return
+        if (mutable.value.modelSelector.confirmation == null || mutable.value.modelSelector.saving) return
+        if (!modelScopeOwned(pending.scope)) {
+            dismissModels()
+            return
+        }
+        pendingModelSwitch = null
+        mutable.update { it.copy(modelSelector = it.modelSelector.switchStarted()) }
+        modelJob?.cancel()
+        modelJob =
+            scope.launch {
+                try {
+                    val runtimeId = runtime.resume(session)
+                    if (!modelScopeOwned(pending.scope)) return@launch
+                    val result =
+                        gateway.request(
+                            "session.mutate",
+                            modelMutationParams(
+                                runtimeId,
+                                pending.target,
+                                pending.fence,
+                                confirm = pending.token,
+                            ),
+                        ) as? JsonObject
+                    if (!modelScopeOwned(pending.scope)) return@launch
+                    settleModelFence(pending.scope.sessionId, result)
+                    when (val reply = ModelConfig.parseSwitch(result, pending.target)) {
+                        is ModelSwitchReply.Applied -> {
+                            confirmedSessionModel = reply.option
+                            confirmedSessionModelSession = pending.scope.sessionId
+                            mutable.update { state ->
+                                state.copy(modelSelector = state.modelSelector.switchApplied(reply.option))
+                            }
+                        }
+
+                        is ModelSwitchReply.ConfirmationRequired ->
+                            mutable.update { state ->
+                                state.copy(
+                                    modelSelector =
+                                        state.modelSelector.switchFailed(
+                                            "Model not switched: the session changed before the confirmation landed " +
+                                                "— pick the model again.",
+                                        ),
+                                )
+                            }
+
+                        is ModelSwitchReply.Refused ->
+                            mutable.update { state ->
+                                state.copy(modelSelector = state.modelSelector.switchFailed(reply.message))
+                            }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (modelScopeOwned(pending.scope)) {
+                        mutable.update { state ->
+                            state.copy(
+                                modelSelector =
+                                    state.modelSelector.switchFailed(error.message ?: "Model switch failed"),
+                            )
+                        }
+                    }
+                }
+            }
+    }
+
+    /** Closes the picker: drops an unanswered confirmation, never cancels a sent mutation. */
+    fun dismissModels() {
+        pendingModelSwitch = null
+        mutable.update { it.copy(modelSelector = it.modelSelector.dismissed()) }
+    }
+
+    private fun modelScopeOwned(requestScope: ModelRequestScope): Boolean {
+        val saved = profile ?: return false
+        return requestScope.owns(
+            mutable.value.selectedSession,
+            connectionEpoch,
+            selectedProfile(saved),
+        )
+    }
+
+    private suspend fun modelFenceFor(
+        requestScope: ModelRequestScope,
+        endpoint: Endpoint,
+    ): ModelFence {
+        val held = modelFence
+        if (held != null && modelFenceSession == requestScope.sessionId && modelFenceEpoch == connectionEpoch) {
+            return held
+        }
+        val snapshot = api.sessionFence(endpoint, requestScope.sessionId)
+        val generation =
+            snapshot.generation
+                ?: throw IllegalStateException(
+                    "Dashboard did not return the session generation — switch the model on the desktop or reopen this thread",
+                )
+        return ModelFence(snapshot.revision, generation).also {
+            modelFence = it
+            modelFenceSession = requestScope.sessionId
+            modelFenceEpoch = connectionEpoch
+        }
+    }
+
+    private fun modelMutationParams(
+        runtimeId: String,
+        option: ModelOption,
+        fence: ModelFence,
+        confirm: String? = null,
+    ): JsonObject =
+        buildJsonObject {
+            put("session_id", runtimeId)
+            put("request_id", UUID.randomUUID().toString())
+            put("expected_revision", fence.revision)
+            put("expected_generation", fence.generation)
+            put("operation", "model")
+            put(
+                "payload",
+                buildJsonObject {
+                    put("model", option.model)
+                    if (option.provider.isNotBlank()) put("provider", option.provider)
+                    confirm?.let { put("confirm", it) }
+                },
+            )
+        }
+
+    /** The answer carries the counters the next edit must quote; absent ones force a fresh read. */
+    private fun settleModelFence(
+        session: String,
+        result: JsonObject?,
+    ) {
+        if (modelFenceSession != session) return
+        val revision = jsonInt(result?.get("revision"))
+        val generation = jsonInt(result?.get("execution_generation"))
+        if (revision != null && generation != null) {
+            modelFence = ModelFence(revision, generation)
+            modelFenceSession = session
+            modelFenceEpoch = connectionEpoch
+        } else {
+            modelFence = null
+            modelFenceSession = null
+            modelFenceEpoch = -1
+        }
+    }
+
+    private fun adoptModelSnapshot(
+        storedSession: String,
+        snapshot: JsonObject,
+    ) {
+        if (storedSession != mutable.value.selectedSession) return
+        val parsed = ModelConfig.parseSnapshot(snapshot)
+        parsed.model?.let { option ->
+            val changed = confirmedSessionModel?.sameModelAs(option) != true
+            confirmedSessionModel = option
+            confirmedSessionModelSession = storedSession
+            if (changed && (parsed.revision == null || parsed.generation == null)) {
+                modelFence = null
+                modelFenceSession = null
+                modelFenceEpoch = -1
+            }
+            if (changed && pendingModelSwitch?.scope?.sessionId == storedSession) pendingModelSwitch = null
+            mutable.update { state ->
+                if (state.selectedSession == storedSession) {
+                    state.copy(
+                        modelSelector =
+                            if (changed && state.modelSelector.confirmation != null) {
+                                state.modelSelector.sessionModel(option).copy(confirmation = null)
+                            } else {
+                                state.modelSelector.sessionModel(option)
+                            },
+                    )
+                } else {
+                    state
+                }
+            }
+        }
+        val revision = parsed.revision
+        val generation = parsed.generation
+        if (revision != null && generation != null) {
+            modelFence = ModelFence(revision, generation)
+            modelFenceSession = storedSession
+            modelFenceEpoch = connectionEpoch
+        }
+    }
+
+    private fun adoptModelEvent(
+        event: GatewayEvent.SessionInfo,
+        storedSession: String?,
+    ) {
+        if (storedSession == null || storedSession != mutable.value.selectedSession) return
+        ModelConfig.parseModelId(event.model, event.provider)?.let { option ->
+            val changed = confirmedSessionModel?.sameModelAs(option) != true
+            confirmedSessionModel = option
+            confirmedSessionModelSession = storedSession
+            if (changed && (event.revision == null || event.executionGeneration == null)) {
+                modelFence = null
+                modelFenceSession = null
+                modelFenceEpoch = -1
+            }
+            if (changed && pendingModelSwitch?.scope?.sessionId == storedSession) pendingModelSwitch = null
+            mutable.update { state ->
+                if (state.selectedSession == storedSession) {
+                    state.copy(
+                        modelSelector =
+                            if (changed && state.modelSelector.confirmation != null) {
+                                state.modelSelector.sessionModel(option).copy(confirmation = null)
+                            } else {
+                                state.modelSelector.sessionModel(option)
+                            },
+                    )
+                } else {
+                    state
+                }
+            }
+        }
+        val revision = event.revision
+        val generation = event.executionGeneration
+        if (revision != null && generation != null) {
+            modelFence = ModelFence(revision, generation)
+            modelFenceSession = storedSession
+            modelFenceEpoch = connectionEpoch
+        }
+    }
+
+    private fun jsonInt(element: JsonElement?): Int? = (element as? JsonPrimitive)?.content?.toIntOrNull()
 
     fun refreshReadPosition() {
         val saved = profile ?: return
@@ -1679,6 +2149,7 @@ internal class AppController(
         session: String? = event.sessionId?.let(::storedId),
     ) {
         if (event is GatewayEvent.Failure) diagnostics.error("gateway")
+        if (event is GatewayEvent.SessionInfo) adoptModelEvent(event, session)
         if (menuVisible && event is GatewayEvent.Change) {
             if (event.type == "cron.changed" || event.type == "sessions.changed") loadMenu()
             if (event.type == "sessions.changed") loadBots()

@@ -94,10 +94,17 @@ The strip prioritizes pending approvals, then clarifications, then running sessi
 strip and no reserved space. Setup starts with an editable loopback address, saved only after connection succeeds.
 Tool rows show names (call ids only as a fallback) and outcomes; tool/reasoning rows expand and
 timestamps are available on demand. Secondary text uses the next SDK tone (`content`).
-In a thread, open Compose and use the SDK editor's SEND/QUEUE action. Sends remain pending until
-gateway evidence, and rejected text returns to the draft with a retry row. Queued cancellation
-uses its admission receipt. Stop waits for gateway completion; a lost RPC reply is outcome-unknown,
-not permission to resend. Approval Yes/No/Always and clarify rows require explicit activation;
+The composer uses drawn monochrome controls: Send always sends (queues during a running turn),
+and a separate square stops the running turn. The SDK editor saves the draft without sending.
+The model label opens a wheel list; a selection changes only this session after gateway acknowledgement.
+Expensive-model confirmation requires a separate explicit action. The compact field is 56 dp;
+the one-row thread/Home header is 44 dp. Tool blocks retain a single outer border and caption.
+In nonempty transcripts, wheel to `Message controls` and click to focus Model; turn down once
+to Stop while running, then Send. Turning at either transcript end still never changes focus
+into chrome automatically. This path also works when the transcript contains only tool blocks.
+Sends remain pending until gateway evidence, and rejected text returns to the draft with a retry
+row. Queued cancellation uses its admission receipt. Stop waits for gateway completion; a lost RPC
+reply is outcome-unknown, not permission to resend. Approval Yes/No/Always and clarify rows require explicit activation;
 Always appears only when permitted. Nothing answers automatically or on navigation.
 
 History has a top-bar SEARCH action (wheel up past New session). The SDK editor filters loaded
