@@ -105,3 +105,15 @@ formatting errors and three lowercase auth-fixture names were corrected before t
 Existing SDK publication and AGP compile-SDK-37 warnings remain.
 
 Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`. No visual or live-dashboard proof is claimed.
+
+### Disjoint reconnect-window regression
+
+Latest refresh now bridges non-overlapping loaded/latest windows through `messages/around` before
+installing the snapshot. Each backward request requires the preceding response's `hasOlder`;
+a non-advancing response fails visibly without replacing the existing transcript or looping.
+Tests cover intervening-row recovery, an authoritative exhausted history, and a stalled bridge.
+This prevents a reconnect from hiding the middle interval behind a false `hasNewer`.
+
+After the final reconnect-fix edit, the same four-gate command above passed again:
+**BUILD SUCCESSFUL in 11s; 306 tests, zero failures/errors/skips.** Version and runtime-testing
+limits are unchanged.

@@ -5,6 +5,7 @@ import dev.loosewire.hermeslight.data.TranscriptMessage
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -138,6 +139,45 @@ class ThreadTranscriptTest {
             fixture.reader.open("session", 1)
             assertEquals("other", fixture.state.selectedSession)
             assertEquals(listOf(20), fixture.state.messages.map { it.rowId })
+        }
+
+    @Test
+    fun `reconnect bridges disjoint latest and loaded windows before clearing newer`() =
+        runBlocking {
+            val fixture = Fixture(window(1, 2, 3))
+            fixture.reader.open("session", null)
+            fixture.latest = window(8, 9, 10, older = true)
+            fixture.around = window(6, 7, 8, 9, older = true, newer = true)
+            fixture.onAround = { fixture.around = window(3, 4, 5, 6, older = true, newer = true) }
+            fixture.reader.open("session", null)
+            assertEquals(listOf(8, 6), fixture.anchors)
+            assertEquals((1..10).toList(), fixture.state.messages.map { it.rowId })
+            assertFalse(fixture.state.threadHasOlder)
+            assertFalse(fixture.state.threadHasNewer)
+        }
+
+    @Test
+    fun `a disjoint latest response with no older history discards obsolete prefix without fetching`() =
+        runBlocking {
+            val fixture = Fixture(window(1, 2, 3))
+            fixture.reader.open("session", null)
+            fixture.latest = window(8, 9, 10)
+            fixture.reader.open("session", null)
+            assertEquals(emptyList(), fixture.anchors)
+            assertEquals(listOf(8, 9, 10), fixture.state.messages.map { it.rowId })
+            assertFalse(fixture.state.threadHasOlder)
+        }
+
+    @Test
+    fun `a bridge that does not advance fails without looping or installing an unreachable gap`() =
+        runBlocking {
+            val fixture = Fixture(window(1, 2, 3))
+            fixture.reader.open("session", null)
+            fixture.latest = window(8, 9, 10, older = true)
+            fixture.around = window(8, 9, 10, older = true)
+            assertFailsWith<IllegalStateException> { fixture.reader.open("session", null) }
+            assertEquals(listOf(8), fixture.anchors)
+            assertEquals(listOf(1, 2, 3), fixture.state.messages.map { it.rowId })
         }
 
     private class Fixture(

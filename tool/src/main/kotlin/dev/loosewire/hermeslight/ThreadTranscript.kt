@@ -35,7 +35,36 @@ internal class ThreadTranscript(
         }
     }
 
-    suspend fun snapshot(session: String): MessageWindow = checkedWindow { latest(session) }
+    suspend fun snapshot(session: String): MessageWindow {
+        var window = checkedWindow { latest(session) }
+        if (window.messages.isEmpty() || window.messages.any { it.rowId <= 0 }) return window
+        var first = window.messages.minOf { it.rowId }
+        val boundary =
+            state()
+                .takeIf { it.selectedSession == session }
+                ?.messages
+                ?.asSequence()
+                ?.map { it.rowId }
+                ?.filter { it in 1 until first }
+                ?.maxOrNull() ?: return window
+        // A disjoint latest snapshot must not strand the interval between it and loaded history.
+        while (window.hasOlder && first.toLong() - boundary > 1) {
+            if (!current() || state().selectedSession != session) return window
+            val previous = checkedWindow { around(session, first) }
+            val rows = previous.messages.distinctBy { it.rowId }.sortedBy { it.rowId }
+            check(rows.isNotEmpty() && rows.first().rowId in 1 until first && rows.last().rowId >= first) {
+                "Dashboard did not advance across transcript gap — reopen the thread to retry"
+            }
+            val last = rows.last().rowId
+            window =
+                window.copy(
+                    messages = rows + window.messages.filter { it.rowId > last },
+                    hasOlder = previous.hasOlder,
+                )
+            first = rows.first().rowId
+        }
+        return window
+    }
 
     suspend fun page(older: Boolean) {
         val initial = state()
