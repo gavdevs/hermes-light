@@ -58,6 +58,8 @@ internal data class BotSource(
     val source: String?,
     val profile: String?,
     val count: Int,
+    val model: String? = null,
+    val gatewayRunning: Boolean = false,
 )
 
 internal data class AppState(
@@ -158,7 +160,6 @@ internal class AppController(
                     endpoint = Endpoint.parse(saved.endpoint),
                     query = query,
                     profile = bot?.takeIf { it.startsWith("profile:") }?.removePrefix("profile:"),
-                    source = bot?.takeIf { it.startsWith("source:") }?.removePrefix("source:"),
                 )
             },
             onChanged = { sessionListRevision += 1 },
@@ -470,10 +471,10 @@ internal class AppController(
                     )
                 }
                 loadSessions(reset = true)
+                loadBots()
                 refreshAttention()
                 if (menuVisible) {
                     loadMenu()
-                    loadBots()
                 }
                 authenticated.selectedSessionId?.let { openSession(it, remembered = true) }
                 resumeQueuedChecks()
@@ -570,7 +571,7 @@ internal class AppController(
         val bot = mutable.value.selectedBot
         val epoch = connectionEpoch
         val revision = sessionListRevision
-        val source = bot?.takeIf { it.startsWith("source:") }?.removePrefix("source:")
+        if (!reset && !mutable.value.sessionsHaveMore) return
         val botProfile = bot?.takeIf { it.startsWith("profile:") }?.removePrefix("profile:")
         if (reset) sessionsOffset = 0
         val offset = sessionsOffset
@@ -588,7 +589,6 @@ internal class AppController(
                         api.sessions(
                             Endpoint.parse(saved.endpoint),
                             offset = offset,
-                            source = source,
                             profile = botProfile,
                         )
                     if (epoch != connectionEpoch || revision != sessionListRevision || mutable.value.selectedBot != bot) return@launch
@@ -756,39 +756,31 @@ internal class AppController(
     fun loadBots() {
         val saved = profile ?: return
         if (mutable.value.botsLoading) return
+        val epoch = connectionEpoch
+        val revision = sessionListRevision
         botsJob =
             scope.launch {
                 mutable.update { it.copy(botsLoading = true, botsLoaded = false, operationError = null) }
-                val counts = linkedMapOf<String, BotSource>()
-                val seen = mutableSetOf<String>()
-                var offset = 0
                 try {
+                    val endpoint = Endpoint.parse(saved.endpoint)
+                    val profiles = api.profiles(endpoint)
+                    val sessions = mutableListOf<SessionSummary>()
+                    var offset = 0
                     do {
-                        val page = api.sessions(Endpoint.parse(saved.endpoint), offset = offset)
-                        page.sessions.forEach { row ->
-                            if (!seen.add(row.id)) return@forEach
-                            val id = row.profile?.let { "profile:$it" } ?: row.source?.let { "source:$it" }
-                            if (id != null) {
-                                counts[id] =
-                                    BotSource(
-                                        id,
-                                        row.profile ?: row.source.orEmpty(),
-                                        row.source,
-                                        row.profile,
-                                        (counts[id]?.count ?: 0) + 1,
-                                    )
-                            }
-                        }
-                        mutable.update { it.copy(bots = counts.values.toList()) }
+                        val page = api.sessions(endpoint, offset = offset)
+                        if (epoch != connectionEpoch || revision != sessionListRevision) return@launch
+                        sessions += page.sessions
                         offset += page.sessions.size
                     } while (page.hasMore && page.sessions.isNotEmpty())
-                    mutable.update { it.copy(botsLoaded = true) }
+                    mutable.update { it.copy(bots = profileBots(profiles, sessions), botsLoaded = true) }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    operationFailure(error)
+                    if (epoch == connectionEpoch) operationFailure(error)
                 } finally {
-                    if (currentCoroutineContext().isActive) mutable.update { it.copy(botsLoading = false) }
+                    if (epoch == connectionEpoch && currentCoroutineContext().isActive) {
+                        mutable.update { it.copy(botsLoading = false) }
+                    }
                 }
             }
     }

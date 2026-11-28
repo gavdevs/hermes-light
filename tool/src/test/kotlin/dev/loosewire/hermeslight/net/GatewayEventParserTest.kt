@@ -318,10 +318,10 @@ class GatewayEventParserTest {
         val working =
             event(
                 "session.info",
-                """{"status":"working","title":"June"}""",
+                """{"status":"working","title":"Hermes"}""",
             ) as GatewayEvent.SessionInfo
         assertEquals("working", working.status)
-        assertEquals("June", working.title)
+        assertEquals("Hermes", working.title)
         assertEquals("s1", working.sessionId)
 
         assertEquals(

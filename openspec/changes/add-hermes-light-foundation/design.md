@@ -32,7 +32,7 @@ Wheel contract (identical everywhere):
 | # | Screen | Content | Data |
 | --- | --- | --- | --- |
 | 1 | Setup | Server URL field, "Sign in" (password form) or "Use token", connection test row, honest error line | `GET api/status`, `api/auth/providers`, `POST /auth/password-login`, loopback SPA token |
-| 2 | Home | Top bar: title + **History** + **Bots** actions; conditional status strip; June thread; status line | same as Thread |
+| 2 | Home | Top bar: title + **History** + **Bots** actions; conditional status strip; agent thread; status line | same as Thread |
 | 3 | Sessions | List of sessions: title / source / age / live dot; footer row "Bots"; top row "New session" (M1 sends) | `GET api/sessions?limit=50&order=recent&exclude_sources=cron` |
 | 4 | Thread | Transcript, wheel-scrolled, bottom-anchored; reasoning/tool one-liners; streaming caret (M1) | `GET api/sessions/{id}/messages?order=latest&limit=50&include_compacted=true`, `.../messages/around` |
 | 5 | Bots | Rows: name + source tag; maps to session selection | `GET api/sessions?source=` + bot ids from config (M0: derived from sessions) |
@@ -72,7 +72,7 @@ Wheel contract (identical everywhere):
 
 ## Thread rendering (M0 read-only)
 
-- Message rows: role glyph (you / June), body text with minimal markdown (bold, inline code, code
+- Message rows: role glyph (you / agent), body text with minimal markdown (bold, inline code, code
   blocks, links as underlined text), timestamp on demand.
 - Tool calls and reasoning collapse to a single `· name — ok` or `· name — fail` row (tap expands to raw text); the call id is only a fallback when no name is available.
 - Streaming: M0 renders what the REST transcript holds; M1 adds `message.delta` frames with a caret.

@@ -160,13 +160,14 @@ internal fun AppState.threadUi(): ThreadUi {
                 notice.detail,
             )
         }
+    val selectedSummary =
+        sessionsSearch?.sessions?.firstOrNull { it.id == selectedSession }
+            ?: sessions.firstOrNull { it.id == selectedSession }
+            ?: menuSessions.firstOrNull { it.id == selectedSession }
     return ThreadUi(
         sessionId = selectedSession,
-        title =
-            sessionsSearch?.sessions?.firstOrNull { it.id == selectedSession }?.title
-                ?: sessions.firstOrNull { it.id == selectedSession }?.title
-                ?: "Thread",
-        botName = bots.firstOrNull { it.id == selectedBot }?.name ?: "June",
+        title = selectedSummary?.title ?: "Thread",
+        botName = threadBotName(selectedSummary?.profile, selectedBot, bots),
         messages = if (selectedSession == null) rows else rows + conversation.liveRows(),
         notices = notices,
         position = positionRow?.let { ThreadPosition(it.toString(), positionOffset) },

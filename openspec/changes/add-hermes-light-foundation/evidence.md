@@ -33,7 +33,7 @@ Verified:
 - Boots as an SDK tool (`com.thelightphone.sdk.LightActivity`), black background, Light typography.
 - Setup: server row, token/password modes, honest error (`Dashboard address is required`) before input.
 - Token connect against the real dashboard succeeds; status line reads `connected`.
-- Home: DECK placeholder + June thread with real messages, tool and reasoning one-liners; status line present.
+- Home: DECK placeholder + agent thread with real messages, tool and reasoning one-liners; status line present.
 - Wheel: DPAD up/down scrolls the thread and pages back through history; continuing past the top moves
   focus to the deck and then opens Sessions. 300 wheel-ups from a 600-message thread reached the top
   and handed off correctly.

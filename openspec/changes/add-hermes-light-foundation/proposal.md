@@ -19,7 +19,7 @@ The phone wants BrightHermes' body with Hermes Mobile's brain. That is a new, sm
 Create a new repository and a new application:
 
 - **Shell**: `SealedLightActivity` on the Light SDK, AMOLED black, a two-zone Home — Info Deck above,
-  June thread below — following BrightHermes' layout and wheel craft.
+  agent thread below — following BrightHermes' layout and wheel craft.
 - **Data plane**: the Hermes dashboard REST contract (sessions, messages, cron) plus its JSON-RPC
   WebSocket gateway (message streaming, approvals, clarify, processes), with the two auth modes the
   dashboard supports (loopback token, gated basic-auth + ws-ticket). No bridge gateway.

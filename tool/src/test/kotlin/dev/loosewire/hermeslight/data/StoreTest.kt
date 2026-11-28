@@ -25,10 +25,10 @@ class StoreTest {
                 endpoint = "https://hermes.example/dash/",
                 authMode = AuthMode.PASSWORD,
                 token = "token",
-                username = "june",
+                username = "hermes",
                 password = "hunter2",
                 provider = "basic",
-                botProfile = "June",
+                botProfile = "profile:default",
                 selectedSessionId = "s/1",
                 readPositions = mapOf("s/1" to 42),
                 readOffsets = mapOf("s/1" to 120),
@@ -83,7 +83,7 @@ class StoreTest {
     @Test
     fun `updates without a profile do nothing`() {
         val store = ProfileStore(MemoryStorage(), XorCipher())
-        assertNull(store.update { it.copy(botProfile = "June") })
+        assertNull(store.update { it.copy(botProfile = "profile:default") })
         assertFalse(store.setReadPosition("s1", 1))
         assertFalse(store.setReadOffset("s1", 1))
     }

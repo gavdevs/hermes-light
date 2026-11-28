@@ -6,7 +6,7 @@ trees on that date.
 
 ## BrightHermes — the body (24 Kotlin files, ~3.6k LOC)
 
-Layout: `ui/HomeScreen.kt` is the whole product — an **Info Deck** at the top and the **June thread**
+Layout: `ui/HomeScreen.kt` is the whole product — an **Info Deck** at the top and the **agent thread**
 below it. Supporting pieces:
 
 | Piece | What it gives us |

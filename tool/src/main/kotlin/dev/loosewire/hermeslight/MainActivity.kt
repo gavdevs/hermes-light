@@ -411,7 +411,14 @@ private fun SimpleLightScreen<Unit>.Surface(
                             bots =
                                 listOf(BotRowUi("", "All sessions", "all")) +
                                     state.bots.map {
-                                        BotRowUi(it.id, it.name, it.source ?: "profile", it.count, it.profile)
+                                        BotRowUi(
+                                            id = it.id,
+                                            name = it.name,
+                                            source = it.source ?: "profile",
+                                            sessionCount = it.count,
+                                            profileId = it.profile,
+                                            detail = botDetail(it.model, it.gatewayRunning),
+                                        )
                                     },
                             selectedBotId = state.selectedBot,
                             position = position.list,

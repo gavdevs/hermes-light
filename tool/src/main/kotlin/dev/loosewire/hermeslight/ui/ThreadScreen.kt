@@ -31,8 +31,9 @@ import dev.loosewire.hermeslight.ui.common.rememberThreadReader
  * A full session transcript with explicit prompt and blocking-decision actions.
  *
  * Wheel-up at the oldest loaded row asks for an older window only while more exist; wheel-down
- * at the newest loaded row is a hard stop. A failed older load leaves the same boundary usable,
- * so the next up-turn retries honestly.
+ * at the newest loaded row asks for a newer window only while a restored window has one, then
+ * stops at the true end. A failed load leaves the same boundary usable, so the next turn retries
+ * honestly.
  *
  * A live voice take replaces the transcript and composer with the listening panel while keeping
  * the same [WheelScroll] binding, so release and turn-to-cancel are never lost mid-gesture.
@@ -147,7 +148,7 @@ fun ThreadScreen(
                     ),
                 center =
                     LightTopBarCenter.Text(
-                        state.title.ifBlank { state.botName.ifBlank { "Thread" } },
+                        state.botName.ifBlank { state.title.ifBlank { "Thread" } },
                     ),
                 modifier = Modifier.padding(bottom = 0.4f.verticalGridUnitsAsDp()),
             )

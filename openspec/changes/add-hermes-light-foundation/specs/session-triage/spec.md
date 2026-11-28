@@ -30,7 +30,7 @@ excluded by default, matching the fork's `exclude_sources=cron`.
 
 ### Requirement: Bots are selectable
 
-The app SHALL present the available bots/profiles (June, Forge, Chef, Sysadmin and any others present
+The app SHALL present the available bots/profiles (Hermes, Forge, Chef, Sysadmin and any others present
 in the dashboard) as a selectable list, and selecting one SHALL scope the thread to that bot's
 sessions. The selected bot MUST persist across launches.
 

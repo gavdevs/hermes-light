@@ -228,10 +228,10 @@ class AuthTest {
                     else -> exchange.respondEmpty(404)
                 }
             }.use { server ->
-                val result = Auth(newHttpClient()).signIn(Endpoint.parse(server.baseUrl), "june", "secret")
+                val result = Auth(newHttpClient()).signIn(Endpoint.parse(server.baseUrl), "hermes", "secret")
                 assertEquals(SignInResult.Success("ticket+/="), result)
                 assertTrue(loginBody.contains("\"provider\":\"basic\""))
-                assertTrue(loginBody.contains("\"username\":\"june\""))
+                assertTrue(loginBody.contains("\"username\":\"hermes\""))
                 assertTrue(loginBody.contains("\"password\":\"secret\""))
                 val cookie = assertNotNull(ticketCookie)
                 assertTrue(cookie.contains("hermes_session=abc"))
@@ -250,7 +250,7 @@ class AuthTest {
             }.use { server ->
                 val endpoint = Endpoint.parse(server.baseUrl)
                 val failure =
-                    Auth(newHttpClient()).signIn(endpoint, "june", "secret") as? SignInResult.Failed
+                    Auth(newHttpClient()).signIn(endpoint, "hermes", "secret") as? SignInResult.Failed
                         ?: error("expected failure")
                 val error = failure.error as? AuthError.Http ?: error("expected HTTP error")
                 assertEquals(503, error.code)

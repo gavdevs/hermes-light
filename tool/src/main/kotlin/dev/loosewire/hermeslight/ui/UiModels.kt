@@ -184,7 +184,7 @@ enum class VoicePhase {
 data class ThreadUi(
     val sessionId: String? = null,
     val title: String = "",
-    val botName: String = "June",
+    val botName: String = "Hermes",
     /** Oldest first, newest last. The reader bottom-anchors the last row. */
     val messages: List<ThreadMessageUi> = emptyList(),
     /** Awaiting-desktop approval/clarify notices, newest last. Never actionable. */

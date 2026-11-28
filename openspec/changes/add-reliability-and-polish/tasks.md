@@ -16,10 +16,10 @@ Root causes: `Listener` and `DictationTake` share a hard 300 s cap (`CAPTURE_SAM
 
 ## 2. Thread completeness (missing messages, missing history)
 
-- [ ] 2.1 Loading newer/older must terminate: no request when `hasNewer`/`hasOlder` is false, and the flags come from the response (`has_more`), not from list length.
-- [ ] 2.2 On screen open and after reconnect, reconcile against the REST transcript: replace a window of messages rather than append, so duplicate and missing rows cannot accumulate.
-- [ ] 2.3 A gap reported by the server (message ids non-contiguous) triggers a targeted refetch of that window.
-- [ ] 2.4 Tests: pagination termination, reconcile de-duplication, gap refetch.
+- [x] 2.1 Loading newer/older must terminate: no request when `hasNewer`/`hasOlder` is false, and the flags come from the response (`has_more`), not from list length.
+- [x] 2.2 On screen open and after reconnect, reconcile against the REST transcript: replace a window of messages rather than append, so duplicate and missing rows cannot accumulate.
+- [x] 2.3 A gap reported by the server (message ids non-contiguous) triggers a targeted refetch of that window.
+- [x] 2.4 Tests: pagination termination, reconcile de-duplication, gap refetch, reconnect.
 
 ## 3. Wheel stops at the ends
 
@@ -27,12 +27,12 @@ Root causes: `Listener` and `DictationTake` share a hard 300 s cap (`CAPTURE_SAM
 - [x] 3.2 The same rule on Sessions, Menu and Bots: ends are ends.
 - [x] 3.3 Tests for the focus machine: no transition out of the thread at either end.
 
-## 4. Bots: the real roster, no "June"
+## 4. Bots: the real profile roster
 
-- [ ] 4.1 Load the roster from the dashboard's profiles (default / chef / forge / any others), with each profile's display name; show session counts per bot.
-- [ ] 4.2 Remove every hardcoded `"June"` (UiModels default, UiMapping fallback); fall back to the profile name, then `Hermes`.
-- [ ] 4.3 A bot row opens that bot's sessions; a thread opened from a bot keeps its name in the top bar.
-- [ ] 4.4 Tests: roster mapping (empty, one, many), no June in any default, name resolution per thread.
+- [x] 4.1 Load the roster from the dashboard's profiles (default / chef / forge / any others), with each profile's display name; show session counts per bot.
+- [x] 4.2 Remove every inherited fixed bot name (UiModels default, UiMapping fallback); fall back to the profile name, then `Hermes`.
+- [x] 4.3 A bot row opens that bot's sessions; a thread opened from a bot keeps its name in the top bar.
+- [x] 4.4 Tests: roster mapping (empty, one, many), profile/Hermes defaults, name resolution per thread.
 
 ## 5. Composer v3
 
