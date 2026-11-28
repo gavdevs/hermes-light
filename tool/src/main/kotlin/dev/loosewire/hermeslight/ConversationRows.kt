@@ -131,7 +131,13 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
         }
         for (prompt in prompts) if (prompt.queued && prompt.status != PromptStatus.STARTED) promptRow(prompt)
         if (running) line("control:stop", if (stopping) "stopping…" else "Stop", if (stopping) null else "stop")
-        stopError?.let { line("control:error", it, kind = ThreadMessageKind.Error) }
+        stopError?.let {
+            line(
+                "control:error",
+                it,
+                kind = if (it == STOP_ALREADY_FINISHED) ThreadMessageKind.System else ThreadMessageKind.Error,
+            )
+        }
         error?.let { line("live:error", it, kind = ThreadMessageKind.Error) }
 
         for (approval in approvals) {

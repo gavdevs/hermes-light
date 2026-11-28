@@ -1445,20 +1445,32 @@ internal class AppController(
 
     private fun stop(session: String) {
         val runtime = sessionRuntime ?: return
-        val current = mutable.value.conversations[session] ?: Conversation(running = session in mutable.value.liveSessions)
-        if (!current.running || current.stopping) return
-        updateConversation(session) { it.copy(running = true).beginStop() }
-        scope.launch {
-            try {
-                val id = runtime.resume(session)
-                gateway.request("session.interrupt", buildJsonObject { put("session_id", id) })
-                updateConversation(session) { it.stopResult() }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                updateConversation(session) { it.stopResult(error.message ?: "Stop failed") }
-            }
-        }
+        val epoch = connectionEpoch
+        val delivery =
+            StopDelivery(
+                conversation = {
+                    mutable.value.conversations[session]
+                        ?: Conversation(running = session in mutable.value.liveSessions)
+                },
+                update = { transform -> updateConversation(session, transform) },
+                resume = { stored -> runtime.resume(stored) },
+                interrupt = { id ->
+                    check(epoch == connectionEpoch) { "Dashboard connection changed before the turn was stopped" }
+                    gateway.request("session.interrupt", buildJsonObject { put("session_id", id) })
+                },
+                pollRunning = {
+                    check(epoch == connectionEpoch) { "Dashboard connection changed before live state was checked" }
+                    val result = gateway.request("session.active_list", buildJsonObject {})
+                    check(epoch == connectionEpoch) { "Dashboard connection changed before live state was checked" }
+                    session in activeSessionIds(result, ::storedId)
+                },
+                clearRunning = {
+                    if (epoch == connectionEpoch) mutable.update { it.copy(liveSessions = it.liveSessions - session) }
+                },
+                waitForSettle = { delay(STOP_SETTLE_MILLIS) },
+            )
+        // The delivery accepts the tap synchronously, so a second tap sees `stopping` and returns.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { delivery.stop(session) }
     }
 
     private fun cancelQueued(

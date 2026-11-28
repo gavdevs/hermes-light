@@ -354,6 +354,29 @@ class ConversationRowsTest {
     }
 
     @Test
+    fun `stop terminal rows distinguish finished from still running`() {
+        val base =
+            Conversation()
+                .reduce(GatewayEvent.MessageStart("t", "a"))
+                .reduce(GatewayEvent.MessageDelta("answer", "a"))
+
+        val finished = base.beginStop().stopNotRunning()
+        val finishedRows = finished.liveRows()
+        assertTrue(finishedRows.none { it.action == "stop" })
+        val finishedLine = finishedRows.single { it.id == "control:error" }
+        assertEquals(STOP_ALREADY_FINISHED, finishedLine.body)
+        assertEquals(ThreadMessageKind.System, finishedLine.kind)
+        assertFalse(finishedRows.single { it.kind == ThreadMessageKind.Assistant }.body.endsWith("▏"))
+
+        val still = base.beginStop().stopUnsettled(STOP_SENT_STILL_RUNNING)
+        val stillRows = still.liveRows()
+        assertEquals("stop", stillRows.single { it.id == "control:stop" }.action)
+        val stillLine = stillRows.single { it.id == "control:error" }
+        assertEquals(STOP_SENT_STILL_RUNNING, stillLine.body)
+        assertEquals(ThreadMessageKind.Error, stillLine.kind)
+    }
+
+    @Test
     fun `expired clarify has no remaining selectable options`() {
         val request = GatewayEvent.ClarifyRequested("q", "q1", "Which?", listOf("A", "B"), false, emptyList(), "a")
         val pending = Conversation().reduce(request)

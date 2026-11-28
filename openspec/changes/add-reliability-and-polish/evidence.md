@@ -346,3 +346,40 @@ two replay tests using fully answered prompts as pending fixtures were corrected
 refresh tests now retain an unanswered batch question, while separate coverage proves fully
 locked/skipped replay settles. Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`.
 This is automated local build/state proof only; parent device acceptance is still outstanding.
+
+## 2026-11-28 — group 11: bounded stop delivery
+
+The owner's reported “stopping, then nothing happens” is the baseline, not a rerun on a device.
+
+- Stop no longer depends on the possibly stale conversation running flag. Thread rendering also
+  includes authoritative live-session membership when offering Stop. The tap reserves the stop
+  synchronously; a second tap cannot resume or interrupt again while it is pending.
+- `session.interrupt` targets the resumed runtime id, or the stored id when resume fails. Its
+  `not_running` status clears running/live membership and the streaming caret, with `already finished`.
+- After an acknowledgement with no settle event for **5 seconds**, `session.active_list` re-reads
+  authoritative state. A live turn says `stop sent — still running` and offers Stop again; an idle
+  snapshot clears the run. A failed re-read says `stop sent — state unknown`, never permanent
+  `stopping`. Stop revisions and connection guards reject stale completions. Another message in
+  the same turn retains the timeout; a genuinely new turn invalidates the old stop.
+- Queued cancellation remains the separate `prompt.cancel {session_id, admission_id}` path.
+  Regression coverage includes resume failure, runtime targeting, stale-false state, `not_running`,
+  acknowledgement without settlement, duplicate taps, errors, and new-turn/old-timeout races.
+
+Final code verification for the combined groups 11/13 working tree, with the requested environment:
+
+```sh
+export ANDROID_HOME="$HOME/.local/share/light-tern-toolchain/android-sdk"
+export JAVA_HOME="$HOME/.local/opt/temurin21"
+export PATH="$JAVA_HOME/bin:$PATH"
+./gradlew -Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21" ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug --continue --console=plain
+```
+
+**BUILD SUCCESSFUL in 18s; 393 tests, zero failures/errors/skips.** All four gates passed after the
+last code/test edit. Initial ktlint wrapping and a nullable gateway-result signature were corrected
+before this successful run. Existing SDK publication and compile-SDK-37 warnings remain.
+
+Package/version remain **dev.loosewire.hermeslight, 0.3.1 / code 111**. Local/development lane;
+owner SDK `../light-sdk`, main at `e7efa62bd29d001a29a261c4b5f188ebfb12eca3`, with existing SDK
+edits left untouched. Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`.
+No adb/emulator, device installation, screenshot, physical-wheel/visual acceptance, publication
+or push. The canonical Obsidian vault is unavailable (`Home.md` not found); no vault note changed.

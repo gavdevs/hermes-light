@@ -85,16 +85,15 @@ adb/emulator use; no device proof is claimed here.
 
 ## 11. Stop must actually stop (owner: "says stopping, then nothing happens")
 
-Code path today: `AppController.stop` returns early unless `running && !stopping`, resumes the session
-for a runtime id, sends `session.interrupt {session_id}`, then waits for a `done`/`error` event that may
-never arrive — so the UI sits on `stopping` forever. If the running flag is stale-false the tap does
-nothing at all.
+Reported baseline: `AppController.stop` returned early unless `running && !stopping`, required a
+successful resume, and ignored the interrupt result. Missing settlement events could strand the UI
+on `stopping`; a stale-false running flag made the tap a no-op.
 
-- [ ] 11.1 Attempt the interrupt whenever the UI shows a turn running; do not gate on a flag that may be stale.
-- [ ] 11.2 Send `session.interrupt` with the resumed runtime id, falling back to the stored id when resume fails; read the result (`status`) rather than ignoring it.
-- [ ] 11.3 Terminal states: ack with `not_running` clears running and says `already finished`; no settle within 5 s re-reads the session state and says `stop sent — still running` (never a permanent `stopping`).
-- [ ] 11.4 Cancel a queued prompt with `prompt.cancel` where that is what is queued; the two paths are distinct.
-- [ ] 11.5 Tests: resume-fail fallback, ack-without-event timeout, not_running, and that a second tap cannot double-fire.
+- [x] 11.1 Attempt the interrupt whenever the UI shows a turn running; do not gate on a flag that may be stale.
+- [x] 11.2 Send `session.interrupt` with the resumed runtime id, falling back to the stored id when resume fails; read the result (`status`) rather than ignoring it.
+- [x] 11.3 Terminal states: ack with `not_running` clears running and says `already finished`; no settle within 5 s re-reads the session state and says `stop sent — still running` (never a permanent `stopping`).
+- [x] 11.4 Cancel a queued prompt with `prompt.cancel` where that is what is queued; the two paths are distinct.
+- [x] 11.5 Tests: resume-fail fallback, ack-without-event timeout, not_running, and that a second tap cannot double-fire.
 
 ## 12. Composer v4 and chrome (owner feedback)
 

@@ -118,6 +118,8 @@ data class Conversation(
     val streamRevision: Long = 0L,
     val stopping: Boolean = false,
     val stopError: String? = null,
+    /** Bumped by each new stop request so an older timeout cannot settle a newer one. */
+    val stopRevision: Long = 0L,
     /** Current gateway turn id, used to recognise a genuinely new turn. */
     val turnId: String? = null,
 )
@@ -283,11 +285,48 @@ fun Conversation.cancelQueuedResult(
     return copy(prompts = prompts.filterNot { it.id == id })
 }
 
-/** Records that an interrupt was requested. The turn still runs until a gateway event ends it. */
-fun Conversation.beginStop(): Conversation = copy(stopping = true, stopError = null)
+/** Owner-visible text for a stop the gateway reported as unnecessary. */
+internal const val STOP_ALREADY_FINISHED: String = "already finished"
 
-/** Applies the interrupt RPC result. It never fabricates `done` or clears a running turn. */
-fun Conversation.stopResult(error: String? = null): Conversation = copy(stopping = false, stopError = error, error = error ?: this.error)
+/** Owner-visible text when the interrupt settled nothing but the turn is still authoritative-live. */
+internal const val STOP_SENT_STILL_RUNNING: String = "stop sent — still running"
+
+/** Owner-visible text when the post-timeout state check itself failed. */
+internal const val STOP_STATE_UNKNOWN: String = "stop sent — state unknown"
+
+/**
+ * Records that an interrupt was requested. The turn still runs until a gateway event ends it.
+ * Idempotent while a stop is in flight, so a second tap cannot start another interrupt.
+ */
+fun Conversation.beginStop(): Conversation =
+    if (stopping) this else copy(stopping = true, stopError = null, stopRevision = stopRevision + 1)
+
+/** Applies an interrupt RPC failure. It never ends the running turn or clears the stream. */
+fun Conversation.stopResult(error: String? = null): Conversation = copy(stopping = false, stopError = error)
+
+/**
+ * The interrupt result reported `not_running`: there is no turn left to stop, so clear the stale
+ * run state (including the caret) and say so. The gateway is authoritative here.
+ */
+fun Conversation.stopNotRunning(): Conversation = stopTerminal(STOP_ALREADY_FINISHED)
+
+/** The post-timeout authoritative snapshot proved the turn ended; clear run state without an error. */
+fun Conversation.stopSettled(): Conversation = stopTerminal(null)
+
+/** The post-timeout check could not prove the turn ended; the stop itself is no longer in flight. */
+fun Conversation.stopUnsettled(error: String): Conversation = copy(stopping = false, stopError = error)
+
+private fun Conversation.stopTerminal(note: String?): Conversation {
+    val reply = stream
+    val stopCaret = reply?.streaming == true
+    return copy(
+        running = false,
+        stopping = false,
+        stopError = note,
+        stream = if (stopCaret) reply?.copy(streaming = false) else stream,
+        streamRevision = if (stopCaret) streamRevision + 1 else streamRevision,
+    )
+}
 
 /**
  * Folds one gateway push into this session. Unknown families are ignored; only `message.start`
@@ -669,11 +708,14 @@ fun ClarifyDecision.responseCalls(
 private fun Conversation.messageStart(event: GatewayEvent.MessageStart): Conversation {
     val newTurn = event.turnId != null && event.turnId != turnId || !running
     val nextPrompts = if (newTurn) promotePrompt() else prompts
+    // A new turn is real gateway activity: any earlier stop request belongs to the previous turn.
     return copy(
         prompts = nextPrompts,
         running = true,
         stream = LiveReply(text = ""),
         streamRevision = streamRevision + 1,
+        stopping = if (newTurn) false else stopping,
+        stopError = if (newTurn) null else stopError,
         error = null,
         turnId = event.turnId ?: turnId,
     )
@@ -744,6 +786,8 @@ private fun Conversation.finishMessage(): Conversation {
     val reply = stream
     return copy(
         running = false,
+        stopping = false,
+        stopError = null,
         stream = reply?.copy(streaming = false),
         streamRevision = if (reply != null) streamRevision + 1 else streamRevision,
     )
@@ -753,6 +797,8 @@ private fun Conversation.finishTurn(): Conversation {
     val reply = stream
     return copy(
         running = false,
+        stopping = false,
+        stopError = null,
         stream = reply?.copy(streaming = false),
         streamRevision = if (reply != null) streamRevision + 1 else streamRevision,
     )
@@ -811,6 +857,9 @@ private fun Conversation.gatewayRunning(value: Boolean?): Conversation {
     val stopCaret = value == false && reply?.streaming == true
     return copy(
         running = value,
+        // An authoritative idle snapshot ends any stop that was still waiting for an event.
+        stopping = if (value) stopping else false,
+        stopError = if (value) stopError else null,
         stream = if (stopCaret) reply.copy(streaming = false) else reply,
         streamRevision = if (stopCaret) streamRevision + 1 else streamRevision,
     )
@@ -820,6 +869,8 @@ private fun Conversation.failTurn(message: String?): Conversation {
     val reply = stream
     return copy(
         running = false,
+        stopping = false,
+        stopError = null,
         stream = reply?.copy(streaming = false),
         error = message ?: "gateway error",
         streamRevision = if (reply != null) streamRevision + 1 else streamRevision,

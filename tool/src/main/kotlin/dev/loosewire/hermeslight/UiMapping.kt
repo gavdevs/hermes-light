@@ -103,6 +103,13 @@ internal fun ageLabel(
 private val timeFormat = DateTimeFormatter.ofPattern("MMM d HH:mm")
 
 internal fun AppState.threadUi(): ThreadUi {
+    val currentConversation = conversations[selectedSession] ?: Conversation()
+    val conversation =
+        if (!currentConversation.running && selectedSession in liveSessions) {
+            currentConversation.copy(running = true)
+        } else {
+            currentConversation
+        }
     val toolNames = buildMap { messages.forEach { putAll(it.toolCalls) } }
     val rows =
         messages.flatMap { message ->
@@ -144,7 +151,6 @@ internal fun AppState.threadUi(): ThreadUi {
                 )
             }
         }
-    val conversation = conversations[selectedSession] ?: Conversation(running = selectedSession in liveSessions)
     val notices =
         (
             desktopNotices[GLOBAL_NOTICE].orEmpty() +

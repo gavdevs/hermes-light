@@ -236,6 +236,73 @@ class ConversationTest {
         assertTrue(failed.running)
     }
 
+    @Test
+    fun `not running stop clears stale run state and says already finished`() {
+        val finished =
+            Conversation(running = true, stream = LiveReply(text = "partial"))
+                .beginStop()
+                .stopNotRunning()
+        assertFalse(finished.running)
+        assertFalse(finished.stopping)
+        assertEquals(STOP_ALREADY_FINISHED, finished.stopError)
+        assertFalse(finished.stream?.streaming ?: true)
+        assertTrue(finished.liveRows().none { it.action == "stop" })
+        assertTrue(finished.liveRows().any { it.body == STOP_ALREADY_FINISHED })
+    }
+
+    @Test
+    fun `unsettled stop clears stopping and keeps the turn retryable`() {
+        val still =
+            Conversation(running = true)
+                .beginStop()
+                .stopUnsettled(STOP_SENT_STILL_RUNNING)
+        assertFalse(still.stopping)
+        assertTrue(still.running)
+        assertEquals(STOP_SENT_STILL_RUNNING, still.stopError)
+        assertEquals("stop", still.liveRows().single { it.id == "control:stop" }.action)
+
+        val settled = still.stopUnsettled(STOP_SENT_STILL_RUNNING).stopSettled()
+        assertFalse(settled.running)
+        assertFalse(settled.stopping)
+        assertNull(settled.stopError)
+    }
+
+    @Test
+    fun `a second tap during a stop does not start another stop`() {
+        val first = Conversation(running = true).beginStop()
+        val second = first.beginStop()
+        assertTrue(second.stopping)
+        assertEquals(first.stopRevision, second.stopRevision)
+        assertEquals(1L, second.stopRevision)
+    }
+
+    @Test
+    fun `gateway terminal events clear a pending stop`() {
+        val stopping =
+            Conversation()
+                .reduce(GatewayEvent.MessageStart("t", "s"))
+                .beginStop()
+        val done = stopping.reduce(GatewayEvent.Done("s"))
+        assertFalse(done.running)
+        assertFalse(done.stopping)
+        assertNull(done.stopError)
+
+        val failed = stopping.reduce(GatewayEvent.Failure("gateway error", "s"))
+        assertFalse(failed.running)
+        assertFalse(failed.stopping)
+        assertNull(failed.stopError)
+
+        val idle = stopping.reduce(GatewayEvent.SessionStatus("idle", false, "s"))
+        assertFalse(idle.running)
+        assertFalse(idle.stopping)
+        assertNull(idle.stopError)
+
+        val restarted = stopping.reduce(GatewayEvent.MessageStart("next", "s"))
+        assertTrue(restarted.running)
+        assertFalse(restarted.stopping)
+        assertNull(restarted.stopError)
+    }
+
     // ── Streaming ────────────────────────────────────────────────────────
 
     @Test
