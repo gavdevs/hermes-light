@@ -61,9 +61,6 @@ fun ListeningPanel(
             bars.add(displayLevel(latestLevel.value))
         }
     }
-    LaunchedEffect(partial, scroll.maxValue) {
-        if (scroll.maxValue > 0) scroll.scrollTo(scroll.maxValue)
-    }
 
     Column(
         modifier =

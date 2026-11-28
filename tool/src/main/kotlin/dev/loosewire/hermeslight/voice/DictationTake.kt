@@ -19,9 +19,9 @@ internal class DictationTake(
 ) {
     data class Window(
         val audio: FloatArray,
-        val start: Int,
-        val lower: Int,
-        val upper: Int,
+        val start: Long,
+        val lower: Long,
+        val upper: Long,
         val required: Boolean,
         val final: Boolean,
     )
@@ -33,9 +33,9 @@ internal class DictationTake(
 
     private var samples = FloatArray(sampleRate * 56)
     private var count = 0
-    private var start = 0
-    private var total = 0
-    private var lower = 0
+    private var start = 0L
+    private var total = 0L
+    private var lower = 0L
     private var stopped = false
     private var captureEnded = false
     private var committed = false
@@ -46,16 +46,19 @@ internal class DictationTake(
     private val textStitcher = TextStitcher()
 
     val remaining: Int
-        @Synchronized get() = minOf(samples.size - count, sampleRate * 300 - total)
+        @Synchronized get() = samples.size - count
 
     val isRecording: Boolean
-        @Synchronized get() = !stopped && !finished && total < sampleRate * 300
+        @Synchronized get() = !stopped && !finished
 
     val isFinished: Boolean
         @Synchronized get() = finished
 
     val retainedSamples: Int
         @Synchronized get() = count
+
+    val retainedText: String
+        @Synchronized get() = text.toString()
 
     @Synchronized
     fun commit() {
@@ -106,7 +109,7 @@ internal class DictationTake(
         val final = ending && count <= sampleRate * 28
         val required = full || ending
         val size = minOf(count, sampleRate * 28)
-        val upper = if (final || !required) Int.MAX_VALUE else start + sampleRate * 26
+        val upper = if (final || !required) Long.MAX_VALUE else start + sampleRate * 26
         val window = Window(samples.copyOf(size), start, lower, upper, required, final)
         if (required && !final) {
             val stride = sampleRate * 24
@@ -312,14 +315,14 @@ internal class DictationTake(
         private var anchor: Word? = null
         private var anchorIncluded = false
         private var fallbackAnchor: Word? = null
-        private var overlapEnd = 0
+        private var overlapEnd = 0L
 
         fun text(
             tokens: Array<String>,
             timestamps: FloatArray,
-            start: Int,
-            lower: Int,
-            upper: Int,
+            start: Long,
+            lower: Long,
+            upper: Long,
             required: Boolean = false,
         ): String {
             val words = words(tokens, timestamps, start)
@@ -349,7 +352,7 @@ internal class DictationTake(
                 if (out.isNotEmpty()) out.append(' ')
                 out.append(words[i].text)
             }
-            if (required && upper != Int.MAX_VALUE) {
+            if (required && upper != Long.MAX_VALUE) {
                 // Prefer the last committed overlap word; otherwise anchor the first withheld word.
                 // Repetitions are distinguished by absolute sample position, not suffix deletion.
                 anchor =
@@ -385,7 +388,7 @@ internal class DictationTake(
         private fun words(
             tokens: Array<String>,
             timestamps: FloatArray,
-            start: Int,
+            start: Long,
         ): List<Word> {
             require(tokens.size == timestamps.size) { "Missing speech token timestamps" }
             val words = ArrayList<Word>()

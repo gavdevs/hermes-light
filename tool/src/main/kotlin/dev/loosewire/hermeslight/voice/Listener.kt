@@ -19,12 +19,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import kotlin.math.sqrt
 
 internal const val CAPTURE_RATE = 16_000
@@ -35,17 +39,14 @@ internal const val CAPTURE_CHUNK = CAPTURE_RATE / 10
 /** Per-chunk exponential smoothing applied to the published microphone level (0..1). */
 internal const val LEVEL_SMOOTHING = 0.35f
 
-/** DictationTake caps a take at five minutes; keep the capture loop on the same clock. */
-private const val CAPTURE_SAMPLES = CAPTURE_RATE * 300
-
 /**
  * Holds the microphone open, feeds [DictationTake] with 16 kHz mono PCM16, and transcribes each
  * ready window with [transcribe] one at a time.
  *
  * [start] begins a take, [release] is the only commit point (it commits the take, stops capture and
  * drains the final window), and [cancel] discards everything. A completed take calls [onResult]
- * exactly once with nonempty text and never submits it; the caller owns that decision. Failures of
- * capture, network decoding or stitching discard the take and report [State.Error] with no result.
+ * exactly once with nonempty text and never submits it; the caller owns that decision. Failed
+ * windows preserve completed text; release reports [State.TextKept] when that text is recovered.
  *
  * Live telemetry is exposed as [level] and [partial]: the smoothed input level and the stitched
  * transcript of completed windows. Both reset when a take starts or is cancelled, and only the
@@ -72,6 +73,8 @@ internal class Listener(
         data object Transcribing : State
 
         data object NoSpeech : State
+
+        data object TextKept : State
 
         data object Error : State
     }
@@ -117,18 +120,14 @@ internal class Listener(
 
     /**
      * Final consent. Idempotent: only the first call after [start] commits, stops capture and lets
-     * the final window decode. The state becomes [State.Transcribing] and never changes before the
-     * result.
-     *
-     * The five-minute cap never ends the take: [DictationTake.next] would finalize it and could
-     * produce a result before this call, so the cap only stops capture and this release remains the
-     * single commit point.
+     * the final window decode. The state becomes [State.Transcribing] until the result. Capture
+     * failures also retain completed text until release; only cancel discards it.
      */
     fun release() {
         val session =
             synchronized(lock) {
                 val active = current ?: return
-                if (active.cancelled || active.failed || active.released || active.terminal) return
+                if (active.cancelled || active.released || active.terminal) return
                 active.released = true
                 active.take.commit()
                 active.take.release()
@@ -137,9 +136,12 @@ internal class Listener(
         val capture = synchronized(lock) { session.capture }
         publish(session, State.Transcribing)
         requestStop(capture)
+        if (synchronized(lock) { session.failed }) {
+            finishFailed(session)
+            return
+        }
         session.notifications.trySend(Unit)
-        // Usually the capture loop calls endCapture() after its last in-flight chunk. When it had
-        // already stopped (the 300 s cap), this release is the first chance to end the take.
+        // Capture may have ended just before release.
         if (synchronized(lock) { session.captureDone }) {
             session.take.endCapture()
             session.notifications.trySend(Unit)
@@ -173,6 +175,7 @@ internal class Listener(
         var released = false
         var cancelled = false
         var failed = false
+        var decodeFailed = false
         var terminal = false
         var captureDone = false
         var resultDelivered = false
@@ -205,24 +208,45 @@ internal class Listener(
                     if (!usable(session)) return true
                     session.take.next()
                 } ?: break
-            val transcript = if (window.audio.isEmpty()) "" else transcribe(window.audio)
             val result =
-                synchronized(lock) {
-                    if (!usable(session)) return true
-                    session.take.complete(window, transcript)
+                try {
+                    val transcript =
+                        if (window.audio.isEmpty()) "" else withTimeout(DECODE_TIMEOUT_MS) { transcribe(window.audio) }
+                    synchronized(lock) {
+                        if (!usable(session)) return true
+                        session.take.complete(window, transcript)
+                    }
+                } catch (_: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    keepWindowText(session, window)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    keepWindowText(session, window)
                 } ?: break
             publishPartial(session, result.text)
             if (result.send) {
                 // endCapture() is only called after release, so a final window cannot leak early.
                 if (result.text.isNotEmpty()) {
                     publishResult(session, result.text)
-                    end(session, State.Idle)
+                    end(session, if (session.decodeFailed) State.TextKept else State.Idle)
                     return true
                 }
             }
         }
         return finishIfEnded(session)
     }
+
+    /** A failed window contributes no new words, but never replaces the stitched prefix. */
+    private fun keepWindowText(
+        session: Session,
+        window: DictationTake.Window,
+    ): DictationTake.Result? =
+        synchronized(lock) {
+            if (!usable(session)) return null
+            session.decodeFailed = true
+            session.take.complete(window, "")
+        }
 
     private fun finishIfEnded(session: Session): Boolean {
         val ended =
@@ -232,7 +256,14 @@ internal class Listener(
             }
         if (!ended) return false
         val delivered = synchronized(lock) { session.resultDelivered }
-        end(session, if (delivered) State.Idle else State.NoSpeech)
+        end(
+            session,
+            when {
+                delivered -> State.Idle
+                session.decodeFailed -> State.Error
+                else -> State.NoSpeech
+            },
+        )
         return true
     }
 
@@ -242,7 +273,7 @@ internal class Listener(
     ) {
         val first =
             synchronized(lock) {
-                if (!usable(session) || session.terminal) {
+                if (!isCurrentLocked(session) || session.terminal) {
                     false
                 } else {
                     session.terminal = true
@@ -264,8 +295,7 @@ internal class Listener(
                     false
                 } else {
                     session.failed = true
-                    session.terminal = true
-                    session.take.cancel()
+                    // Preserve the take until release, even if capture or the decode loop stopped.
                     true
                 }
             }
@@ -274,6 +304,18 @@ internal class Listener(
         if (origin == Origin.CAPTURE) session.decodeJob?.cancel() else session.captureJob?.cancel()
         requestStop(synchronized(lock) { session.capture })
         publish(session, State.Error)
+        finishFailed(session)
+    }
+
+    private fun finishFailed(session: Session) {
+        val text =
+            synchronized(lock) {
+                if (!isCurrentLocked(session) || !session.failed || !session.released || session.terminal) return
+                session.take.retainedText
+            }
+        if (text.isNotEmpty()) publishResult(session, text)
+        end(session, if (text.isNotEmpty()) State.TextKept else State.Error)
+        session.take.cancel()
     }
 
     private suspend fun captureLoop(session: Session) {
@@ -311,8 +353,7 @@ internal class Listener(
 
             val shorts = ShortArray(CAPTURE_CHUNK)
             val floats = FloatArray(CAPTURE_CHUNK)
-            var fed = 0
-            while (fed < CAPTURE_SAMPLES) {
+            while (true) {
                 if (!canCapture(session)) break
                 val read = source.read(shorts)
                 val active = synchronized(lock) { usable(session) }
@@ -333,18 +374,17 @@ internal class Listener(
                     floats[i] = sample
                     energy += sample * sample
                 }
-                val accepted = append(session, floats, read, fed)
+                val accepted = append(session, floats, read)
                 when (accepted) {
-                    STOPPED, CAPPED -> break
+                    STOPPED -> break
                     OVERFLOW -> {
                         fail(session, Origin.CAPTURE)
                         break
                     }
                     else -> {
                         publishLevel(session, sqrt(energy / read))
-                        fed += accepted
                         session.notifications.trySend(Unit)
-                        if (released || accepted < read || fed >= CAPTURE_SAMPLES) break
+                        if (released) break
                     }
                 }
             }
@@ -368,29 +408,27 @@ internal class Listener(
     }
 
     /**
-     * Appends one whole chunk, or the part that fits before the 300 s cap. A shortfall caused by the
-     * decoder backlog, rather than the cap, returns [OVERFLOW] so capture fails instead of truncating.
+     * Appends one whole chunk. A shortfall caused by decoder backlog is an explicit capture
+     * failure, not a silent truncation; completed text remains available on release.
      */
     private fun append(
         session: Session,
         audio: FloatArray,
         size: Int,
-        fed: Int,
     ): Int =
         synchronized(lock) {
             // After release the take is stopped by design; the capture loop still gets to append
             // its last in-flight chunk before it signals endCapture().
             when {
                 !usable(session) -> STOPPED
-                session.take.isFinished || fed >= CAPTURE_SAMPLES -> CAPPED
-                !session.released && !session.take.isRecording -> CAPPED
+                session.take.isFinished -> STOPPED
+                !session.released && !session.take.isRecording -> STOPPED
                 else -> {
-                    val accepted = minOf(size, CAPTURE_SAMPLES - fed)
-                    if (session.take.remaining < accepted) {
+                    if (session.take.remaining < size) {
                         OVERFLOW
                     } else {
-                        session.take.append(audio, accepted)
-                        accepted
+                        session.take.append(audio, size)
+                        size
                     }
                 }
             }
@@ -443,7 +481,8 @@ internal class Listener(
             val allowed =
                 synchronized(lock) {
                     isCurrentLocked(session) &&
-                        (!informational || (!session.terminal && !session.failed))
+                        (!informational || (!session.terminal && !session.failed)) &&
+                        (state != State.Error || !session.resultDelivered)
                 }
             if (allowed) onState(state)
         }
@@ -486,8 +525,8 @@ internal class Listener(
     }
 
     private companion object {
+        const val DECODE_TIMEOUT_MS = 30_000L
         const val STOPPED = -1
-        const val CAPPED = -2
         const val OVERFLOW = -3
     }
 }

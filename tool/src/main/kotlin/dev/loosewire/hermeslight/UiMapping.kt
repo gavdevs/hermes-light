@@ -185,7 +185,7 @@ internal fun AppState.threadUi(): ThreadUi {
             when (voiceState) {
                 Listener.State.Listening -> VoicePhase.Listening
                 Listener.State.Transcribing -> VoicePhase.Transcribing
-                Listener.State.Idle, Listener.State.NoSpeech, Listener.State.Error -> VoicePhase.Idle
+                Listener.State.Idle, Listener.State.NoSpeech, Listener.State.TextKept, Listener.State.Error -> VoicePhase.Idle
             },
     )
 }

@@ -10,6 +10,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -118,7 +119,7 @@ class ListenerTest {
         }
 
     @Test
-    fun `failed later window reports error without a partial result`() =
+    fun `failed later window keeps the earlier text until release`() =
         runBlocking {
             val events = Events()
             val calls = AtomicInteger()
@@ -129,13 +130,16 @@ class ListenerTest {
                 }
 
             listener.start()
-            await { events.states.any { it == Listener.State.Error } }
+            assertTrue(capture.consumed.await(5, TimeUnit.SECONDS))
+            await { calls.get() >= 2 }
+            assertEquals("first", listener.partial.value)
+            assertTrue(events.results.isEmpty())
+            listener.release()
 
-            assertEquals(2, calls.get())
-            assertTrue(events.results.isEmpty())
-            Thread.sleep(100)
-            assertTrue(events.results.isEmpty())
-            assertTrue(events.states.none { it == Listener.State.NoSpeech })
+            await { events.states.contains(Listener.State.TextKept) }
+            assertEquals(listOf("first"), events.results)
+            assertEquals("first", listener.partial.value)
+            assertTrue(events.states.none { it == Listener.State.NoSpeech || it == Listener.State.Error })
             listener.cancel()
         }
 
@@ -285,6 +289,105 @@ class ListenerTest {
             assertEquals("", listener.partial.value)
         }
 
+    @Test
+    fun `failed final decode without any text reports error not silence`() =
+        runBlocking {
+            val events = Events()
+            val capture = FakeCapture(chunks(1.0))
+            val listener = listener(this, events, { capture }) { error("dashboard down") }
+            listener.start()
+            assertTrue(capture.consumed.await(5, TimeUnit.SECONDS))
+            listener.release()
+
+            await { events.states.contains(Listener.State.Error) }
+            assertTrue(events.results.isEmpty())
+            assertTrue(events.states.none { it == Listener.State.NoSpeech })
+            listener.cancel()
+        }
+
+    @Test
+    fun `ten minute capture appends every window and commits only on release`() =
+        runBlocking {
+            val events = Events()
+            val capture = GatedCapture()
+            val calls = AtomicInteger()
+            val listener =
+                listener(this, events, { capture }) {
+                    val index = calls.incrementAndGet()
+                    "w${index - 1} w$index"
+                }
+            val chunk = ShortArray(CAPTURE_CHUNK) { 1024 }
+
+            listener.start()
+            repeat(24) { window ->
+                repeat(if (window == 0) 280 else 240) { capture.send(chunk) }
+                val expected = (0..window + 1).joinToString(" ") { "w$it" }
+                await { listener.partial.value == expected }
+                assertTrue(events.results.isEmpty())
+            }
+            repeat(200) { capture.send(chunk) }
+            await { capture.reads.get() == 6000 }
+            listener.release()
+
+            await { events.states.contains(Listener.State.Idle) }
+            val expected = (0..25).joinToString(" ") { "w$it" }
+            assertEquals(listOf(expected), events.results)
+            assertEquals(expected, listener.partial.value)
+            assertEquals(25, calls.get())
+            listener.cancel()
+        }
+
+    @Test
+    fun `last window exception timeout or seam failure commits the stitched prefix`() =
+        runBlocking {
+            for (failure in listOf("exception", "timeout", "seam")) {
+                val events = Events()
+                val capture = GatedCapture()
+                val calls = AtomicInteger()
+                val listener =
+                    listener(this, events, { capture }) {
+                        if (calls.incrementAndGet() == 1) {
+                            "first words"
+                        } else {
+                            when (failure) {
+                                "timeout" -> withTimeout(1) { CompletableDeferred<String>().await() }
+                                "seam" -> "unrelated tail"
+                                else -> error("dashboard down")
+                            }
+                        }
+                    }
+
+                listener.start()
+                val chunk = ShortArray(CAPTURE_CHUNK) { 1024 }
+                repeat(280) { capture.send(chunk) }
+                await { listener.partial.value == "first words" }
+                listener.release()
+
+                await { events.states.contains(Listener.State.TextKept) }
+                assertEquals(listOf("first words"), events.results, failure)
+                assertEquals("first words", listener.partial.value)
+                listener.cancel()
+            }
+        }
+
+    @Test
+    fun `cancel discards completed partial text without committing`() =
+        runBlocking {
+            val events = Events()
+            val capture = GatedCapture()
+            val listener = listener(this, events, { capture }) { "discard me" }
+            listener.start()
+            val chunk = ShortArray(CAPTURE_CHUNK) { 1024 }
+            repeat(280) { capture.send(chunk) }
+            await { listener.partial.value == "discard me" }
+
+            listener.cancel()
+            listener.release()
+
+            assertEquals("", listener.partial.value)
+            assertTrue(events.results.isEmpty())
+        }
+
     private fun listener(
         scope: CoroutineScope,
         events: Events,
@@ -380,6 +483,7 @@ private class GatedCapture : PcmCapture {
     private val queued = ArrayDeque<ShortArray>()
     private var stopped = false
     private var closedFlag = false
+    val reads = AtomicInteger()
 
     fun send(chunk: ShortArray) {
         synchronized(lock) {
@@ -396,6 +500,7 @@ private class GatedCapture : PcmCapture {
             if (stopped || closedFlag) return -1
             val chunk = queued.removeFirst()
             chunk.copyInto(destination, 0, 0, minOf(chunk.size, destination.size))
+            reads.incrementAndGet()
             return chunk.size
         }
     }

@@ -8,11 +8,11 @@ every commit (`ktlintCheck`, `checkColorLiterals`, `:tool:testDebugUnitTest`, `a
 Root causes: `Listener` and `DictationTake` share a hard 300 s cap (`CAPTURE_SAMPLES = CAPTURE_RATE *
 300`), and the commit path after a capped or failed take returns no text.
 
-- [ ] 1.1 Remove the 5-minute cap from both classes; a take ends only on release or cancel.
-- [ ] 1.2 On release, ALWAYS commit what exists: if the final window decode fails or times out, the stitched partial text goes into the composer with a one-line note (`last window failed — text kept`), never discarded.
-- [ ] 1.3 Partial text stays visible and grows while held — no visible reset when a window completes, and the panel keeps the same scroll position as text arrives.
-- [ ] 1.4 While held, a new window's text is appended where the previous ended, so the visible text never jumps backwards or re-types itself.
-- [ ] 1.5 Tests: 10-minute synthetic take completes and commits; decode failure on the last window keeps the earlier text; cancel still discards.
+- [x] 1.1 Remove the 5-minute cap from both classes; a take ends only on release or cancel.
+- [x] 1.2 On release, ALWAYS commit what exists: if the final window decode fails or times out, the stitched partial text goes into the composer with a one-line note (`last window failed — text kept`), never discarded.
+- [x] 1.3 Partial text stays visible and grows while held — no visible reset when a window completes, and the panel keeps the same scroll position as text arrives.
+- [x] 1.4 While held, a new window's text is appended where the previous ended, so the visible text never jumps backwards or re-types itself.
+- [x] 1.5 Tests: 10-minute synthetic take completes and commits; decode failure on the last window keeps the earlier text; cancel still discards.
 
 ## 2. Thread completeness (missing messages, missing history)
 

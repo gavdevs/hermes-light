@@ -989,6 +989,7 @@ internal class AppController(
                             Listener.State.Idle -> null
                             Listener.State.Listening, Listener.State.Transcribing -> null
                             Listener.State.NoSpeech -> "no speech"
+                            Listener.State.TextKept -> "last window failed — text kept"
                             Listener.State.Error -> "transcription needs the dashboard"
                         }
                     mutable.update { it.copy(voiceState = state, voiceFeedback = line) }

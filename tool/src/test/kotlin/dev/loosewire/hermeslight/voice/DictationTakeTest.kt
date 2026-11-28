@@ -41,16 +41,15 @@ class DictationTakeTest {
     }
 
     @Test
-    fun `explicit three hundred second cap stops capture and still sends once`() {
-        val harness = Harness(RATE * 300)
+    fun `ten minute take remains recording until release and commits once`() {
+        val harness = TextHarness(RATE * 600)
         harness.run()
-        assertFalse(harness.take.isRecording)
-        assertEquals(0, harness.take.remaining)
-        assertFailsWith<IllegalStateException> { harness.take.append(FloatArray(1), 1) }
+        assertTrue(harness.take.isRecording)
+        assertTrue(harness.take.remaining > 0)
 
         harness.finish()
 
-        val expected = (0 until 600).map { "w%04d".format(it) }
+        val expected = (0 until 1200).map { "w%04d".format(it) }
         val final = harness.results.last()
         assertTrue(final.send)
         assertEquals(1, harness.results.count { it.send })
@@ -115,7 +114,7 @@ class DictationTakeTest {
     fun `required seam mismatch aborts instead of guessing`() {
         val harness =
             Harness(RATE * 52) { window, tokens ->
-                if (window.required && window.start == RATE * 24) {
+                if (window.required && window.start == RATE * 24L) {
                     tokens.indices.forEach {
                         if (tokens[it] == "▁w0051" || tokens[it] == "▁w0052") tokens[it] = "▁changed$it"
                     }
@@ -133,7 +132,7 @@ class DictationTakeTest {
     fun `ambiguous repeated speech at a required seam aborts`() {
         val harness =
             Harness(RATE * 52) { window, tokens ->
-                if (window.required && window.start == RATE * 24) {
+                if (window.required && window.start == RATE * 24L) {
                     val withheld = tokens.indexOf("▁w0052")
                     if (withheld >= 0) tokens[withheld] = "▁w0051"
                 }
@@ -152,7 +151,7 @@ class DictationTakeTest {
         harness.finish()
 
         assertEquals(
-            listOf(0, RATE * 24, RATE * 48),
+            listOf(0L, RATE * 24L, RATE * 48L),
             harness.requiredWindows.map { it.start },
         )
         val expected = (0 until 120).map { "w%04d".format(it) }
@@ -185,7 +184,7 @@ class DictationTakeTest {
     fun `text seam mismatch aborts instead of guessing`() {
         val harness =
             TextHarness(RATE * 52) { window, text ->
-                if (window.required && window.start == RATE * 24) "unrelated words" else text
+                if (window.required && window.start == RATE * 24L) "unrelated words" else text
             }
 
         val error = assertFailsWith<IllegalStateException> { harness.run() }
@@ -367,7 +366,7 @@ private fun windowTokens(
     window: DictationTake.Window,
     available: Int,
 ): Pair<Array<String>, FloatArray> {
-    val end = minOf(available, window.start + window.audio.size)
+    val end = minOf(available.toLong(), window.start + window.audio.size)
     var index = (window.start + WORD_STEP - 1) / WORD_STEP
     val tokens = ArrayList<String>()
     val timestamps = ArrayList<Float>()

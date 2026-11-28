@@ -37,7 +37,7 @@ class VoicePanelTest {
 
     @Test
     fun `cancel silence and error return to the untouched draft`() {
-        for (terminal in listOf(Listener.State.Idle, Listener.State.NoSpeech, Listener.State.Error)) {
+        for (terminal in listOf(Listener.State.Idle, Listener.State.NoSpeech, Listener.State.TextKept, Listener.State.Error)) {
             val state =
                 AppState(
                     selectedSession = "a",
