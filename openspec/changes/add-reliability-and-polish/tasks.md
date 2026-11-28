@@ -1,0 +1,65 @@
+# Tasks — add-reliability-and-polish
+
+Order is deliberate: data loss first, then structure, then looks. One commit per task; gates green at
+every commit (`ktlintCheck`, `checkColorLiterals`, `:tool:testDebugUnitTest`, `assembleDebug`).
+
+## 1. Voice: never lose a take (data loss — highest priority)
+
+Root causes: `Listener` and `DictationTake` share a hard 300 s cap (`CAPTURE_SAMPLES = CAPTURE_RATE *
+300`), and the commit path after a capped or failed take returns no text.
+
+- [ ] 1.1 Remove the 5-minute cap from both classes; a take ends only on release or cancel.
+- [ ] 1.2 On release, ALWAYS commit what exists: if the final window decode fails or times out, the stitched partial text goes into the composer with a one-line note (`last window failed — text kept`), never discarded.
+- [ ] 1.3 Partial text stays visible and grows while held — no visible reset when a window completes, and the panel keeps the same scroll position as text arrives.
+- [ ] 1.4 While held, a new window's text is appended where the previous ended, so the visible text never jumps backwards or re-types itself.
+- [ ] 1.5 Tests: 10-minute synthetic take completes and commits; decode failure on the last window keeps the earlier text; cancel still discards.
+
+## 2. Thread completeness (missing messages, missing history)
+
+- [ ] 2.1 Loading newer/older must terminate: no request when `hasNewer`/`hasOlder` is false, and the flags come from the response (`has_more`), not from list length.
+- [ ] 2.2 On screen open and after reconnect, reconcile against the REST transcript: replace a window of messages rather than append, so duplicate and missing rows cannot accumulate.
+- [ ] 2.3 A gap reported by the server (message ids non-contiguous) triggers a targeted refetch of that window.
+- [ ] 2.4 Tests: pagination termination, reconcile de-duplication, gap refetch.
+
+## 3. Wheel stops at the ends
+
+- [ ] 3.1 At the bottom of a thread, a down-turn does nothing (no focus jump to the composer, no wrap, no reload); at the top, an up-turn loads older only while `hasOlder`, then nothing.
+- [ ] 3.2 The same rule on Sessions, Menu and Bots: ends are ends.
+- [ ] 3.3 Tests for the focus machine: no transition out of the thread at either end.
+
+## 4. Bots: the real roster, no "June"
+
+- [ ] 4.1 Load the roster from the dashboard's profiles (default / chef / forge / any others), with each profile's display name; show session counts per bot.
+- [ ] 4.2 Remove every hardcoded `"June"` (UiModels default, UiMapping fallback); fall back to the profile name, then `Hermes`.
+- [ ] 4.3 A bot row opens that bot's sessions; a thread opened from a bot keeps its name in the top bar.
+- [ ] 4.4 Tests: roster mapping (empty, one, many), no June in any default, name resolution per thread.
+
+## 5. Composer v3
+
+- [ ] 5.1 Full-width bordered field (1 dp white border, 12 dp radius), text left-aligned, no cut-off; the label sits inside the border.
+- [ ] 5.2 Send control is compact: an arrow glyph driven by state (`↑` send, `⏸` stop while running, `⏳` queued) with the word dropped; the whole control is 48 dp square with 4 dp padding.
+- [ ] 5.3 A `+` action opens a two-row sheet: `Photo` (image picker → `POST api/chat/image-upload`) and `File` (document picker → `POST api/files/upload`), attaching to the next send; attachments show as one line above the field with a remove action.
+- [ ] 5.4 Tests: attachment state machine (attach, remove, send, failure keeps attachment), glyph mapping per state.
+
+## 6. Tool and reasoning rows
+
+- [ ] 6.1 `terminal` / tool rows render as a bordered block: 1 dp border, label (`terminal`) in a dim caption line, output in a monospace-ish face, first 3 lines shown with `… N more` and a tap to expand.
+- [ ] 6.2 Reasoning is a bordered, dimmer block with a `· reasoning` caption, collapsed by default in long threads.
+- [ ] 6.3 Tests: line clamping and expansion state.
+
+## 7. Approvals on the device
+
+- [ ] 7.1 Render `approval.request` as the blocking row set the spec defines (question, tool, Yes / No / Always when allowed), reachable by wheel, focus on Yes.
+- [ ] 7.2 Nothing auto-answers; a pending approval survives navigation and shows in the Home strip.
+- [ ] 7.3 Verification on the phone with a real approval (owner's thumb) — recorded in evidence.
+
+## 8. Diagnostics and "send to Hermes"
+
+- [ ] 8.1 A ring buffer (last 200 events) records: connection changes, RPC method + code + message, voice state transitions, page loads, and errors — no tokens, no message bodies.
+- [ ] 8.2 Long-press the status line opens Diagnostics: buffer summary, app version, endpoint, and two actions — `Copy` (SDK has no clipboard; instead `Show` a full-screen scrollable text) and `Send to Hermes`.
+- [ ] 8.3 `Send to Hermes` creates (or reuses) a session titled `Hermes Light diagnostics` and submits the buffer as one turn, then shows `sent`.
+- [ ] 8.4 Tests: buffer trimming, redaction (no token/secret strings), report payload shape.
+
+## 9. Release
+
+- [ ] 9.1 Version 0.3.0 / code 109; evidence note; parent signs and publishes alpha9.
