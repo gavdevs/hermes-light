@@ -1,5 +1,7 @@
 package dev.loosewire.hermeslight.ui
 
+import dev.loosewire.hermeslight.ComposerAttachment
+
 /*
  * The complete, immutable surface the screens need from the application layer.
  *
@@ -200,6 +202,9 @@ data class ThreadUi(
     val emptyText: String = "No messages yet.",
     val status: StatusLineModel = StatusLineModel(""),
     val composer: String = "",
+    val attachments: List<ComposerAttachment> = emptyList(),
+    val attachmentFeedback: String? = null,
+    val queued: Boolean = false,
     val running: Boolean = false,
     val voiceFeedback: String? = null,
     val wheelDiagnostics: String? = null,
@@ -227,6 +232,8 @@ data class ThreadActions(
     val onHoldEnd: () -> Unit = {},
     val onHoldCancel: () -> Unit = {},
     val onDiagnostics: () -> Unit = {},
+    val onPickAttachment: (Boolean) -> Unit = {},
+    val onRemoveAttachment: (String) -> Unit = {},
 )
 
 // -- Bots -----------------------------------------------------------------------------------------

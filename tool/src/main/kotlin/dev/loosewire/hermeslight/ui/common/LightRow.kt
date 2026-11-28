@@ -2,6 +2,7 @@ package dev.loosewire.hermeslight.ui.common
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +33,13 @@ fun FocusRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
+    contentPadding: PaddingValues =
+        PaddingValues(
+            start = FOCUS_INSET_UNITS.gridUnitsAsDp(),
+            end = 1f.gridUnitsAsDp(),
+            top = 0.45f.verticalGridUnitsAsDp(),
+            bottom = 0.45f.verticalGridUnitsAsDp(),
+        ),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LightThemeTokens.colors
@@ -54,12 +62,7 @@ fun FocusRow(
                             size = Size(ruleWidthPx, size.height),
                         )
                     }
-                }.padding(
-                    start = FOCUS_INSET_UNITS.gridUnitsAsDp(),
-                    end = 1f.gridUnitsAsDp(),
-                    top = 0.45f.verticalGridUnitsAsDp(),
-                    bottom = 0.45f.verticalGridUnitsAsDp(),
-                ),
+                }.padding(contentPadding),
         content = content,
     )
 }

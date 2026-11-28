@@ -72,6 +72,26 @@ class SessionCreationTest {
         }
 
     @Test
+    fun `new chat recovery transfers uploaded attachments without dropping the source text`() =
+        runBlocking {
+            val fixture = Fixture()
+            val attachment =
+                ComposerAttachment("photo", "photo.png", "image/png", true, { byteArrayOf(1).inputStream() }, "/images/photo.png", false)
+            val rejected =
+                Conversation(attachments = listOf(attachment))
+                    .submit("p", fixture.text)
+                    .submitResult("p", null, "Refused", rejectionCode = SESSION_CONFLICT_CODE)
+            fixture.state = fixture.state.copy(conversations = mapOf("old" to rejected))
+            fixture.creation().recover("old", "p")
+            val target = fixture.state.conversations.getValue("new/session")
+            assertEquals(listOf(attachment), target.prompts.single().attachments)
+            assertTrue(target.attachments.isEmpty())
+            val source = fixture.state.conversations.getValue("old")
+            assertTrue(source.attachments.isEmpty())
+            assertEquals(fixture.text, source.composer)
+        }
+
+    @Test
     fun `creation failure preserves the prompt later draft and explicit recovery action`() =
         runBlocking {
             val fixture = Fixture()

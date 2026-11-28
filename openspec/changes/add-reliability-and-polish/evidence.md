@@ -117,3 +117,84 @@ This prevents a reconnect from hiding the middle interval behind a false `hasNew
 After the final reconnect-fix edit, the same four-gate command above passed again:
 **BUILD SUCCESSFUL in 11s; 306 tests, zero failures/errors/skips.** Version and runtime-testing
 limits are unchanged.
+
+## 2026-11-28 — groups 5 and 6: composer attachments and structured transcript blocks
+
+Local/development lane; package `dev.loosewire.hermeslight`, version **0.2.4 / code 108** unchanged.
+SDK base remains `../light-sdk`, `main` at `251237ef3778c907c5dbd89e84685532c9d99a28`.
+Existing SDK edits are preserved. This work adds local SDK content-picker and text-layout APIs;
+it does not relax the plugin's Android API restrictions or claim official-builder compatibility.
+No upstream issue/PR or maintainer approval is claimed.
+
+### Group 5 — composer v3
+
+- Full-width framed composer with 6 dp side margins, the shared 1 dp content-token border,
+  12 dp corners, an internal Message label and left-aligned wrapping preview. The header holds
+  the 40 dp plus and 48 dp send control so neither narrows the preview text. Send uses `↑`,
+  running uses `⏸` and interrupts the turn, queued/preparing uses `⏳`; no word label.
+- Photo/File sheet, plus, draft, removal and send are wheel-reachable; transcript-end hard stops
+  and hold-wheel dictation remain in place. Attachment counts/removal appear above the field;
+  upload progress/failure names the selected item. Failed uploads keep their source and cannot send.
+- The active SDK has no content picker and blocks tool-side Intent/activity access. Added a narrow
+  local SDK `rememberContentPickerLauncher` using `ACTION_GET_CONTENT` / openable content.
+  It returns a stream handle, not an Android context or URI. No storage permission or whole-file
+  copy; read grants and in-memory drafts do not survive activity/process destruction.
+- **Wire-format correction:** the referenced Hermes Mobile service declares JSON `data_url`,
+  not multipart, for `api/chat/image-upload` and `api/files/upload`. The implementation follows
+  those real contracts, streaming Base64 instead of buffering a whole file. Photos carry the
+  session profile; managed files use a unique path under the discovered files root. File 404/405
+  reports exactly `file upload unavailable on this dashboard`. Authentication is captured for
+  the upload's endpoint; response bodies/credentials never become error feedback.
+- Sending binds uploaded paths with `image.attach` / `file.attach` against the resumed runtime
+  before `prompt.submit`; file references enter the submitted text. Send failures restore
+  attachments, uncertain outcomes retain send ownership, queued promotion/retry and new-chat
+  recovery keep the original attachments. REST reconciliation also recognises submitted file refs.
+- Tests cover attachment ownership/removal, late completion, failures, readiness, glyph states,
+  upload wire/auth/error contracts, runtime binding, rejected attachment gating, file-reference
+  reconciliation, wheel reachability and conflict recovery.
+
+### Group 6 — tool and reasoning rows
+
+- Tool output uses the shared bordered frame, dim uppercase tool-name caption and monospace SDK
+  text. SDK text is measured at the actual bounded width; collapsed blocks clip at the bottom of
+  the third complete visual line and report the exact `… N more`, without a column estimate or
+  a horizontal scroller. Live tool events retain the actual name for their captions.
+- Reasoning uses the secondary-tone frame/body and `· reasoning` caption. At most six measured
+  lines start open; longer reasoning starts collapsed. Click/tap toggles both directions on Home
+  and Thread, and an explicit user choice survives new measurements and streaming.
+- Added an optional local SDK `LightText.onTextLayout` callback; the full output is shaped once,
+  with its measured visual lines driving the viewport and remainder. The composer shares the
+  same border width/shape tokens. Existing SDK callers and server protocol remain supported.
+- Unit coverage checks measured-line clamp/remainder policy, bounded-width/unbounded-height
+  text constraints, captions, threshold boundaries and wheel-reader expansion overrides.
+  A test-only Robolectric/Compose SDK UI test measures a 400-character unbroken line in a
+  411×472 dp viewport, checking actual SDK text wrapping and glyph bounds. App tests separately
+  cover clamping/expansion; no Android device/emulator is used. The Light plugin rejects
+  activity imports and Robolectric in tool tests, so platform coverage belongs to the SDK module;
+  its policy and the tool's dependency set remain unchanged.
+
+No adb/emulator, installation, screenshots, live-dashboard upload, physical-wheel or visual acceptance,
+release signing, or push. LP3 layout, system picker availability and real dashboard integration remain
+unverified. Accepted specs are not synced. Obsidian remains unavailable
+(`/home/gav/Documents/obsidian-vault/Home.md` not found); no vault note was changed.
+
+### Verification
+
+After the final code edit, with the requested Android/JDK environment:
+
+```sh
+./gradlew -Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21" ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug :sdk:ui:testDebugUnitTest --tests com.thelightphone.sdk.ui.LightTextLayoutTest --continue --console=plain
+```
+
+**BUILD SUCCESSFUL in 12s.** All four requested gates passed; **331 app tests, zero
+failures/errors/skips**. The targeted SDK native-layout test also passed (**1 test**, 2.981 s
+on its executed run; up-to-date in the final gate run). It verifies actual 400-character
+monospace wrapping and every glyph's horizontal bounds at LP3-shaped dimensions, not the
+whole application's visual design or the system picker.
+
+Initial tool-side Robolectric coverage was rejected by SDK policy and moved into the SDK UI
+test boundary without weakening policy. Corrected ktlint wrapping and the loopback fixture's
+handling of a connection closed before its request was written. Existing SDK publication,
+deprecation and AGP compile-SDK-37 warnings remain.
+
+Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`. Version stays **0.2.4 / code 108**.

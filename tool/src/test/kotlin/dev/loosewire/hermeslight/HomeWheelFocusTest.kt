@@ -26,7 +26,7 @@ class HomeWheelFocusTest {
 
     @Test
     fun `Home keeps its other states for explicit entry`() {
-        assertEquals(HomeWheelFocus.Thread, HomeWheelFocus.Composer.previous(hasMessages = true))
+        assertEquals(HomeWheelFocus.Attach, HomeWheelFocus.Composer.previous(hasMessages = true))
         assertEquals(HomeWheelFocus.Composer, HomeWheelFocus.Send.previous(hasMessages = true))
         assertEquals(
             HomeWheelFocus.Menu,
@@ -42,7 +42,7 @@ class HomeWheelFocusTest {
     @Test
     fun `empty Home cycles composer Send and Menu without entering the transcript`() {
         var focus = HomeWheelFocus.Composer
-        assertEquals(HomeWheelFocus.Composer, focus.previous(hasMessages = false))
+        assertEquals(HomeWheelFocus.Attach, focus.previous(hasMessages = false))
         focus = focus.next(hasMessages = false, hasStatus = false)
         assertEquals(HomeWheelFocus.Send, focus)
         focus = focus.next(hasMessages = false, hasStatus = false)
@@ -86,14 +86,29 @@ class HomeWheelFocusTest {
     @Test
     fun `Thread screen cycle enters the transcript only when messages exist`() {
         assertEquals(ThreadWheelFocus.Composer, ThreadWheelFocus.Send.previous(hasMessages = true))
-        assertEquals(ThreadWheelFocus.Composer, ThreadWheelFocus.Composer.previous(hasMessages = false))
+        assertEquals(ThreadWheelFocus.Attach, ThreadWheelFocus.Composer.previous(hasMessages = false))
         assertEquals(ThreadWheelFocus.Send, ThreadWheelFocus.Composer.next(hasMessages = false))
         assertEquals(
             ThreadWheelFocus.Composer,
             ThreadWheelFocus.Send.next(hasMessages = false),
         )
-        assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Composer.previous(hasMessages = true))
+        assertEquals(ThreadWheelFocus.Attach, ThreadWheelFocus.Composer.previous(hasMessages = true))
         assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Send.next(hasMessages = true))
+    }
+
+    @Test
+    fun `plus and attachment removal are wheel reachable without leaving transcript boundaries`() {
+        assertEquals(ThreadWheelFocus.Attachments, ThreadWheelFocus.Composer.previous(true, hasAttachments = true))
+        assertEquals(ThreadWheelFocus.Attach, ThreadWheelFocus.Attachments.previous(true, hasAttachments = true))
+        assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Attach.previous(true))
+        assertEquals(ThreadWheelFocus.Attach, ThreadWheelFocus.Attach.previous(false))
+        assertEquals(ThreadWheelFocus.Attachments, ThreadWheelFocus.Attach.next(false, hasAttachments = true))
+        assertEquals(ThreadWheelFocus.Composer, ThreadWheelFocus.Attachments.next(false, hasAttachments = true))
+        assertEquals(HomeWheelFocus.Attachments, HomeWheelFocus.Composer.previous(true, hasAttachments = true))
+        assertEquals(HomeWheelFocus.Attach, HomeWheelFocus.Attachments.previous(true, hasAttachments = true))
+        assertEquals(HomeWheelFocus.Thread, HomeWheelFocus.Attach.previous(true))
+        assertEquals(HomeWheelFocus.Attachments, HomeWheelFocus.Attach.next(false, false, hasAttachments = true))
+        assertEquals(HomeWheelFocus.Composer, HomeWheelFocus.Attachments.next(false, false, hasAttachments = true))
     }
 
     @Test

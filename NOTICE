@@ -16,6 +16,8 @@ Audio transcription follows its AudioTranscription data_url/mime_type request an
 History mutation snapshots, rename/delete fences and server search follow its HermesApiService,
 SessionRenameRequest and SessionSearchModels contracts; integer/string runtime counters retain
 their JSON types.
+Photo/file upload data-URL request models, uploaded-path attachment RPCs and file reference text
+follow Hermes Mobile's HermesApiService, ManagedFile and ChatViewModel attachment contracts.
 
 Light SDK and its dependencies retain their respective licenses.
 BrightHermes patterns are reused with the owner's permission.

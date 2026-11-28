@@ -55,6 +55,9 @@ fun HomeScreen(
         if (state.statusStrip == null && focus == HomeWheelFocus.Status) focus = HomeWheelFocus.Menu
     }
 
+    LaunchedEffect(thread.attachments.isEmpty()) {
+        if (thread.attachments.isEmpty() && focus == HomeWheelFocus.Attachments) focus = HomeWheelFocus.Composer
+    }
     // A saved editor draft, a completed voiced take, or a fresh draft focuses Send. Entering Home
     // with no draft change keeps the reader's current focus.
     var seenComposer by remember(thread.sessionId) { mutableStateOf(thread.composer) }
@@ -74,7 +77,10 @@ fun HomeScreen(
     val listening = thread.voicePhase == VoicePhase.Listening
 
     fun sendDraft() {
-        if (thread.composer.isNotBlank()) actions.threadActions.onSubmit(thread.composer)
+        when {
+            thread.running -> actions.threadActions.onAction("stop")
+            thread.composer.isNotBlank() || thread.attachments.isNotEmpty() -> actions.threadActions.onSubmit(thread.composer)
+        }
     }
 
     WheelScroll(
@@ -86,7 +92,7 @@ fun HomeScreen(
                     actions.threadActions.onLoadOlder()
                 }
             } else {
-                focus = wheelFocus.previous(hasMessages = thread.messages.isNotEmpty())
+                focus = wheelFocus.previous(hasMessages = thread.messages.isNotEmpty(), hasAttachments = thread.attachments.isNotEmpty())
             }
         },
         onDown = {
@@ -99,6 +105,7 @@ fun HomeScreen(
                     wheelFocus.next(
                         hasMessages = thread.messages.isNotEmpty(),
                         hasStatus = state.statusStrip != null,
+                        hasAttachments = thread.attachments.isNotEmpty(),
                     )
             }
         },
@@ -106,6 +113,8 @@ fun HomeScreen(
             if (!voiceActive) {
                 when (wheelFocus) {
                     HomeWheelFocus.Thread -> reader.activate()
+                    HomeWheelFocus.Attach -> actions.threadActions.onAction("attach")
+                    HomeWheelFocus.Attachments -> thread.attachments.forEach { actions.threadActions.onRemoveAttachment(it.id) }
                     HomeWheelFocus.Composer -> actions.threadActions.onAction("compose")
                     HomeWheelFocus.Send -> sendDraft()
                     HomeWheelFocus.Menu -> actions.onOpenMenu()
@@ -163,12 +172,15 @@ fun HomeScreen(
                 )
                 thread.voiceFeedback?.let { HintLine(it) }
                 MessageComposer(
-                    draft = thread.composer,
-                    running = thread.running,
+                    state = thread,
                     fieldFocused = wheelFocus == HomeWheelFocus.Composer,
                     sendFocused = wheelFocus == HomeWheelFocus.Send,
+                    attachFocused = wheelFocus == HomeWheelFocus.Attach,
+                    attachmentsFocused = wheelFocus == HomeWheelFocus.Attachments,
                     onOpenEditor = { actions.threadActions.onAction("compose") },
                     onSend = { sendDraft() },
+                    onAttach = { actions.threadActions.onAction("attach") },
+                    onRemove = actions.threadActions.onRemoveAttachment,
                 )
                 StatusLine(status = thread.status)
             }

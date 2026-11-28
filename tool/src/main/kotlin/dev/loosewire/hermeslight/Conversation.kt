@@ -60,6 +60,9 @@ data class PendingPrompt(
     val rejectionCode: Int? = null,
     /** A new-chat recovery is being created; the failed row stays and offers no recovery action. */
     val recovering: Boolean = false,
+    val attachments: List<ComposerAttachment> = emptyList(),
+    /** Exact submitted text, including gateway file references, for REST reconciliation. */
+    val wireText: String? = null,
 )
 
 /** The one live assistant reply. It is temporary until reconciled against REST. */
@@ -104,6 +107,7 @@ data class ClarifyDecision(
 /** Per-session live state: composer, local sends, one reply, and blocking decisions. */
 data class Conversation(
     val composer: String = "",
+    val attachments: List<ComposerAttachment> = emptyList(),
     val prompts: List<PendingPrompt> = emptyList(),
     val running: Boolean = false,
     val stream: LiveReply? = null,
@@ -127,7 +131,9 @@ fun Conversation.submit(
     id: String,
     text: String,
     afterRowId: Int? = null,
+    attachments: List<ComposerAttachment> = this.attachments,
 ): Conversation {
+    if (attachments.any { !it.ready }) return this
     val queued = running
     val prompt =
         PendingPrompt(
@@ -136,9 +142,11 @@ fun Conversation.submit(
             queued = queued,
             status = if (queued) PromptStatus.QUEUED else PromptStatus.PENDING,
             baselineRowId = afterRowId,
+            attachments = attachments,
         )
     return copy(
         composer = "",
+        attachments = this.attachments.filterNot { item -> attachments.any { it.id == item.id } },
         prompts = prompts + prompt,
         error = null,
     )
@@ -170,6 +178,7 @@ fun Conversation.submitResult(
             }
         return copy(
             composer = restoredComposer(prompt.text),
+            attachments = mergeAttachments(prompt.attachments, attachments),
             prompts =
                 prompts.replace(id) {
                     it.copy(
@@ -350,7 +359,8 @@ fun Conversation.reconcile(
         val matchIndex =
             if (eligible) {
                 rows.indexOfFirst { (rowId, text) ->
-                    (baseline == null || rowId > baseline) && text == normalizeText(prompt.text)
+                    (baseline == null || rowId > baseline) &&
+                        (text == normalizeText(prompt.wireText ?: prompt.text) || text == normalizeText(prompt.text))
                 }
             } else {
                 -1

@@ -1,5 +1,6 @@
 package dev.loosewire.hermeslight
 
+import com.thelightphone.sdk.PickedContent
 import dev.loosewire.hermeslight.data.AuthMode
 import dev.loosewire.hermeslight.data.MessageWindow
 import dev.loosewire.hermeslight.data.Profile
@@ -9,6 +10,7 @@ import dev.loosewire.hermeslight.data.SessionSummary
 import dev.loosewire.hermeslight.data.TranscriptMessage
 import dev.loosewire.hermeslight.net.Api
 import dev.loosewire.hermeslight.net.ApiException
+import dev.loosewire.hermeslight.net.AttachmentUpload
 import dev.loosewire.hermeslight.net.Auth
 import dev.loosewire.hermeslight.net.AuthProvider
 import dev.loosewire.hermeslight.net.Endpoint
@@ -51,6 +53,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.util.UUID
 
 internal data class BotSource(
     val id: String,
@@ -105,6 +108,7 @@ internal data class AppState(
     val conversations: Map<String, Conversation> = emptyMap(),
     val sessionsRequired: Boolean = false,
     val voiceFeedback: String? = null,
+    val attachmentFeedback: String? = null,
     val voiceState: Listener.State = Listener.State.Idle,
 )
 
@@ -1006,6 +1010,75 @@ internal class AppController(
         updateConversation(session) { it.copy(composer = text) }
     }
 
+    fun attachmentPickerFailed(message: String) {
+        mutable.update { it.copy(attachmentFeedback = message) }
+    }
+
+    fun attach(
+        session: String,
+        content: PickedContent,
+        photo: Boolean,
+    ) {
+        val item =
+            ComposerAttachment(
+                id = UUID.randomUUID().toString(),
+                name = content.name,
+                mimeType = content.mimeType,
+                photo = photo,
+                open = content::openStream,
+            )
+        mutable.update { it.copy(attachmentFeedback = null) }
+        updateConversation(session) { it.attach(item) }
+        uploadAttachment(session, item)
+    }
+
+    fun removeAttachment(
+        session: String,
+        id: String,
+    ) {
+        updateConversation(session) { it.removeAttachment(id) }
+    }
+
+    private fun uploadAttachment(
+        session: String,
+        item: ComposerAttachment,
+    ) {
+        val saved = profile
+        if (saved == null) {
+            updateConversation(session) { it.uploadResult(item.id, error = "Not connected to the dashboard") }
+            return
+        }
+        val epoch = connectionEpoch
+        val attachmentUpload = AttachmentUpload(client, tokenProvider = { saved.takeIf { it.authMode == AuthMode.TOKEN }?.token })
+        val snapshot = mutable.value
+        val selected =
+            snapshot.sessionsSearch
+                ?.sessions
+                ?.firstOrNull { it.id == session }
+                ?.profile
+                ?: snapshot.sessions
+                    .firstOrNull { it.id == session }
+                    ?.profile
+                ?: snapshot.menuSessions
+                    .firstOrNull { it.id == session }
+                    ?.profile
+                ?: selectedProfile(saved)
+        scope.launch {
+            try {
+                val path =
+                    withContext(Dispatchers.IO) {
+                        attachmentUpload.upload(Endpoint.parse(saved.endpoint), selected, item.photo, item.name, item.mimeType, item.open)
+                    }
+                check(epoch == connectionEpoch) { "Dashboard connection changed — attach again" }
+                updateConversation(session) { it.uploadResult(item.id, path = path) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                updateConversation(session) { it.uploadResult(item.id, error = error.message ?: "Attachment upload failed") }
+            }
+        }
+    }
+
     private fun updateConversation(
         session: String,
         transform: (Conversation) -> Conversation,
@@ -1019,7 +1092,20 @@ internal class AppController(
         session: String,
         text: String,
     ) {
-        if (text.isBlank()) return
+        val attachments =
+            mutable.value.conversations[session]
+                ?.attachments
+                .orEmpty()
+        if (attachments.any { !it.ready }) return
+        submitPrompt(session, text, attachments)
+    }
+
+    private fun submitPrompt(
+        session: String,
+        text: String,
+        attachments: List<ComposerAttachment>,
+    ) {
+        if (text.isBlank() && attachments.isEmpty()) return
         val saved = profile ?: return
         val runtime = sessionRuntime ?: return
         val epoch = connectionEpoch
@@ -1034,7 +1120,7 @@ internal class AppController(
                     ?.rowId ?: 0
             }
         updateConversation(session) { current ->
-            val submitted = current.submit(id, text, baseline)
+            val submitted = current.submit(id, text, baseline, attachments)
             val next =
                 submitted.copy(
                     prompts = submitted.prompts.map { if (it.id == id) it.copy(status = PromptStatus.PREPARING) else it },
@@ -1076,7 +1162,7 @@ internal class AppController(
                             },
                     )
                 }
-                val result = runtime.submit(session, text, queued)
+                val result = submitAttached(runtime, session, text, queued, attachments, id)
                 if (epoch != connectionEpoch) {
                     throw GatewayRpcException("Dashboard connection changed — reconcile before resending", RpcFailureKind.CONNECTION_LOST)
                 }
@@ -1097,6 +1183,31 @@ internal class AppController(
             }
         }
     }
+
+    private suspend fun submitAttached(
+        runtime: SessionRuntime,
+        session: String,
+        text: String,
+        queued: Boolean,
+        attachments: List<ComposerAttachment>,
+        promptId: String,
+    ) = runtime.submit(
+        session,
+        text,
+        queued,
+        prepare =
+            if (attachments.isEmpty()) {
+                null
+            } else {
+                { target ->
+                    val prepared = prepareAttachments(target, text, attachments) { method, params -> gateway.request(method, params) }
+                    updateConversation(session) { current ->
+                        current.copy(prompts = current.prompts.map { if (it.id == promptId) it.copy(wireText = prepared) else it })
+                    }
+                    prepared
+                }
+            },
+    )
 
     private fun resumeQueuedChecks() {
         val runtime = sessionRuntime ?: return
@@ -1159,7 +1270,13 @@ internal class AppController(
                         },
                         submit = { text ->
                             check(epoch == connectionEpoch && foreground) { "Dashboard connection changed — prompt was not sent" }
-                            val result = runtime.submit(session, text, queued = false)
+                            val attachments =
+                                mutable.value.conversations[session]
+                                    ?.prompts
+                                    ?.firstOrNull { it.id == id }
+                                    ?.attachments
+                                    .orEmpty()
+                            val result = submitAttached(runtime, session, text, queued = false, attachments = attachments, promptId = id)
                             if (epoch != connectionEpoch) {
                                 throw GatewayRpcException(
                                     "Dashboard connection changed — reconcile before resending",
@@ -1197,7 +1314,7 @@ internal class AppController(
                         it.id == id && it.status == PromptStatus.FAILED && it.rejectionCode != SESSION_CONFLICT_CODE
                     } ?: return
                 updateConversation(session) { it.copy(prompts = it.prompts.filterNot { row -> row.id == id }) }
-                submit(session, prompt.text)
+                submitPrompt(session, prompt.text, prompt.attachments)
             }
             action.startsWith("cancel:") -> cancelQueued(session, action.removePrefix("cancel:"))
             else -> {

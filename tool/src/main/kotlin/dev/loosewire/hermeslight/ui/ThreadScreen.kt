@@ -86,9 +86,15 @@ fun ThreadScreen(
 
     val voiceActive = state.voicePhase != VoicePhase.Idle
     val listening = state.voicePhase == VoicePhase.Listening
+    LaunchedEffect(state.attachments.isEmpty()) {
+        if (state.attachments.isEmpty() && focus == ThreadWheelFocus.Attachments) focus = ThreadWheelFocus.Composer
+    }
 
     fun sendDraft() {
-        if (state.composer.isNotBlank()) actions.onSubmit(state.composer)
+        when {
+            state.running -> actions.onAction("stop")
+            state.composer.isNotBlank() || state.attachments.isNotEmpty() -> actions.onSubmit(state.composer)
+        }
     }
 
     WheelScroll(
@@ -99,14 +105,14 @@ fun ThreadScreen(
                     if (loadsOlderOnWheelUp(reader.moveUp(), state.hasOlder)) {
                         actions.onLoadOlder()
                     }
-                else -> focus = focus.previous(hasMessages = state.messages.isNotEmpty())
+                else -> focus = focus.previous(hasMessages = state.messages.isNotEmpty(), hasAttachments = state.attachments.isNotEmpty())
             }
         },
         onDown = {
             when {
                 voiceActive -> if (listening) actions.onHoldCancel()
                 focus == ThreadWheelFocus.Thread -> reader.moveDown()
-                else -> focus = focus.next(hasMessages = state.messages.isNotEmpty())
+                else -> focus = focus.next(hasMessages = state.messages.isNotEmpty(), hasAttachments = state.attachments.isNotEmpty())
             }
         },
         onClick = {
@@ -116,13 +122,15 @@ fun ThreadScreen(
                         val action = reader.focusedMessage()?.action
                         when {
                             action != null -> reader.activate()
-                            state.running -> actions.onAction("stop")
-                            state.composer.isNotBlank() -> actions.onSubmit(state.composer)
                             reader.focusedMessage()?.kind == ThreadMessageKind.Tool ||
                                 reader.focusedMessage()?.kind == ThreadMessageKind.Reasoning -> reader.activate()
+                            state.running -> actions.onAction("stop")
+                            state.composer.isNotBlank() || state.attachments.isNotEmpty() -> actions.onSubmit(state.composer)
                             else -> actions.onAction("compose")
                         }
                     }
+                    ThreadWheelFocus.Attach -> actions.onAction("attach")
+                    ThreadWheelFocus.Attachments -> state.attachments.forEach { actions.onRemoveAttachment(it.id) }
                     ThreadWheelFocus.Composer -> actions.onAction("compose")
                     ThreadWheelFocus.Send -> sendDraft()
                 }
@@ -195,12 +203,15 @@ fun ThreadScreen(
                     showFocus = focus == ThreadWheelFocus.Thread,
                 )
                 MessageComposer(
-                    draft = state.composer,
-                    running = state.running,
+                    state = state,
                     fieldFocused = focus == ThreadWheelFocus.Composer,
                     sendFocused = focus == ThreadWheelFocus.Send,
+                    attachFocused = focus == ThreadWheelFocus.Attach,
+                    attachmentsFocused = focus == ThreadWheelFocus.Attachments,
                     onOpenEditor = { actions.onAction("compose") },
                     onSend = { sendDraft() },
+                    onAttach = { actions.onAction("attach") },
+                    onRemove = actions.onRemoveAttachment,
                 )
             }
         }

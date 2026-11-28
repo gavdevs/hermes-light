@@ -16,6 +16,7 @@ import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
 import com.thelightphone.sdk.apps.LightAppList
+import com.thelightphone.sdk.rememberContentPickerLauncher
 import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightTheme
@@ -26,6 +27,7 @@ import dev.loosewire.hermeslight.data.ProfileStore
 import dev.loosewire.hermeslight.hw.ThreadWheelViewModel
 import dev.loosewire.hermeslight.hw.WheelDiagnostics
 import dev.loosewire.hermeslight.net.Endpoint
+import dev.loosewire.hermeslight.ui.AttachmentSheet
 import dev.loosewire.hermeslight.ui.AuthModeUi
 import dev.loosewire.hermeslight.ui.BotRowUi
 import dev.loosewire.hermeslight.ui.BotsActions
@@ -176,6 +178,21 @@ private fun SimpleLightScreen<Unit>.Surface(
     val setup: () -> Unit = { if (route != Route.Setup) open(controller, route, Route.Setup, voice) }
     var composing by remember(state.selectedSession, state.profileVersion) { mutableStateOf(false) }
     var composerFocusRevision by remember(state.selectedSession, state.profileVersion) { mutableIntStateOf(0) }
+    var attaching by remember(state.selectedSession, state.profileVersion) { mutableStateOf(false) }
+    var pickerOwner by remember { mutableStateOf<Triple<String, Boolean, Int>?>(null) }
+    val picker =
+        rememberContentPickerLauncher { result ->
+            val owner = pickerOwner
+            pickerOwner = null
+            result.fold(
+                onSuccess = { content ->
+                    if (owner != null && content != null && owner.third == state.profileVersion) {
+                        controller.attach(owner.first, content, owner.second)
+                    }
+                },
+                onFailure = { controller.attachmentPickerFailed(it.message ?: "Content picker failed") },
+            )
+        }
     val voiceLevel by controller.voiceLevel.collectAsState()
     val voicePartial by controller.voicePartial.collectAsState()
     val permissionLauncher = rememberRecordAudioPermissionLauncher()
@@ -237,6 +254,8 @@ private fun SimpleLightScreen<Unit>.Surface(
             onAction = { action ->
                 if (action == "compose") {
                     composing = true
+                } else if (action == "attach") {
+                    attaching = true
                 } else if (route == Route.Home && (action.startsWith("approval:") || action.startsWith("clarify:"))) {
                     open(controller, route, Route.Thread, voice)
                 } else {
@@ -256,6 +275,20 @@ private fun SimpleLightScreen<Unit>.Surface(
                 voice.gesture++
                 controller.cancelVoice()
             },
+            onPickAttachment = { photo ->
+                attaching = false
+                val session = state.selectedSession
+                when {
+                    session == null -> controller.attachmentPickerFailed("Choose a session before attaching")
+                    picker == null -> controller.attachmentPickerFailed("Content picker unavailable")
+                    pickerOwner != null -> controller.attachmentPickerFailed("Content picker is already open")
+                    else -> {
+                        pickerOwner = Triple(session, photo, state.profileVersion)
+                        picker.launch(if (photo) "image/*" else "*/*")
+                    }
+                }
+            },
+            onRemoveAttachment = { id -> state.selectedSession?.let { controller.removeAttachment(it, id) } },
             onDiagnostics = diagnostics@{
                 if (voice.diagnostics != null) {
                     voice.diagnostics = null
@@ -287,6 +320,7 @@ private fun SimpleLightScreen<Unit>.Surface(
         CompositionLocalProvider(LocalScreenWheel provides wheel) {
             when {
                 !state.initialized -> LightText("connecting…", LightTextVariant.Detail)
+                attaching -> AttachmentSheet(threadActions.onPickAttachment) { attaching = false }
                 composing ->
                     ComposerEditor(thread, threadActions) {
                         composerFocusRevision++

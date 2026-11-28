@@ -45,16 +45,32 @@ internal class SessionCreation(
             val id = create()
             runtime.registerCreated(id)
             // A fresh session is already a runtime. Do not REST-hydrate/resume it as an old thread.
-            update { it.openCreatedSession(id, prompt?.text.orEmpty()) }
+            update { current ->
+                val opened = current.openCreatedSession(id, prompt?.text.orEmpty())
+                if (prompt == null) {
+                    opened
+                } else {
+                    val target =
+                        opened.conversations
+                            .getValue(id)
+                            .copy(attachments = prompt.attachments)
+                    opened.copy(
+                        conversations = opened.conversations + (id to target),
+                    )
+                }
+            }
             opened(id)
             if (prompt != null && session != null) {
                 submit(id, prompt.text)
                 update { current ->
                     val source = current.conversations[session] ?: return@update current
+                    val remaining =
+                        source.copy(
+                            prompts = source.prompts.filterNot { it.id == prompt.id },
+                            attachments = source.attachments.filterNot { item -> prompt.attachments.any { it.id == item.id } },
+                        )
                     current.copy(
-                        conversations =
-                            current.conversations +
-                                (session to source.copy(prompts = source.prompts.filterNot { it.id == prompt.id })),
+                        conversations = current.conversations + (session to remaining),
                     )
                 }
             }

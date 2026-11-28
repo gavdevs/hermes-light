@@ -51,10 +51,11 @@ internal class SessionRuntime(
         storedId: String,
         text: String,
         queued: Boolean,
+        prepare: (suspend (String) -> String)? = null,
     ): JsonElement? {
         val current = resume(storedId)
         try {
-            return submitTo(current, text, queued)
+            return submitTo(current, prepare?.invoke(current) ?: text, queued)
         } catch (error: GatewayRpcException) {
             if (!error.isSessionNotFound()) throw error
         }
@@ -70,7 +71,7 @@ internal class SessionRuntime(
                 }
             }
         try {
-            return submitTo(refreshed, text, queued)
+            return submitTo(refreshed, prepare?.invoke(refreshed) ?: text, queued)
         } catch (error: GatewayRpcException) {
             if (!error.isSessionNotFound()) throw error
             resumeMutex.withLock {

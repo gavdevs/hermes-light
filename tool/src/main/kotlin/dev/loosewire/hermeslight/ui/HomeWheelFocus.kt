@@ -1,7 +1,7 @@
 package dev.loosewire.hermeslight.ui
 
 /**
- * Home focus cycle: transcript → composer → Send → top-bar Menu → attention strip.
+ * Home focus: transcript; plus → attachments → composer → Send → Menu → attention strip.
  *
  * The transcript is a hard stop at both ends: a wheel turn never crosses out of it. When the
  * turn reaches an end, older/newer paging happens only while the server reports more. The
@@ -11,16 +11,23 @@ package dev.loosewire.hermeslight.ui
  */
 internal enum class HomeWheelFocus {
     Thread,
+    Attach,
+    Attachments,
     Composer,
     Send,
     Menu,
     Status,
     ;
 
-    fun previous(hasMessages: Boolean): HomeWheelFocus =
+    fun previous(
+        hasMessages: Boolean,
+        hasAttachments: Boolean = false,
+    ): HomeWheelFocus =
         when (this) {
             Thread -> Thread
-            Composer -> if (hasMessages) Thread else Composer
+            Attach -> if (hasMessages) Thread else Attach
+            Attachments -> Attach
+            Composer -> if (hasAttachments) Attachments else Attach
             Send -> Composer
             Menu -> Send
             Status -> Menu
@@ -29,9 +36,12 @@ internal enum class HomeWheelFocus {
     fun next(
         hasMessages: Boolean,
         hasStatus: Boolean,
+        hasAttachments: Boolean = false,
     ): HomeWheelFocus =
         when (this) {
             Thread -> Thread
+            Attach -> if (hasAttachments) Attachments else Composer
+            Attachments -> Composer
             Composer -> Send
             Send -> Menu
             Menu ->
@@ -45,27 +55,39 @@ internal enum class HomeWheelFocus {
 }
 
 /**
- * Thread screen focus order: transcript, composer, its Send action.
+ * Thread chrome focus order: plus, attachment removal, composer, Send.
  *
  * The transcript never crosses into chrome on a turn. An empty transcript is not focusable at
- * all, so the composer/Send pair stays a closed loop until there is something to read.
+ * all. From the composer, up reaches removal/plus; the plus stops at an empty thread's top.
  */
 internal enum class ThreadWheelFocus {
     Thread,
+    Attach,
+    Attachments,
     Composer,
     Send,
     ;
 
-    fun previous(hasMessages: Boolean): ThreadWheelFocus =
+    fun previous(
+        hasMessages: Boolean,
+        hasAttachments: Boolean = false,
+    ): ThreadWheelFocus =
         when (this) {
             Thread -> Thread
-            Composer -> if (hasMessages) Thread else Composer
+            Attach -> if (hasMessages) Thread else Attach
+            Attachments -> Attach
+            Composer -> if (hasAttachments) Attachments else Attach
             Send -> Composer
         }
 
-    fun next(hasMessages: Boolean): ThreadWheelFocus =
+    fun next(
+        hasMessages: Boolean,
+        hasAttachments: Boolean = false,
+    ): ThreadWheelFocus =
         when (this) {
             Thread -> Thread
+            Attach -> if (hasAttachments) Attachments else Composer
+            Attachments -> Composer
             Composer -> Send
             Send -> if (hasMessages) Thread else Composer
         }

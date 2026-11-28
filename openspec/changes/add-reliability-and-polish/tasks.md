@@ -36,16 +36,16 @@ Root causes: `Listener` and `DictationTake` share a hard 300 s cap (`CAPTURE_SAM
 
 ## 5. Composer v3
 
-- [ ] 5.1 Full-width bordered field (1 dp white border, 12 dp radius), text left-aligned, no cut-off; the label sits inside the border.
-- [ ] 5.2 Send control is compact: an arrow glyph driven by state (`↑` send, `⏸` stop while running, `⏳` queued) with the word dropped; the whole control is 48 dp square with 4 dp padding.
-- [ ] 5.3 A `+` action opens a two-row sheet: `Photo` (image picker → `POST api/chat/image-upload`) and `File` (document picker → `POST api/files/upload`), attaching to the next send; attachments show as one line above the field with a remove action.
-- [ ] 5.4 Tests: attachment state machine (attach, remove, send, failure keeps attachment), glyph mapping per state.
+- [x] 5.1 Full-width bordered field (1 dp white border, 12 dp radius), text left-aligned, no cut-off; the label sits inside the border.
+- [x] 5.2 Send control is compact: an arrow glyph driven by state (`↑` send, `⏸` stop while running, `⏳` queued) with the word dropped; the whole control is 48 dp square with 4 dp padding.
+- [x] 5.3 A `+` action opens a two-row sheet: `Photo` (image picker → `POST api/chat/image-upload`) and `File` (document picker → `POST api/files/upload`), attaching to the next send; attachments show as one line above the field with a remove action.
+- [x] 5.4 Tests: attachment state machine (attach, remove, send, failure keeps attachment), glyph mapping per state.
 
 ## 6. Tool and reasoning rows
 
-- [ ] 6.1 `terminal` / tool rows render as a bordered block: 1 dp border, label (`terminal`) in a dim caption line, output in a monospace-ish face, first 3 lines shown with `… N more` and a tap to expand.
-- [ ] 6.2 Reasoning is a bordered, dimmer block with a `· reasoning` caption, collapsed by default in long threads.
-- [ ] 6.3 Tests: line clamping and expansion state.
+- [x] 6.1 `terminal` / tool rows render as a bordered block: 1 dp border, label (`terminal`) in a dim caption line, output in a monospace-ish face, first 3 lines shown with `… N more` and a tap to expand.
+- [x] 6.2 Reasoning is a bordered, dimmer block with a `· reasoning` caption, collapsed by default in long threads.
+- [x] 6.3 Tests: line clamping and expansion state.
 
 ## 7. Approvals on the device
 
