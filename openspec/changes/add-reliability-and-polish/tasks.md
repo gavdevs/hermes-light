@@ -64,3 +64,17 @@ Root causes: `Listener` and `DictationTake` share a hard 300 s cap (`CAPTURE_SAM
 
 - [x] 9.1 Version 0.3.0 / code 110 (owner-requested override of code 109); append evidence.
 - [ ] 9.2 Parent signs and publishes alpha9 after real-device acceptance.
+
+## 10. Decision prompts must actually draw rows (device evidence on alpha9)
+
+Observed on the AVD, signed 0.2.5: a real `clarify.request` arrived — the thread showed a bare
+`clarify` line and **no tappable options**; after the 300 s timeout the turn ended with
+"Your request was not processed." The state model carries decisions (`ApprovalDecision`,
+`ClarifyDecision`), and `ThreadScreen` looks for message actions starting `approval:` / `clarify:`,
+but nothing turned the incoming request into those rows.
+
+- [ ] 10.1 Map `approval.request` and `clarify.request` into thread messages with their option rows (question line, tool/site, then one action row per choice; `Always` only when `all` is permitted), keyed by the request id.
+- [ ] 10.2 Wheel: the decision rows are the focus target on arrival (already referenced via `blockingDecisionFocusId`) — prove it end to end.
+- [ ] 10.3 Activation sends `approval.respond` / `clarify.respond` with the request id and shows `sending…`, then the settled outcome replaces the rows.
+- [ ] 10.4 A decision that arrives while the app is closed must render on the next connect (recover from `approval.pending`).
+- [ ] 10.5 Verification: force a clarify on the emulator and see the rows; record a screenshot in evidence.md.
