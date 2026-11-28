@@ -73,8 +73,36 @@ Observed on the AVD, signed 0.2.5: a real `clarify.request` arrived — the thre
 `ClarifyDecision`), and `ThreadScreen` looks for message actions starting `approval:` / `clarify:`,
 but nothing turned the incoming request into those rows.
 
-- [ ] 10.1 Map `approval.request` and `clarify.request` into thread messages with their option rows (question line, tool/site, then one action row per choice; `Always` only when `all` is permitted), keyed by the request id.
-- [ ] 10.2 Wheel: the decision rows are the focus target on arrival (already referenced via `blockingDecisionFocusId`) — prove it end to end.
-- [ ] 10.3 Activation sends `approval.respond` / `clarify.respond` with the request id and shows `sending…`, then the settled outcome replaces the rows.
-- [ ] 10.4 A decision that arrives while the app is closed must render on the next connect (recover from `approval.pending`).
-- [ ] 10.5 Verification: force a clarify on the emulator and see the rows; record a screenshot in evidence.md.
+- [x] 10.1 Map `approval.request`, request-bearing `approval.pending`, and `clarify.request` into one message per request with question, tool/site context and option actions; replay updates rather than duplicates; `Always` requires permission.
+- [x] 10.2 Wheel: decision arrival targets `blockingDecisionFocusId`; unit coverage follows parsing, state reduction, reader selection and explicit wheel activation.
+- [x] 10.3 Activation sends `approval.respond` / `clarify.respond` with request identity, shows `sending…`, and removes options on confirmed settlement or expiry.
+- [x] 10.4 Cold connect recovers approvals with `approval.pending` and clarify via `session.resume` / `session.info` snapshots (`pending_clarify`, `open_requests`, `prompts`) as well as gateway replay.
+- [x] 10.5 Unit tests: one clarify message with N option actions; an approval disallowing `all` has exactly Yes/No; focus and terminal-state coverage.
+
+Parent acceptance remains pending: force a real clarify on the LP3 emulator, read verbatim option
+labels from the UI dump, and record a screenshot. This task's implementation run explicitly forbids
+adb/emulator use; no device proof is claimed here.
+
+## 11. Stop must actually stop (owner: "says stopping, then nothing happens")
+
+Code path today: `AppController.stop` returns early unless `running && !stopping`, resumes the session
+for a runtime id, sends `session.interrupt {session_id}`, then waits for a `done`/`error` event that may
+never arrive — so the UI sits on `stopping` forever. If the running flag is stale-false the tap does
+nothing at all.
+
+- [ ] 11.1 Attempt the interrupt whenever the UI shows a turn running; do not gate on a flag that may be stale.
+- [ ] 11.2 Send `session.interrupt` with the resumed runtime id, falling back to the stored id when resume fails; read the result (`status`) rather than ignoring it.
+- [ ] 11.3 Terminal states: ack with `not_running` clears running and says `already finished`; no settle within 5 s re-reads the session state and says `stop sent — still running` (never a permanent `stopping`).
+- [ ] 11.4 Cancel a queued prompt with `prompt.cancel` where that is what is queued; the two paths are distinct.
+- [ ] 11.5 Tests: resume-fail fallback, ack-without-event timeout, not_running, and that a second tap cannot double-fire.
+
+## 12. Composer v4 and chrome (owner feedback)
+
+- [ ] 12.1 No emoji anywhere in the UI. Replace `↑ ⏸ ⏳ +` with drawn monochrome icons (or SDK icons): arrow, square, and a small dot/clock for queued. Nothing may depend on the emoji font.
+- [ ] 12.2 Remove the divider/left border on the send control; only the outer field border remains.
+- [ ] 12.3 While a turn runs, show BOTH controls: a square stop and an arrow send (send queues). While idle, the arrow only.
+- [ ] 12.4 Shrink the composer: collapsed field height ≤ 56 dp, icon targets 40 dp with a 20 dp glyph, top row padding tightened; the send icon may not dominate the row.
+- [ ] 12.5 Model picker in the composer area: a compact model label (current model, truncated) that opens a wheel list of available models from `GET api/config` (provider + model); selecting sets the model for this session and the label updates.
+- [ ] 12.6 Top bar: reduce to one 44 dp row — 32 dp back target, bot/session name at caption size, no second row; reclaim the space for the thread.
+- [ ] 12.7 Tool blocks: keep one 1 dp border, drop inner dividers, keep the caption line.
+- [ ] 12.8 Tests: icon state mapping, collapsed height constant, model selector state, top-bar height constant.
