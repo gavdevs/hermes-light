@@ -3,45 +3,18 @@ package dev.loosewire.hermeslight.hw
 /** Data rows use the leading notch; small control groups require a deliberate pair. */
 enum class WheelTurnSensitivity { Row, Deliberate, Immediate }
 
-/** Sliding-gap bursts, not fixed windows: a continuous flick can emit at most one step. */
+/**
+ * Pass-through by owner direction.
+ *
+ * A burst-coalescing version of this filter (one step per 90 ms, two notches required in the composer)
+ * shipped in 0.3.4 and made scrolling feel glitchy on the phone: a steady turn lost notches instead of
+ * feeling calmer. The owner asked for the previous behaviour back, so every notch is one step again.
+ * The type stays as the single seam for wheel sensitivity so any future tuning has one place to live.
+ */
 internal class WheelTurnFilter {
-    private var hasBurst = false
-    private var lastNotchAt = 0L
-    private var direction = 0
-    private var notches = 0
-    private var required = 1
-    private var spent = false
-
     fun accept(
         step: Int,
         nowMs: Long,
         sensitivity: WheelTurnSensitivity,
-    ): Boolean {
-        // Listening turns cancel immediately; never throttle a safety gesture.
-        if (sensitivity == WheelTurnSensitivity.Immediate) {
-            hasBurst = false
-            return true
-        }
-        if (!hasBurst || nowMs - lastNotchAt > BURST_GAP_MS) {
-            hasBurst = true
-            notches = 0
-            spent = false
-            direction = step
-            required = if (sensitivity == WheelTurnSensitivity.Deliberate) 2 else 1
-        } else if (direction != step) {
-            // An unspent pair must agree in direction. Reversal cannot unspend a burst.
-            direction = step
-            notches = 0
-        }
-        lastNotchAt = nowMs
-        if (spent) return false
-        notches++
-        if (notches < required) return false
-        spent = true
-        return true
-    }
-
-    private companion object {
-        const val BURST_GAP_MS = 90L
-    }
+    ): Boolean = true
 }
