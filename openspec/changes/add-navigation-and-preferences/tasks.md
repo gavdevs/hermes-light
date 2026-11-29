@@ -23,9 +23,9 @@ group: ktlint, colour guard, `scripts/check-square-corners.sh`, unit tests, asse
 
 ## A4. Counts that don't flash
 
-- [ ] A4.1 Counts (sessions, bots, cron) persist locally and render immediately on open — no "unavailable" flash, no placeholder that flips to a number.
-- [ ] A4.2 Refresh happens in the background on open and at most once every 5 minutes; a failed refresh keeps the last known value and does not clear it.
-- [ ] A4.3 Tests: cached-first render, throttle, failure keeps cache.
+- [x] A4.1 Counts (sessions, bots, cron) persist locally and render immediately on open — no "unavailable" flash, no placeholder that flips to a number.
+- [x] A4.2 Refresh happens in the background on open and at most once every 5 minutes; a failed refresh keeps the last known value and does not clear it.
+- [x] A4.3 Tests: cached-first render, throttle, failure keeps cache.
 
 ## B1. Settings and startup destination
 

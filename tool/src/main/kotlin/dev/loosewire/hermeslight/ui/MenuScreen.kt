@@ -33,13 +33,13 @@ import dev.loosewire.hermeslight.ui.common.StatusLine
 import dev.loosewire.hermeslight.ui.common.WheelScroll
 
 /**
- * Everything the Menu page shows. Counts are nullable on purpose: null means the gateway has not
- * answered yet (or cannot list that resource), and the page says so instead of inventing a zero.
+ * Counts are last-known values from the encrypted profile. Unknown counts are omitted, never
+ * replaced with invented zeros or temporary "unavailable" labels during a refresh.
  * [recentSessions] is the app-wide recent snapshot, independent of the selected bot, newest first.
  */
 data class MenuUi(
     val status: StatusLineModel = StatusLineModel(""),
-    /** A failed count/session fetch; shown as one honest line instead of a stale count. */
+    /** A failed refresh is reported separately without hiding last-known counts. */
     val error: String? = null,
     val model: String = "",
     val sessionCount: Int? = null,
@@ -92,12 +92,7 @@ fun MenuScreen(
     val sessionsText = countText(state.sessionCount, "session")
     val botsText = countText(state.botCount, "bot")
     val jobsText = countText(state.cronCount, "job")
-    val statusCounts =
-        if (state.botCount == null) {
-            sessionsText
-        } else {
-            "$sessionsText · $botsText"
-        }
+    val statusCounts = menuDetail(sessionsText, botsText)
 
     WheelScroll(
         turnSensitivity = WheelTurnSensitivity.Deliberate,
@@ -142,12 +137,14 @@ fun MenuScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                LightText(
-                    text = statusCounts,
-                    variant = LightTextVariant.Superfine,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (statusCounts.isNotEmpty()) {
+                    LightText(
+                        text = statusCounts,
+                        variant = LightTextVariant.Superfine,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             state.error?.let { HintLine(it) }
             RuleLine()
@@ -163,7 +160,7 @@ fun MenuScreen(
                     MenuRow(
                         focused = focusRow == 0,
                         title = "Sessions",
-                        detail = "$sessionsText · every bot",
+                        detail = menuDetail(sessionsText, "every bot"),
                         onClick = actions.onSessions,
                     )
                 }
@@ -171,7 +168,7 @@ fun MenuScreen(
                     MenuRow(
                         focused = focusRow == 1,
                         title = "Bots",
-                        detail = "$botsText · profiles and session counts",
+                        detail = menuDetail(botsText, "profiles and session counts"),
                         onClick = actions.onBots,
                     )
                 }
@@ -182,9 +179,9 @@ fun MenuScreen(
                             title = "Cron",
                             detail =
                                 if (expansion == MenuExpansion.Cron) {
-                                    "$jobsText · click to hide"
+                                    menuDetail(jobsText, "click to hide")
                                 } else {
-                                    "$jobsText · click for details"
+                                    menuDetail(jobsText, "click for details")
                                 },
                             onClick = { expansion = expansion.toggle(MenuExpansion.Cron) },
                         )
@@ -252,12 +249,22 @@ private fun MenuRow(
 
 private fun MenuExpansion?.toggle(target: MenuExpansion): MenuExpansion? = if (this == target) null else target
 
-private fun countText(
+private fun menuDetail(
+    count: String,
+    detail: String,
+): String =
+    when {
+        count.isEmpty() -> detail
+        detail.isEmpty() -> count
+        else -> "$count · $detail"
+    }
+
+internal fun countText(
     count: Int?,
     noun: String,
 ): String =
     when {
-        count == null -> "$noun count unavailable"
+        count == null -> ""
         count == 1 -> "1 $noun"
         else -> "$count ${noun}s"
     }
@@ -265,7 +272,7 @@ private fun countText(
 private fun cronDetail(state: MenuUi): String {
     val facts =
         when (val jobs = state.cronCount) {
-            null -> "Job count unavailable."
+            null -> ""
             0 -> "No jobs scheduled."
             1 -> "1 job scheduled."
             else -> "$jobs jobs scheduled."

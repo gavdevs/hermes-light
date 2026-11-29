@@ -2,6 +2,7 @@ package dev.loosewire.hermeslight
 
 import com.thelightphone.sdk.PickedContent
 import dev.loosewire.hermeslight.data.AuthMode
+import dev.loosewire.hermeslight.data.MenuCounts
 import dev.loosewire.hermeslight.data.MessageWindow
 import dev.loosewire.hermeslight.data.Profile
 import dev.loosewire.hermeslight.data.ProfileStore
@@ -103,11 +104,10 @@ internal data class AppState(
     val historyError: String? = null,
     val bots: List<BotSource> = emptyList(),
     val menuSessions: List<SessionSummary> = emptyList(),
-    val menuSessionCount: Int? = null,
-    val menuCronCount: Int? = null,
-    val menuCronSummary: String = "Loading jobs…",
+    val menuCounts: MenuCounts = MenuCounts(),
+    val menuRefreshing: Boolean = false,
+    val menuCronSummary: String = "Create and manage scheduled jobs on the desktop.",
     val menuError: String? = null,
-    val botsLoaded: Boolean = false,
     val botsLoading: Boolean = false,
     val selectedBot: String? = null,
     val openingBot: String? = null,
@@ -138,6 +138,7 @@ internal class AppController(
     private val store: ProfileStore,
     private val scope: CoroutineScope,
     private val client: OkHttpClient = defaultHttpClient(),
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val mutable = MutableStateFlow(AppState())
     val state = mutable.asStateFlow()
@@ -272,6 +273,7 @@ internal class AppController(
                                 endpoint = saved?.endpoint ?: DEFAULT_ENDPOINT,
                                 selectedSession = saved?.selectedSessionId,
                                 selectedBot = saved?.botProfile,
+                                menuCounts = saved?.menuCounts ?: MenuCounts(),
                                 passwordMode = saved?.authMode == AuthMode.PASSWORD,
                                 username = saved?.username.orEmpty(),
                             )
@@ -321,6 +323,7 @@ internal class AppController(
         creationJob?.cancel()
         botsJob?.cancel()
         botsHidden()
+        mutable.update { it.copy(menuRefreshing = false) }
         menuJob?.cancel()
         historyJob?.cancel()
         sessionsSearchJob?.cancel()
@@ -370,6 +373,7 @@ internal class AppController(
         creationJob?.cancel()
         botsJob?.cancel()
         botsHidden()
+        mutable.update { it.copy(menuRefreshing = false) }
         menuJob?.cancel()
         historyJob?.cancel()
         sessionsSearchJob?.cancel()
@@ -412,6 +416,8 @@ internal class AppController(
         persist: Boolean = false,
     ) {
         val epoch = ++connectionEpoch
+        menuJob?.cancel()
+        mutable.update { it.copy(menuRefreshing = false) }
         botsHidden()
         activityWatchdog.focus(null)
         diagnosticsSender = null
@@ -517,6 +523,7 @@ internal class AppController(
                             selectedSessionId = profile?.selectedSessionId,
                             readPositions = profile?.readPositions.orEmpty(),
                             readOffsets = profile?.readOffsets.orEmpty(),
+                            menuCounts = profile?.menuCounts ?: authenticated.menuCounts,
                         )
                     }
                 profile = authenticated
@@ -564,11 +571,14 @@ internal class AppController(
                         historyBusy = false,
                         historyError = null,
                         menuSessions = if (persist) emptyList() else it.menuSessions,
-                        menuSessionCount = if (persist) null else it.menuSessionCount,
-                        menuCronCount = if (persist) null else it.menuCronCount,
-                        menuCronSummary = if (persist) "Loading jobs…" else it.menuCronSummary,
+                        menuCounts = authenticated.menuCounts,
+                        menuCronSummary =
+                            if (it.endpoint == authenticated.endpoint) {
+                                it.menuCronSummary
+                            } else {
+                                "Create and manage scheduled jobs on the desktop."
+                            },
                         menuError = null,
-                        botsLoaded = if (persist) false else it.botsLoaded,
                         sessions = if (persist) emptyList() else it.sessions,
                         messages = if (persist) emptyList() else it.messages,
                         desktopNotices = if (persist) emptyMap() else it.desktopNotices,
@@ -581,9 +591,6 @@ internal class AppController(
                 loadSessions(reset = true)
                 loadBots()
                 refreshAttention()
-                if (menuVisible) {
-                    loadMenu()
-                }
                 mutable.value.selectedSession?.let { openSession(it) }
                 resumeQueuedChecks()
             }
@@ -603,6 +610,7 @@ internal class AppController(
             if (epoch == connectionEpoch) {
                 handshake = null
                 mutable.update { it.copy(connecting = false) }
+                if (foreground && menuVisible && currentCoroutineContext().isActive) loadMenu()
             }
         }
     }
@@ -610,7 +618,6 @@ internal class AppController(
     fun menuShown() {
         menuVisible = true
         loadMenu()
-        loadBots()
     }
 
     fun menuHidden() {
@@ -618,60 +625,77 @@ internal class AppController(
     }
 
     private fun loadMenu() {
+        if (!foreground || mutable.value.connecting) return
         val saved = profile ?: return
+        if (menuJob?.isActive == true) return
+        val now = clock()
+        if (!saved.menuCounts.shouldRefresh(now)) return
         val epoch = connectionEpoch
         val revision = sessionListRevision
-        menuJob?.cancel()
+        updateMenuCounts { it.copy(lastAttemptEpochMs = now) }
+        mutable.update { it.copy(menuRefreshing = true, menuError = null) }
         menuJob =
             scope.launch {
-                mutable.update { it.copy(menuError = null) }
-                val endpoint = Endpoint.parse(saved.endpoint)
                 try {
-                    val page = api.sessions(endpoint, limit = 3)
-                    if (epoch != connectionEpoch || revision != sessionListRevision) return@launch
-                    mutable.update {
-                        it.copy(
-                            menuSessions = page.sessions,
-                            menuSessionCount = page.total.takeIf { total -> total > 0 || page.sessions.isEmpty() },
-                        )
-                    }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    if (epoch == connectionEpoch && revision == sessionListRevision) {
-                        mutable.update {
-                            it.copy(
-                                menuSessions = emptyList(),
-                                menuSessionCount = null,
-                                menuError = error.message ?: "Sessions unavailable",
-                            )
+                    val endpoint = Endpoint.parse(saved.endpoint)
+                    try {
+                        val page = api.sessions(endpoint, limit = 3)
+                        if (epoch != connectionEpoch) return@launch
+                        if (revision == sessionListRevision) {
+                            mutable.update { it.copy(menuSessions = page.sessions) }
+                            val count = page.total.takeIf { total -> total > 0 || page.sessions.isEmpty() }
+                            if (count != null) updateMenuCounts { it.copy(sessions = count) }
+                        }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        if (epoch == connectionEpoch) {
+                            mutable.update { it.copy(menuError = "Sessions refresh failed — ${error.message ?: "unavailable"}") }
                         }
                     }
-                }
-                try {
-                    val jobs = api.cronJobs(endpoint, selectedProfile(saved))
-                    if (epoch != connectionEpoch || revision != sessionListRevision) return@launch
-                    mutable.update {
-                        it.copy(
-                            menuCronCount = jobs.size,
-                            menuCronSummary =
-                                if (jobs.isEmpty()) {
-                                    "No scheduled jobs. Create and manage jobs on the desktop."
-                                } else {
-                                    jobs.joinToString("\n") { job ->
-                                        job.name + (job.state?.let { state -> " · $state" } ?: "")
-                                    }
-                                },
-                        )
+                    try {
+                        val jobs = api.cronJobs(endpoint)
+                        if (epoch != connectionEpoch) return@launch
+                        mutable.update {
+                            it.copy(
+                                menuCronSummary =
+                                    if (jobs.isEmpty()) {
+                                        "No scheduled jobs. Create and manage jobs on the desktop."
+                                    } else {
+                                        jobs.joinToString("\n") { job ->
+                                            job.name + (job.state?.let { state -> " · $state" } ?: "")
+                                        }
+                                    },
+                            )
+                        }
+                        updateMenuCounts { it.copy(cron = jobs.size) }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        if (epoch == connectionEpoch) {
+                            mutable.update { it.copy(menuError = "Cron refresh failed — ${error.message ?: "unavailable"}") }
+                        }
                     }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    if (epoch == connectionEpoch && revision == sessionListRevision) {
-                        mutable.update { it.copy(menuCronCount = null, menuCronSummary = error.message ?: "Jobs unavailable") }
+                    try {
+                        val profiles = api.profiles(endpoint)
+                        if (epoch != connectionEpoch) return@launch
+                        updateMenuCounts { it.copy(bots = profiles.size) }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        if (epoch == connectionEpoch) {
+                            mutable.update { it.copy(menuError = "Bots refresh failed — ${error.message ?: "unavailable"}") }
+                        }
                     }
+                } finally {
+                    if (epoch == connectionEpoch) mutable.update { it.copy(menuRefreshing = false) }
                 }
             }
+    }
+
+    private fun updateMenuCounts(transform: (MenuCounts) -> MenuCounts) {
+        mutable.update { it.copy(menuCounts = transform(it.menuCounts)) }
+        persist { it.copy(menuCounts = mutable.value.menuCounts) }
     }
 
     fun loadSessions(reset: Boolean = false) {
@@ -762,6 +786,8 @@ internal class AppController(
                         opened = { id ->
                             cancelVoice()
                             threadJob?.cancel()
+                            sessionListRevision++
+                            updateMenuCounts { it.copy(sessions = it.sessions?.plus(1)) }
                             persist { it.copy(selectedSessionId = id) }
                             onOpened(id)
                         },
@@ -927,7 +953,7 @@ internal class AppController(
         val revision = sessionListRevision
         botsJob =
             scope.launch {
-                mutable.update { it.copy(botsLoading = true, botsLoaded = false, operationError = null) }
+                mutable.update { it.copy(botsLoading = true, operationError = null) }
                 try {
                     val endpoint = Endpoint.parse(saved.endpoint)
                     val profiles = api.profiles(endpoint)
@@ -939,7 +965,7 @@ internal class AppController(
                         sessions += page.sessions
                         offset += page.sessions.size
                     } while (page.hasMore && page.sessions.isNotEmpty())
-                    mutable.update { it.copy(bots = profileBots(profiles, sessions), botsLoaded = true) }
+                    mutable.update { it.copy(bots = profileBots(profiles, sessions)) }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -1551,6 +1577,7 @@ internal class AppController(
                 selectedSessionId = saved.selectedSessionId?.takeUnless { it == id },
                 readPositions = saved.readPositions - id,
                 readOffsets = saved.readOffsets - id,
+                menuCounts = mutable.value.menuCounts,
             )
         }
     }

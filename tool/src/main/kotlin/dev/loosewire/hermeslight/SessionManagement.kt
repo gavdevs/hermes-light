@@ -254,7 +254,7 @@ internal fun AppState.deletedSession(id: String): AppState {
                 }
             },
         menuSessions = menuSessions.filterNot { it.id == id },
-        menuSessionCount = menuSessionCount?.let { (it - 1).coerceAtLeast(0) },
+        menuCounts = menuCounts.copy(sessions = menuCounts.sessions?.let { (it - 1).coerceAtLeast(0) }),
         selectedSession = selectedSession?.takeUnless { it == id },
         createdSession = createdSession?.takeUnless { it == id },
         messages = if (wasSelected) emptyList() else messages,

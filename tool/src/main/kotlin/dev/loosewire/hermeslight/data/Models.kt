@@ -42,7 +42,23 @@ data class Profile(
     val selectedSessionId: String? = null,
     val readPositions: Map<String, Int> = emptyMap(),
     val readOffsets: Map<String, Int> = emptyMap(),
+    val menuCounts: MenuCounts = MenuCounts(),
 )
+
+/** Last known app-wide counts; a failed attempt is throttled just like a successful refresh. */
+@Serializable
+data class MenuCounts(
+    val sessions: Int? = null,
+    val bots: Int? = null,
+    val cron: Int? = null,
+    val lastAttemptEpochMs: Long? = null,
+) {
+    fun shouldRefresh(now: Long): Boolean {
+        val last = lastAttemptEpochMs ?: return true
+        // A wall-clock rollback must not strand the cache until the old clock catches up.
+        return now < last || now - last >= 5 * 60 * 1000L
+    }
+}
 
 /** A dashboard session row as shown by the Sessions screen. */
 data class SessionSummary(

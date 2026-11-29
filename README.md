@@ -94,6 +94,8 @@ On Home and Thread, turning down past the newest message focuses the composer; t
 the composer returns to the newest message without wrapping or reloading.
 Bots lists real profiles with model and gateway state. Click opens the profile's newest non-empty
 session, creating one only when none exists. Hold the wheel or long-press a bot for its Sessions list.
+Menu renders locally persisted session/bot/cron counts immediately. Background refreshes run at most
+once every five minutes (including failed attempts); failures retain last-known counts.
 The strip prioritizes pending approvals, then clarifications, then running sessions; idle means no
 strip and no reserved space. Setup starts with an editable loopback address, saved only after connection succeeds.
 Tool rows show names (call ids only as a fallback) and outcomes; tool/reasoning rows expand and

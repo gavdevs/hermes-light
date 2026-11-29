@@ -427,9 +427,9 @@ private fun SimpleLightScreen<Unit>.Surface(
                                         ?.model
                                         ?.takeIf(String::isNotBlank)
                                     ?: "",
-                            sessionCount = state.menuSessionCount,
-                            botCount = state.bots.size.takeIf { state.botsLoaded },
-                            cronCount = state.menuCronCount,
+                            sessionCount = state.menuCounts.sessions,
+                            botCount = state.menuCounts.bots,
+                            cronCount = state.menuCounts.cron,
                             cronSummary = state.menuCronSummary,
                             providerCount = state.authProviders.size,
                             diagnosticCount = controller.diagnostics.eventCount,

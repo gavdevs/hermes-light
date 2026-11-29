@@ -32,6 +32,7 @@ class StoreTest {
                 selectedSessionId = "s/1",
                 readPositions = mapOf("s/1" to 42),
                 readOffsets = mapOf("s/1" to 120),
+                menuCounts = MenuCounts(sessions = 825, bots = 4, cron = 2, lastAttemptEpochMs = 123_000),
             )
 
         store.save(profile)
@@ -42,6 +43,18 @@ class StoreTest {
         assertEquals(profile, store.load())
         assertEquals(42, store.readPosition("s/1"))
         assertEquals(120, store.readOffset("s/1"))
+    }
+
+    @Test
+    fun `profiles saved before count caching load without a migration or invented counts`() {
+        val cipher = XorCipher()
+        val storage =
+            MemoryStorage().apply {
+                blob = cipher.encrypt("""{"endpoint":"https://hermes.example/","selectedSessionId":"s1"}""".encodeToByteArray())
+            }
+        val loaded = ProfileStore(storage, cipher).load()
+        assertEquals("s1", loaded?.selectedSessionId)
+        assertEquals(MenuCounts(), loaded?.menuCounts)
     }
 
     @Test

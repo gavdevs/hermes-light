@@ -25,3 +25,13 @@
 - Tests cover newest across pages, wrong-profile exclusion, empty/unknown counts, absent timestamps, creation, empty terminal pages, failure/cancellation, and both navigation paths.
 - Passed after final source edit: `ktlintCheck`, `checkColorLiterals`, `scripts/check-square-corners.sh`, `:tool:testDebugUnitTest`, `:tool:assembleDebug`. The A2 fixture failure did not recur in this required A3 check.
 - No device access; Group B untouched.
+
+## A4 — quiet, persistent counts
+
+- Session, bot and cron counts plus the last refresh-attempt time persist inside the existing encrypted `ProfileStore` profile (`data/Models.kt`; there is no `Prefs.kt` in this tree).
+- Profile loading installs cached counts before the initialized UI renders. Menu no longer derives its count from a roster-loading flag; cold caches omit unknown counts rather than showing temporary unavailable labels or invented zeros.
+- Menu opens and relevant gateway changes request one background refresh, throttled to five minutes including failures and cold restarts. Refresh is single-flight, app-wide rather than selected-bot scoped, and waits for connection setup to settle. Clock rollback cannot strand the cache.
+- Each resource updates independently; failures keep every last-known count and report a separate refresh error. Acknowledged local creation/deletion adjusts and persists the session count.
+- Tests cover cached-first rendering with a blocked request, repeated opens, the exact five-minute boundary, failure retention/cooldown, partial failure, cold restart persistence, connection-in-progress opening, unknown/zero formatting, clock rollback and legacy profiles.
+- An intermediate A4 gate run hit the same unrelated `ThreadRefreshTest` incomplete-request teardown failure recorded under A2. Final gates after the connection-lifecycle change all passed: `ktlintCheck`, `checkColorLiterals`, `scripts/check-square-corners.sh`, `:tool:testDebugUnitTest`, `:tool:assembleDebug`.
+- No adb/emulator/device access or push. Group B remains unchecked and unimplemented. Visual/device verification is still outstanding.
