@@ -11,8 +11,8 @@ group: ktlint, colour guard, `scripts/check-square-corners.sh`, unit tests, asse
 
 ## A2. Menu rows
 
-- [ ] A2.1 Menu rows: **Sessions** (was History), **Bots**, **Cron**, **Settings**, **About**, each with a live count.
-- [ ] A2.2 Sessions opens the session list (unchanged content, new label everywhere its name appears).
+- [x] A2.1 Menu rows: **Sessions** (was History), **Bots**, **Cron**, **Settings**, **About**, each with a live count.
+- [x] A2.2 Sessions opens the session list (unchanged content, new label everywhere its name appears).
 
 ## A3. Bots as a place (web-UI parity)
 

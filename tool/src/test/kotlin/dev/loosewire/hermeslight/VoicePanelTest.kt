@@ -51,7 +51,7 @@ class VoicePanelTest {
     }
 
     @Test
-    fun `multiline draft survives Menu History Setup and back with independent session drafts`() {
+    fun `multiline draft survives Menu Sessions Setup and back with independent session drafts`() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         // This fixture never resumes a connection or loads a profile; only hoisted draft/navigation
         // lifecycle methods run. Do not close the process-wide shared HTTP client in a unit test.

@@ -265,7 +265,7 @@ internal fun AppState.threadUi(): ThreadUi {
         error = loadError,
         emptyText =
             when {
-                selected == null -> "Use History to choose a session."
+                selected == null -> "Use Sessions to choose a session."
                 // A failed or pending load never claims the session has no messages.
                 loadError != null || threadLoading -> ""
                 else -> "No messages yet."

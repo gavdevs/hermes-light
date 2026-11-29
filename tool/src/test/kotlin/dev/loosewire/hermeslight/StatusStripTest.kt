@@ -8,10 +8,10 @@ import kotlin.test.assertNull
 
 class StatusStripTest {
     @Test
-    fun `idle has no strip and points session selection at History`() {
+    fun `idle has no strip and points session selection at Sessions`() {
         val state = AppState()
         assertNull(state.statusStripUi())
-        assertEquals("Use History to choose a session.", state.threadUi().emptyText)
+        assertEquals("Use Sessions to choose a session.", state.threadUi().emptyText)
     }
 
     @Test

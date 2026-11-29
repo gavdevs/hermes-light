@@ -430,11 +430,14 @@ private fun SimpleLightScreen<Unit>.Surface(
                             botCount = state.bots.size.takeIf { state.botsLoaded },
                             cronCount = state.menuCronCount,
                             cronSummary = state.menuCronSummary,
+                            providerCount = state.authProviders.size,
+                            diagnosticCount = controller.diagnostics.eventCount,
+                            version = BuildConfig.VERSION_NAME,
                             recentSessions = state.sessionRows(System.currentTimeMillis(), state.menuSessions),
                             error = state.menuError,
                         ),
                         MenuActions(
-                            onHistory = {
+                            onSessions = {
                                 if (state.selectedBot != null) controller.selectBot(null)
                                 open(controller, route, Route.Sessions, voice)
                             },

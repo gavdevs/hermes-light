@@ -21,7 +21,7 @@ class NavigationTest {
     }
 
     @Test
-    fun `history opens a thread with exactly one parent per back press`() {
+    fun `Sessions opens a thread with exactly one parent per back press`() {
         val stack = mutableListOf(Route.Home)
         stack.open(Route.Menu)
         stack.open(Route.Sessions)
@@ -36,7 +36,7 @@ class NavigationTest {
     }
 
     @Test
-    fun `direct Home thread activation includes menu and history in the SDK stack`() {
+    fun `direct Home thread activation includes Menu and Sessions in the SDK stack`() {
         val stack = mutableListOf(Route.Home)
         stack.open(Route.Thread)
         assertEquals(listOf(Route.Home, Route.Menu, Route.Sessions, Route.Thread), stack)
@@ -50,7 +50,7 @@ class NavigationTest {
     }
 
     @Test
-    fun `bot selection opens filtered history with the same back chain`() {
+    fun `bot session list has the same back chain`() {
         val stack = mutableListOf(Route.Home)
         stack.open(Route.Bots)
         assertEquals(listOf(Route.Home, Route.Menu, Route.Bots), stack)

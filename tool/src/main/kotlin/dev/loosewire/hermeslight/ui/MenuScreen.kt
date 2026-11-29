@@ -29,7 +29,6 @@ import dev.loosewire.hermeslight.hw.WheelTurnSensitivity
 import dev.loosewire.hermeslight.ui.common.FocusRow
 import dev.loosewire.hermeslight.ui.common.HintLine
 import dev.loosewire.hermeslight.ui.common.RuleLine
-import dev.loosewire.hermeslight.ui.common.SectionLabel
 import dev.loosewire.hermeslight.ui.common.StatusLine
 import dev.loosewire.hermeslight.ui.common.WheelScroll
 
@@ -46,13 +45,15 @@ data class MenuUi(
     val sessionCount: Int? = null,
     val botCount: Int? = null,
     val cronCount: Int? = null,
+    val providerCount: Int = 0,
+    val diagnosticCount: Int = 0,
     val recentSessions: List<SessionRowUi> = emptyList(),
-    val version: String = "0.2.3",
+    val version: String = "",
     val cronSummary: String = "Cron is scheduled and managed in the Hermes desktop dashboard.",
 )
 
 data class MenuActions(
-    val onHistory: () -> Unit = {},
+    val onSessions: () -> Unit = {},
     val onBots: () -> Unit = {},
     val onSettings: () -> Unit = {},
     val onOpenSession: (String) -> Unit = {},
@@ -76,7 +77,7 @@ fun MenuScreen(
 ) {
     val colors = LightThemeTokens.colors
     val listState = rememberLazyListState()
-    // No recent-session list here: Back returns to Home and History is one action away, so the menu
+    // No recent-session list here: Back returns to Home and Sessions is one action away, so the menu
     // stays a set of destinations only (owner direction).
     val lastRow = DESTINATION_ROWS - 1
     var focusRow by remember { mutableIntStateOf(0) }
@@ -104,7 +105,7 @@ fun MenuScreen(
         onDown = { focusRow = wheelRowAfter(focusRow, lastRow) },
         onClick = {
             when {
-                focusRow == 0 -> actions.onHistory()
+                focusRow == 0 -> actions.onSessions()
                 focusRow == 1 -> actions.onBots()
                 focusRow == 2 -> expansion = expansion.toggle(MenuExpansion.Cron)
                 focusRow == 3 -> actions.onSettings()
@@ -158,12 +159,12 @@ fun MenuScreen(
                         .weight(1f)
                         .fillMaxWidth(),
             ) {
-                item(key = "menu-history") {
+                item(key = "menu-sessions") {
                     MenuRow(
                         focused = focusRow == 0,
-                        title = "History",
+                        title = "Sessions",
                         detail = "$sessionsText · every bot",
-                        onClick = actions.onHistory,
+                        onClick = actions.onSessions,
                     )
                 }
                 item(key = "menu-bots") {
@@ -196,7 +197,7 @@ fun MenuScreen(
                     MenuRow(
                         focused = focusRow == 3,
                         title = "Settings",
-                        detail = "endpoint, credentials and providers",
+                        detail = "${countText(state.providerCount, "provider")} · endpoint and credentials",
                         onClick = actions.onSettings,
                     )
                 }
@@ -207,9 +208,9 @@ fun MenuScreen(
                             title = "About",
                             detail =
                                 if (expansion == MenuExpansion.About) {
-                                    "Hermes Light · v${state.version} · click to hide"
+                                    "${countText(state.diagnosticCount, "event")} · v${state.version} · click to hide"
                                 } else {
-                                    "Hermes Light · v${state.version} · click for details"
+                                    "${countText(state.diagnosticCount, "event")} · v${state.version} · click for details"
                                 },
                             onClick = { expansion = expansion.toggle(MenuExpansion.About) },
                         )

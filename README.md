@@ -27,8 +27,8 @@ Reuse and attribution rules live in `AGENTS.md`; the protocol surface is documen
 
 M1 implementation adds the SDK composer, pending/queued sends, streaming replies, stop/cancel and
 explicit inline approval/clarify decisions to M0.3's paged transcripts and encrypted connection
-profile. The status strip follows live turn and approval state; remembered-session 404s return to
-History without a raw error. No menu page, deck placeholder or Material chrome.
+profile. The status strip follows live turn and approval state; remembered-session 404s remain
+retryable threads. Menu links Sessions, Bots, Cron, Settings and About; no deck placeholder or Material chrome.
 
 **Voice is not accepted:** the current BrightHermes port source is an offline sherpa-onnx/Parakeet
 pipeline, not `SpeechRecognizer`, and caps takes at five minutes. Preserving that source while
@@ -85,9 +85,11 @@ HTTP is for trusted development networks: credentials and transcripts are otherw
 Profiles and per-session read positions are AES-GCM encrypted with an Android Keystore key; app
 data backup must not be used to transfer that key to another device.
 
-Turn the wheel to focus/scroll, click to open or expand, back to return one level. Home's History
-and Bots actions open their screens directly. Back follows Thread → Sessions → Home; long-back
-opens Setup. Wheeling beyond the thread's oldest row never changes focus or navigates elsewhere.
+Turn the wheel to focus/scroll, click to open or expand, back to return one level. Home and Thread
+always expose Menu. Menu has Sessions, Bots, Cron, Settings and About, with live resource counts
+(providers in Settings; retained diagnostic events in About). Back follows Thread → Sessions → Menu → Home;
+thread long-back opens Menu. Elsewhere long-back opens Setup.
+Wheeling beyond the thread's oldest row never changes focus or navigates elsewhere.
 On Home and Thread, turning down past the newest message focuses the composer; turning up from
 the composer returns to the newest message without wrapping or reloading.
 The strip prioritizes pending approvals, then clarifications, then running sessions; idle means no
@@ -121,7 +123,7 @@ row. Queued cancellation uses its admission receipt. Stop waits for gateway comp
 reply is outcome-unknown, not permission to resend. Approval Yes/No/Always and clarify rows require explicit activation;
 Always appears only when permitted. Nothing answers automatically or on navigation.
 
-History has a top-bar SEARCH action (wheel up past New session). The SDK editor filters loaded
+Sessions has a top-bar SEARCH action (wheel up past New session). The SDK editor filters loaded
 titles and previews live, case-insensitively, with `N of M` in the header. CLEAR restores the list;
 Back clears an active query before leaving. Hold the wheel on a session, or long-press it, for
 Rename / Delete. Rename uses the SDK editor; Delete needs the separate confirmation naming the

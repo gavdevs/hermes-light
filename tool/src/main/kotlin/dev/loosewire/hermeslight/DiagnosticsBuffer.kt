@@ -52,6 +52,9 @@ class DiagnosticsBuffer(
     /** Monotonic counter that advances only when the ring's metadata actually changes. */
     val revision: StateFlow<Long> = _revision.asStateFlow()
 
+    val eventCount: Int
+        get() = synchronized(lock) { events.size }
+
     /** Oldest-to-newest copy of the ring, at most [DIAGNOSTICS_BUFFER_CAPACITY] entries. */
     fun snapshot(): List<DiagnosticEvent> = synchronized(lock) { events.toList() }
 
