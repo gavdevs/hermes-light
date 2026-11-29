@@ -1205,7 +1205,7 @@ class ApiTest {
         }
 
     @Test
-    fun `sessions forwards the selected profile to the dashboard`() =
+    fun `sessions forwards the bot title hidden flag profile and limit`() =
         runBlocking {
             var observedQuery: Map<String, String> = emptyMap()
             TestHttpServer { exchange ->
@@ -1221,16 +1221,22 @@ class ApiTest {
                 val page =
                     Api(newHttpClient()).sessions(
                         endpoint = Endpoint.parse(server.baseUrl),
+                        limit = 100,
                         profile = "chef",
+                        title = "Bot Chat",
+                        includeHidden = true,
                     )
                 assertTrue(page.sessions.isEmpty())
                 assertFalse(page.hasMore)
             }
             assertEquals("chef", observedQuery["profile"])
+            assertEquals("Bot Chat", observedQuery["title"])
+            assertEquals("true", observedQuery["include_hidden"])
+            assertEquals("100", observedQuery["limit"])
         }
 
     @Test
-    fun `profiles endpoint maps the dashboard roster with lenient flags`() =
+    fun `profiles endpoint maps descriptions canonical sessions and lenient flags`() =
         runBlocking {
             var observedPath: String? = null
             var authorization: String? = null
@@ -1251,15 +1257,28 @@ class ApiTest {
                               "provider": "anthropic",
                               "has_env": true,
                               "skill_count": 12,
-                              "gateway_running": 1
+                              "gateway_running": 1,
+                              "description": " Default bot ",
+                              "canonical_session": "canon-default"
                             },
                             {
                               "name": " chef ",
                               "is_default": 0,
-                              "gateway_running": "false"
+                              "gateway_running": "false",
+                              "description": "Chef bot",
+                              "canonical_session": {"session_id": "canon-chef"}
+                            },
+                            {
+                              "name": "forge",
+                              "canonical_session": {"id": "canon-forge"},
+                              "description": "   "
+                            },
+                            {
+                              "name": "tailor",
+                              "canonical_session": "   "
                             },
                             {"name": "", "is_default": true},
-                            {"path": "/profiles/forge", "gateway_running": true}
+                            {"path": "/profiles/nested", "gateway_running": true}
                           ],
                           "extra": "ignored"
                         }
@@ -1279,8 +1298,19 @@ class ApiTest {
                             isDefault = true,
                             model = "claude-sonnet",
                             gatewayRunning = true,
+                            description = " Default bot ",
+                            canonicalSession = "canon-default",
                         ),
-                        DashboardProfile(name = "chef"),
+                        DashboardProfile(
+                            name = "chef",
+                            description = "Chef bot",
+                            canonicalSession = "canon-chef",
+                        ),
+                        DashboardProfile(
+                            name = "forge",
+                            canonicalSession = "canon-forge",
+                        ),
+                        DashboardProfile(name = "tailor"),
                     ),
                     profiles,
                 )

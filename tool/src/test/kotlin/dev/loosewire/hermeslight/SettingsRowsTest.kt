@@ -17,7 +17,6 @@ class SettingsRowsTest {
             id = "profile:research",
             name = "Research",
             source = "profile",
-            sessionCount = 5,
             profileId = "research",
         )
 

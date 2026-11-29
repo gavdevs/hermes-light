@@ -16,10 +16,10 @@ group: ktlint, colour guard, `scripts/check-square-corners.sh`, unit tests, asse
 
 ## A3. Bots as a place (web-UI parity)
 
-- [x] A3.1 The Bots page lists every profile with its model and gateway state.
-- [x] A3.2 Choosing a bot opens that bot's **main session**: its newest non-empty session for that profile, resolved via the session list filtered by profile; if the bot has no sessions, create one and open it.
-- [x] A3.3 Long-press a bot opens that bot's session list (filtered to the profile).
-- [x] A3.4 Tests: main-session resolution (newest, skips empty, creates when none), long-press route.
+- [x] A3.1 Corrected roster: profiles with name, model and description; no session counts or history scan.
+- [x] A3.2 Resolve canonical chat on every selection and bot startup: `canonical_session`, then exact-title hidden-inclusive lookup, then at most three profile pages of 100; no recency fallback. Missing chat: create `Bot Chat`, hidden, on that profile, then open.
+- [x] A3.3 Delete the per-bot session browser and its tests; touch long-press and wheel hold do nothing.
+- [x] A3.4 Tests: canonical wins, title lookup, paged fallback/bound, hidden titled creation then open, no recency adoption, inert long-press.
 
 ## A4. Counts that don't flash
 
@@ -30,5 +30,5 @@ group: ktlint, colour guard, `scripts/check-square-corners.sh`, unit tests, asse
 ## B1. Settings and startup destination
 
 - [x] B1.1 Settings page: connection host/profile/token-presence summary with Edit connection reusing Setup; Startup choices — New session / Bot profile session (inline profile picker) / Last used session / Sessions list; app name/version.
-- [x] B1.2 Persist immediately in Prefs and honour on cold start, including foreground after process death. Bot startup shares main-session resolution; missing last-used session and unknown values fall back to Sessions. Ordinary foreground reconnects keep the current page.
+- [x] B1.2 Persist immediately in Prefs and honour on cold start, including foreground after process death. Bot startup shares canonical Bot Chat resolution; missing last-used session and unknown values fall back to Sessions. Ordinary foreground reconnects keep the current page.
 - [x] B1.3 Tests: each startup mode, missing last-used session, unknown-value fallback, and Prefs round-trip.

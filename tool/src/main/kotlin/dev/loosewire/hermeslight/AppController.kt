@@ -68,7 +68,7 @@ internal data class BotSource(
     val name: String,
     val source: String?,
     val profile: String?,
-    val count: Int,
+    val description: String? = null,
     val model: String? = null,
     val gatewayRunning: Boolean = false,
 )
@@ -242,11 +242,9 @@ internal class AppController(
             },
             searchRequest = { query ->
                 val saved = profile ?: error("Not connected to the dashboard")
-                val bot = mutable.value.selectedBot
                 api.searchSessions(
                     endpoint = Endpoint.parse(saved.endpoint),
                     query = query,
-                    profile = bot?.takeIf { it.startsWith("profile:") }?.removePrefix("profile:"),
                 )
             },
             onChanged = { sessionListRevision += 1 },
@@ -661,7 +659,7 @@ internal class AppController(
                     mutable.value.selectedSession?.let { openSession(it) }
                 }
                 loadSessions(reset = true, clearError = !starting)
-                loadBots(includeSessions = true, clearError = !starting)
+                loadBots(clearError = !starting)
                 refreshAttention()
                 resumeQueuedChecks()
             }
@@ -729,15 +727,19 @@ internal class AppController(
                         return
                     }
                     selectBot("profile:$name")
-                    openMainBotSession(
+                    openCanonicalBotSession(
                         profile = name,
-                        sessions = { profile, offset -> api.sessions(endpoint, profile = profile, offset = offset) },
-                        open = { row ->
-                            mutable.update { it.copy(sessions = listOf(row)) }
-                            openSession(row.id)
+                        canonicalSession = profiles.first { it.name == name }.canonicalSession,
+                        sessions = { profile, title, offset ->
+                            api.sessions(endpoint, profile = profile, title = title, includeHidden = true, limit = 100, offset = offset)
+                        },
+                        open = { id ->
+                            sessionProfiles[id] = name
+                            sessionResolver.registerBotChat(id)
+                            openSession(id)
                             finishStartup(Route.Thread)
                         },
-                        create = { launchSessionCreation(startup = true, onOpened = {}) },
+                        create = { launchSessionCreation(title = BOT_CHAT_TITLE, hidden = true, startup = true, onOpened = {}) },
                     )
                 }
                 StartupMode.LastUsedSession -> {
@@ -888,7 +890,6 @@ internal class AppController(
         val epoch = connectionEpoch
         val revision = sessionListRevision
         if (!reset && !mutable.value.sessionsHaveMore) return
-        val botProfile = bot?.takeIf { it.startsWith("profile:") }?.removePrefix("profile:")
         if (reset) sessionsOffset = 0
         val offset = sessionsOffset
         mutable.update {
@@ -905,7 +906,6 @@ internal class AppController(
                         api.sessions(
                             Endpoint.parse(saved.endpoint),
                             offset = offset,
-                            profile = botProfile,
                         )
                     if (epoch != connectionEpoch || revision != sessionListRevision || mutable.value.selectedBot != bot) return@launch
                     diagnostics.page("history")
@@ -941,6 +941,7 @@ internal class AppController(
         promptId: String? = null,
         onOpened: (String) -> Unit,
         startup: Boolean = false,
+        hidden: Boolean = false,
     ) {
         if (creationJob?.isActive == true) return
         val runtime = sessionRuntime
@@ -959,14 +960,14 @@ internal class AppController(
                         update = { transform -> mutable.update(transform) },
                         runtime = runtime,
                         create = {
-                            createVerifiedSession(title, saved, epoch)
+                            createVerifiedSession(title, saved, epoch, hidden)
                         },
                         opened = { id ->
                             sessionProfiles[id] = selectedProfile(saved)
                             cancelVoice()
                             threadJob?.cancel()
                             sessionListRevision++
-                            updateMenuCounts { it.copy(sessions = it.sessions?.plus(1)) }
+                            if (!hidden) updateMenuCounts { it.copy(sessions = it.sessions?.plus(1)) }
                             rememberLastSession(id)
                             loadSessions(reset = true, clearError = false)
                             if (startup) finishStartup(Route.Thread)
@@ -1127,18 +1128,14 @@ internal class AppController(
             }
     }
 
-    fun loadBots() = loadBots(includeSessions = true)
+    fun loadBots() = loadBots(clearError = true)
 
-    fun loadStartupBots() = loadBots(includeSessions = false)
+    fun loadStartupBots() = loadBots()
 
-    private fun loadBots(
-        includeSessions: Boolean,
-        clearError: Boolean = true,
-    ) {
+    private fun loadBots(clearError: Boolean) {
         val saved = profile ?: return
         if (mutable.value.botsLoading) return
         val epoch = connectionEpoch
-        val revision = sessionListRevision
         botsJob =
             scope.launch {
                 mutable.update { it.copy(botsLoading = true, operationError = if (clearError) null else it.operationError) }
@@ -1146,17 +1143,7 @@ internal class AppController(
                     val endpoint = Endpoint.parse(saved.endpoint)
                     val profiles = api.profiles(endpoint)
                     if (epoch != connectionEpoch) return@launch
-                    mutable.update { it.copy(bots = profileBots(profiles, it.sessions)) }
-                    if (!includeSessions) return@launch
-                    val sessions = mutableListOf<SessionSummary>()
-                    var offset = 0
-                    do {
-                        val page = api.sessions(endpoint, offset = offset)
-                        if (epoch != connectionEpoch || revision != sessionListRevision) return@launch
-                        sessions += page.sessions
-                        offset += page.sessions.size
-                    } while (page.hasMore && page.sessions.isNotEmpty())
-                    mutable.update { it.copy(bots = profileBots(profiles, sessions)) }
+                    mutable.update { it.copy(bots = profileBots(profiles)) }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -1192,24 +1179,43 @@ internal class AppController(
         botOpenJob =
             scope.launch {
                 try {
-                    openMainBotSession(
+                    val endpoint = Endpoint.parse(saved.endpoint)
+                    val profiles = api.profiles(endpoint)
+                    if (epoch != connectionEpoch || revision != botOpenRevision) throw CancellationException()
+                    val bot =
+                        profiles.firstOrNull { it.name == botProfile }
+                            ?: error("Bot is no longer available — refresh Bots")
+                    mutable.update { it.copy(bots = profileBots(profiles)) }
+                    openCanonicalBotSession(
                         profile = botProfile,
-                        sessions = { name, offset ->
-                            api.sessions(Endpoint.parse(saved.endpoint), profile = name, offset = offset).also {
-                                if (epoch != connectionEpoch || revision != botOpenRevision) throw CancellationException()
-                            }
+                        canonicalSession = bot.canonicalSession,
+                        sessions = { name, title, offset ->
+                            api
+                                .sessions(
+                                    endpoint,
+                                    profile = name,
+                                    title = title,
+                                    includeHidden = true,
+                                    limit = 100,
+                                    offset = offset,
+                                ).also {
+                                    if (epoch != connectionEpoch || revision != botOpenRevision) throw CancellationException()
+                                }
                         },
-                        open = { row ->
-                            mutable.update { it.copy(sessions = listOf(row)) }
-                            openSession(row.id)
-                            loadSessions(reset = true)
+                        open = { id ->
+                            sessionProfiles[id] = botProfile
+                            sessionResolver.registerBotChat(id)
+                            openSession(id)
                             onOpened()
                         },
                         create = {
-                            createSession {
-                                loadSessions(reset = true)
-                                if (epoch == connectionEpoch && revision == botOpenRevision) onOpened()
-                            }
+                            launchSessionCreation(
+                                title = BOT_CHAT_TITLE,
+                                hidden = true,
+                                onOpened = {
+                                    if (epoch == connectionEpoch && revision == botOpenRevision) onOpened()
+                                },
+                            )
                         },
                     )
                 } catch (error: CancellationException) {
@@ -1222,8 +1228,8 @@ internal class AppController(
             }
     }
 
-    fun showBotSessions(source: String?) {
-        selectBot(source)
+    fun showSessions() {
+        selectBot(null)
         loadSessions(reset = true)
     }
 
@@ -2775,14 +2781,16 @@ internal class AppController(
         title: String?,
         saved: Profile,
         epoch: Int,
+        hidden: Boolean = false,
     ): String {
         check(epoch == connectionEpoch && foreground) { "Connection changed — session was not created" }
         val createdAt = clock()
         var storedHint: String? = null
-        val provisionalId = gateway.createSession(title, selectedProfile(saved)) { _, stored -> storedHint = stored }
+        val provisionalId = gateway.createSession(title, selectedProfile(saved), hidden) { _, stored -> storedHint = stored }
         check(epoch == connectionEpoch && foreground) { "Connection changed — session creation outcome unknown" }
         sessionProfiles[provisionalId] = selectedProfile(saved)
         sessionResolver.register(provisionalId, createdAt, selectedProfile(saved), storedHint)
+        if (hidden && title == BOT_CHAT_TITLE) sessionResolver.registerBotChat(provisionalId)
         val id = sessionResolver.create(Endpoint.parse(saved.endpoint), provisionalId, selectedProfile(saved))
         check(epoch == connectionEpoch && foreground) { "Connection changed — session creation outcome unknown" }
         check(sessionResolver.verifiedMessages(id) != null) {

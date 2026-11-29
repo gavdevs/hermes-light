@@ -87,6 +87,8 @@ data class SessionSummary(
     val unread: Boolean?,
     val pinned: Boolean,
     val archived: Boolean,
+    /** Unprojected registry title; a display-name fallback must never identify a Bot Chat. */
+    val rawTitle: String? = title,
 )
 
 /** One page of `GET api/sessions`. */

@@ -210,4 +210,4 @@ class BotProfileRoutingTest {
 }
 
 private fun session(profile: String): String =
-    """{"id":"$profile-main","title":"$profile","profile":"$profile","message_count":1,"updated_at":100}"""
+    """{"id":"$profile-main","title":"Bot Chat","profile":"$profile","message_count":1,"updated_at":100}"""

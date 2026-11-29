@@ -454,10 +454,12 @@ class Gateway(
     /**
      * Create once and return the provisional runtime identity. The caller must verify the stored
      * transcript identity before opening; [onIdentity] also receives an optional stored-id hint.
+     * [hidden] marks a bot chat as hidden; generic creation omits the flag entirely.
      */
     suspend fun createSession(
         title: String? = null,
         profile: String? = null,
+        hidden: Boolean = false,
         onIdentity: (provisionalId: String, storedId: String?) -> Unit = { _, _ -> },
     ): String {
         val params =
@@ -465,6 +467,7 @@ class Gateway(
                 put("source", DESKTOP_SESSION_SOURCE)
                 title?.takeIf { it.isNotBlank() }?.let { put("title", it) }
                 profile?.takeIf { it.isNotBlank() }?.let { put("profile", it) }
+                if (hidden) put("hidden", true)
             }
         val result = request("session.create", params)
         val sessionId = (result as? JsonObject)?.get("session_id").asStringOrNull()

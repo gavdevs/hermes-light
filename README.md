@@ -92,12 +92,14 @@ thread long-back opens Menu. Elsewhere long-back opens Setup.
 Wheeling beyond the thread's oldest row never changes focus or navigates elsewhere.
 On Home and Thread, turning down past the newest message focuses the composer; turning up from
 the composer returns to the newest message without wrapping or reloading.
-Bots lists real profiles with model and gateway state. Click opens the profile's newest non-empty
-session, creating one only when none exists. Hold the wheel or long-press a bot for its Sessions list.
+Bots lists profiles with model and description, without session counts. Click resolves the profile's
+canonical `Bot Chat` every time, including hidden chats; missing chats are created with that exact
+title, born hidden. Newer side chats never replace it. Bot long-press and wheel hold do nothing;
+Sessions remains the separate, global history.
 Menu renders locally persisted session/bot/cron counts immediately. Background refreshes run at most
 once every five minutes (including failed attempts); failures retain last-known counts.
 Settings shows the connection host, profile and token presence; Edit connection reuses Setup.
-Startup saves immediately: New session, a bot's main session, Last used session, or Sessions list.
+Startup saves immediately: New session, a bot's canonical Bot Chat, Last used session, or Sessions list.
 Sessions list is the default and the fallback for unknown choices or a missing last-used session.
 Returning after process death applies the saved choice; ordinary foreground reconnects keep the page.
 The strip prioritizes pending approvals, then clarifications, then running sessions; idle means no

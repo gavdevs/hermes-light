@@ -46,13 +46,17 @@ data class CronJobSummary(
  *
  * [name] is the profile's stable key and its fallback display name; [isDefault] marks the
  * dashboard's active profile; [gatewayRunning] reports whether that profile's gateway is up, which
- * lets the Bots roster separate reachable bots from configured-but-idle ones.
+ * lets the Bots roster separate reachable bots from configured-but-idle ones. [description] is the
+ * profile's self-description, and [canonicalSession] is the chat session the dashboard names as
+ * that profile's canonical one, when present.
  */
 data class DashboardProfile(
     val name: String,
     val isDefault: Boolean = false,
     val model: String? = null,
     val gatewayRunning: Boolean = false,
+    val description: String? = null,
+    val canonicalSession: String? = null,
 )
 
 /** Owner counters a session-authority mutation must quote: revision, plus the execution generation. */
@@ -205,6 +209,8 @@ class Api(
                 isDefault = profile.is_default.asLenientBooleanOrNull() ?: false,
                 model = profile.model?.takeIf { it.isNotBlank() },
                 gatewayRunning = profile.gateway_running.asLenientBooleanOrNull() ?: false,
+                description = profile.description?.takeIf { it.isNotBlank() },
+                canonicalSession = profile.canonical_session.canonicalSessionIdOrNull(),
             )
         }
     }
@@ -276,6 +282,8 @@ class Api(
         excludeSources: String? = "cron",
         archived: String? = null,
         profile: String? = null,
+        title: String? = null,
+        includeHidden: Boolean? = null,
     ): SessionPage {
         require(limit in 1..MAX_PAGE_SIZE) { "limit must be between 1 and $MAX_PAGE_SIZE" }
         require(offset >= 0) { "offset must not be negative" }
@@ -291,6 +299,8 @@ class Api(
                     "exclude_sources" to excludeSources,
                     "archived" to archived,
                     "profile" to profile,
+                    "title" to title,
+                    "include_hidden" to includeHidden?.toString(),
                 ),
             )
         val wire = decode<SessionListWire>(body)
@@ -718,6 +728,19 @@ class Api(
     }
 
     /**
+     * The profile's canonical session id arrives either as a bare string or as a session row.
+     * Blank or absent values mean the profile has no canonical session.
+     */
+    private fun JsonElement?.canonicalSessionIdOrNull(): String? {
+        val value =
+            when (this) {
+                is JsonObject -> this["session_id"].asStringOrNull() ?: this["id"].asStringOrNull()
+                else -> asStringOrNull()
+            }
+        return value?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
      * Snapshot counters arrive as JSON numbers or numeric strings; both round-trip unchanged and
      * arbitrary-length integer strings are kept rather than narrowed through Long parsing.
      */
@@ -749,6 +772,7 @@ class Api(
                 SessionSummary(
                     id = id,
                     title = item.title ?: item.display_name ?: "(untitled)",
+                    rawTitle = item.title,
                     source = item.source,
                     profile = item.profile,
                     preview = item.preview ?: item.snippet,
@@ -1098,6 +1122,8 @@ private data class ProfileWire(
     val has_env: JsonElement? = null,
     val skill_count: JsonElement? = null,
     val gateway_running: JsonElement? = null,
+    val description: String? = null,
+    val canonical_session: JsonElement? = null,
 )
 
 @Serializable

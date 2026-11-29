@@ -11,45 +11,34 @@ import kotlin.test.assertTrue
 class ProfileRosterTest {
     @Test
     fun `empty roster maps to no bots`() {
-        assertTrue(profileBots(emptyList(), listOf(session("s1", "chef"))).isEmpty())
+        assertTrue(profileBots(emptyList()).isEmpty())
     }
 
     @Test
     fun `one profile stays visible without sessions`() {
-        val bots = profileBots(listOf(DashboardProfile("chef")), emptyList())
+        val bots = profileBots(listOf(DashboardProfile("chef", description = "Cooking assistant")))
         assertEquals(1, bots.size)
         val chef = bots.single()
         assertEquals("profile:chef", chef.id)
         assertEquals("Chef", chef.name)
         assertEquals("profile", chef.source)
         assertEquals("chef", chef.profile)
-        assertEquals(0, chef.count)
+        assertEquals("Cooking assistant", chef.description)
     }
 
     @Test
-    fun `many profiles keep dashboard order and count distinct explicit sessions`() {
+    fun `many profiles keep dashboard order without consulting sessions`() {
         val profiles =
             listOf(
                 DashboardProfile("default", isDefault = true, model = "qwen3"),
                 DashboardProfile("chef", gatewayRunning = true),
                 DashboardProfile("forge"),
             )
-        val sessions =
-            listOf(
-                session("s1", "chef"),
-                session("s2", "chef"),
-                session("s1", "chef"),
-                session("s3", "forge"),
-                session("s4", "default"),
-                session("s5", null),
-                session("s6", "  "),
-            )
 
-        val bots = profileBots(profiles, sessions)
+        val bots = profileBots(profiles)
 
         assertEquals(listOf("profile:default", "profile:chef", "profile:forge"), bots.map { it.id })
         assertEquals(listOf("Hermes", "Chef", "Forge"), bots.map { it.name })
-        assertEquals(listOf(1, 2, 1), bots.map { it.count })
         assertEquals("qwen3", bots[0].model)
         assertTrue(bots[1].gatewayRunning)
         assertFalse(bots[2].gatewayRunning)
@@ -72,7 +61,6 @@ class ProfileRosterTest {
         val bots =
             profileBots(
                 listOf(DashboardProfile("default", isDefault = true), DashboardProfile("chef")),
-                emptyList(),
             )
         assertEquals("Chef", threadBotName("chef", "profile:default", bots))
         assertEquals("Hermes", threadBotName("default", "profile:chef", bots))
@@ -86,7 +74,6 @@ class ProfileRosterTest {
         val bots =
             profileBots(
                 listOf(DashboardProfile("default", isDefault = true), DashboardProfile("chef")),
-                emptyList(),
             )
         assertEquals("Chef", threadBotName(null, "profile:chef", bots))
         assertEquals("Hermes", threadBotName(null, "profile:default", bots))
@@ -100,7 +87,6 @@ class ProfileRosterTest {
         val bots =
             profileBots(
                 listOf(DashboardProfile("default", isDefault = true), DashboardProfile("chef")),
-                emptyList(),
             )
         val state =
             AppState(
@@ -141,6 +127,7 @@ class ProfileRosterTest {
         assertEquals("qwen3 · gateway running", botDetail("qwen3", gatewayRunning = true))
         assertEquals("gateway stopped", botDetail(null, gatewayRunning = false))
         assertEquals("gateway stopped", botDetail("  ", gatewayRunning = false))
+        assertEquals("qwen3 · Cooking assistant · gateway running", botDetail("qwen3", true, "Cooking assistant"))
     }
 
     private fun session(

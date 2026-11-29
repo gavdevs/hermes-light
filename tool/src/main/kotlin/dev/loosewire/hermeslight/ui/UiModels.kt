@@ -288,7 +288,6 @@ data class BotRowUi(
     val id: String,
     val name: String,
     val source: String,
-    val sessionCount: Int = 0,
     val profileId: String? = null,
     val detail: String? = null,
 )
@@ -308,7 +307,6 @@ data class BotsUi(
 
 data class BotsActions(
     val onOpenBot: (String) -> Unit = {},
-    val onShowSessions: (String) -> Unit = {},
     val onLoadBots: () -> Unit = {},
     val onPositionChanged: (ListPosition) -> Unit = {},
     val onBack: () -> Unit = {},

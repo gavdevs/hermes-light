@@ -393,6 +393,55 @@ class GatewayTransportTest {
                     assertEquals("work", create.getValue("profile").jsonPrimitive.content)
                     assertFalse(create.containsKey("session_id"))
                     assertFalse(create.containsKey("omit_messages"))
+                    assertFalse(create.containsKey("hidden"))
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun `createSession emits hidden true only for a hidden bot chat`() =
+        runBlocking {
+            val commands = LinkedBlockingQueue<String>()
+            val server =
+                TestWebSocketServer { ws, _ ->
+                    ws.sendText(readyFrame())
+                    val capabilities = ws.awaitText() ?: error("missing capabilities")
+                    ws.sendText(resultFrame(idOf(capabilities), "{}"))
+                    val command = ws.awaitText() ?: error("missing create command")
+                    commands.put(command)
+                    ws.sendText(
+                        resultFrame(idOf(command), """{"session_id":"bot-1","stored_session_id":"stored-bot"}"""),
+                    )
+                    ws.awaitText(500)
+                }
+            val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+            try {
+                server.use {
+                    val listener = RecordingListener()
+                    val gateway = Gateway(scope, listener, newHttpClient(), fastConfig())
+                    gateway.connect(connection(server))
+                    listener.awaitConnected()
+
+                    var identity: Pair<String, String?>? = null
+                    val sessionId =
+                        withTimeout(TEST_TIMEOUT) {
+                            gateway.createSession("Bot Chat", "hermes", hidden = true) { provisional, stored ->
+                                identity = provisional to stored
+                            }
+                        }
+                    assertEquals("bot-1", sessionId)
+                    assertEquals("bot-1" to "stored-bot", identity)
+
+                    val frame = params(commands.poll(2, TimeUnit.SECONDS) ?: error("no create command"))
+                    val create = frame.getValue("params").jsonObject
+                    assertEquals("desktop", create.getValue("source").jsonPrimitive.content)
+                    assertEquals("Bot Chat", create.getValue("title").jsonPrimitive.content)
+                    assertEquals("hermes", create.getValue("profile").jsonPrimitive.content)
+                    assertEquals("true", create.getValue("hidden").jsonPrimitive.content)
+                    assertFalse(create.containsKey("session_id"))
+                    assertFalse(create.containsKey("omit_messages"))
                 }
             } finally {
                 scope.cancel()

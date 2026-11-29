@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -54,7 +55,7 @@ class StartupRoutingTest {
         }
 
     @Test
-    fun `bot profile startup opens the newest non-empty session for the chosen bot`() =
+    fun `bot profile startup opens Bot Chat rather than the newest non-empty side chat`() =
         runBlocking {
             Fixture(
                 prefs =
@@ -66,18 +67,22 @@ class StartupRoutingTest {
             ).use { fixture ->
                 fixture.start()
                 fixture.awaitStartup(Route.Thread)
-                val state = fixture.awaitSelected("chef-new-tip")
+                val state = fixture.awaitSelected("chef-old-tip")
                 assertEquals("chef", state.connectionProfile)
                 assertEquals(0, fixture.creates.get())
                 assertTrue("chef" in fixture.sessionListProfiles)
-                assertTrue(fixture.sessionProfiles.any { it == "chef-new" to "chef" })
-                assertTrue(fixture.sessionProfiles.none { it.first == "chef-empty" })
+                assertTrue(fixture.sessionProfiles.any { it == "chef-old" to "chef" })
+                assertTrue(fixture.sessionProfiles.none { it.first == "chef-new" || it.first == "chef-empty" })
+                val lookup = fixture.sessionListQueries.first { it["title"] == "Bot Chat" }
+                assertEquals("chef", lookup["profile"])
+                assertEquals("true", lookup["include_hidden"])
+                assertEquals("100", lookup["limit"])
                 fixture.consumeStartup()
             }
         }
 
     @Test
-    fun `bot profile startup creates a session when the bot has no non-empty sessions`() =
+    fun `bot profile startup creates a hidden Bot Chat when only side chats exist`() =
         runBlocking {
             Fixture(
                 prefs =
@@ -98,6 +103,10 @@ class StartupRoutingTest {
                 val state = fixture.awaitSelected("created-startup-tip")
                 assertEquals(1, fixture.creates.get())
                 assertEquals("chef", state.connectionProfile)
+                val created = fixture.createParams.single()
+                assertEquals("Bot Chat", created.getValue("title").jsonPrimitive.content)
+                assertEquals("true", created.getValue("hidden").jsonPrimitive.content)
+                assertEquals("chef", created.getValue("profile").jsonPrimitive.content)
                 fixture.consumeStartup()
             }
         }
@@ -149,7 +158,7 @@ class StartupRoutingTest {
         }
 
     @Test
-    fun `last used preference survives bot browsing that clears the selected session`() =
+    fun `last used preference survives opening the global Sessions list`() =
         runBlocking {
             Fixture(
                 prefs =
@@ -165,7 +174,7 @@ class StartupRoutingTest {
                 fixture.consumeStartup()
                 fixture.awaitSelected("saved-session-tip")
 
-                fixture.call { showBotSessions("profile:default") }
+                fixture.call { showSessions() }
                 withTimeout(3_000) {
                     while (true) {
                         val saved = fixture.recreatedProfile()
@@ -300,6 +309,51 @@ class StartupRoutingTest {
             }
         }
 
+    @Test
+    fun `bot selection refreshes canonical registry every time without pinning or recency lookup`() =
+        runBlocking {
+            Fixture(prefs = Prefs(), canonicalSession = AtomicReference("canonical-one")).use { fixture ->
+                fixture.start()
+                fixture.awaitSettledStartup(Route.Sessions)
+                withTimeout(3_000) { fixture.controller.state.first { it.bots.size == 2 && !it.botsLoading } }
+                fixture.call { startupShown() }
+                for (id in listOf("canonical-one", "canonical-two")) {
+                    fixture.canonicalSession.set(id)
+                    val opened = CompletableDeferred<Unit>()
+                    fixture.call { openBot("profile:chef") { opened.complete(Unit) } }
+                    withTimeout(3_000) { opened.await() }
+                    fixture.awaitSelected("$id-tip")
+                }
+                assertEquals(0, fixture.creates.get())
+                assertTrue(fixture.sessionListQueries.none { it["profile"] == "chef" })
+                assertTrue(fixture.sessionProfiles.none { it.first == "chef-new" })
+            }
+        }
+
+    @Test
+    fun `selecting a bot without Bot Chat creates it hidden on that profile then opens it`() =
+        runBlocking {
+            Fixture(
+                prefs = Prefs(),
+                sessionRows = { listOf(sessionRow("newest-side-chat", "chef", 20, 999)) },
+            ).use { fixture ->
+                fixture.start()
+                fixture.awaitSettledStartup(Route.Sessions)
+                withTimeout(3_000) { fixture.controller.state.first { it.bots.size == 2 && !it.botsLoading } }
+                fixture.call { startupShown() }
+                val opened = CompletableDeferred<Unit>()
+                fixture.call { openBot("profile:chef") { opened.complete(Unit) } }
+                withTimeout(3_000) { opened.await() }
+                val state = fixture.awaitSelected("created-startup-tip")
+                assertEquals("chef", state.connectionProfile)
+                val created = fixture.createParams.single()
+                assertEquals("Bot Chat", created.getValue("title").jsonPrimitive.content)
+                assertEquals("true", created.getValue("hidden").jsonPrimitive.content)
+                assertEquals("chef", created.getValue("profile").jsonPrimitive.content)
+                assertTrue(fixture.sessionProfiles.none { it.first == "newest-side-chat" })
+            }
+        }
+
     private class Fixture(
         prefs: Prefs,
         legacySelectedSessionId: String? = null,
@@ -308,11 +362,14 @@ class StartupRoutingTest {
         private val sessionRows: (String?) -> List<String> = ::defaultSessionRows,
         private val sessionStatus: (String) -> Int = { 200 },
         webSocketConnections: Int = 1,
+        val canonicalSession: AtomicReference<String?> = AtomicReference(null),
     ) : AutoCloseable {
         val creates = AtomicInteger()
         val sessionListProfiles = CopyOnWriteArrayList<String?>()
         val sessionDetailProfiles = CopyOnWriteArrayList<Pair<String, String?>>()
         val sessionProfiles = CopyOnWriteArrayList<Pair<String, String?>>()
+        val sessionListQueries = CopyOnWriteArrayList<Map<String, String>>()
+        val createParams = CopyOnWriteArrayList<JsonObject>()
         private val secondConnection = CompletableDeferred<Unit>()
 
         private val socket =
@@ -328,6 +385,7 @@ class StartupRoutingTest {
                         when (root.getValue("method").jsonPrimitive.content) {
                             "session.create" -> {
                                 creates.incrementAndGet()
+                                createParams += requireNotNull(params)
                                 """{"session_id":"$createdSessionId"}"""
                             }
                             "session.resume" -> {
@@ -345,17 +403,21 @@ class StartupRoutingTest {
         private val server =
             TestHttpServer { request ->
                 val path = request.requestURI.path
-                val profile = queryParameters(request.requestURI)["profile"]
+                val query = queryParameters(request.requestURI)
+                val profile = query["profile"]
                 when {
                     path == "/api/status" -> request.respondJson(200, """{"auth_required":false}""")
                     path == "/" -> request.respondHtml(200, "<html></html>")
                     path == "/api/profiles" ->
                         request.respondJson(
                             200,
-                            """{"profiles":[{"name":"default","is_default":true},{"name":"chef"}]}""",
+                            """{"profiles":[{"name":"default","is_default":true},{"name":"chef","canonical_session":${
+                                canonicalSession.get()?.let { "\"$it\"" } ?: "null"
+                            }}]}""",
                         )
                     path == "/api/sessions" -> {
                         sessionListProfiles += profile
+                        sessionListQueries += query
                         val rows = sessionRows(profile)
                         request.respondJson(
                             200,
@@ -511,7 +573,7 @@ private fun defaultSessionRows(profile: String?): List<String> =
     when (profile) {
         "chef" ->
             listOf(
-                sessionRow("chef-old", "chef", 4, 200),
+                sessionRow("chef-old", "chef", 0, 200, title = "Bot Chat"),
                 sessionRow("chef-empty", "chef", 0, 900),
                 sessionRow("chef-new", "chef", 2, 700),
             )
@@ -528,4 +590,5 @@ private fun sessionRow(
     profile: String,
     messageCount: Int,
     updatedAt: Long,
-): String = """{"id":"$id","title":"$profile","profile":"$profile","message_count":$messageCount,"last_active":$updatedAt}"""
+    title: String = profile,
+): String = """{"id":"$id","title":"$title","profile":"$profile","message_count":$messageCount,"last_active":$updatedAt}"""

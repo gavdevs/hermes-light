@@ -61,6 +61,36 @@ class SessionResolverTest {
         }
 
     @Test
+    fun `canonical Bot Chat never consults recency when descendant lookup is unavailable`() =
+        runBlocking {
+            val paths = Collections.synchronizedList(mutableListOf<String>())
+            TestHttpServer { exchange ->
+                paths += exchange.requestURI.path
+                when {
+                    exchange.requestURI.path.endsWith("/latest-descendant") -> exchange.respondEmpty(404)
+                    exchange.requestURI.path == "/api/sessions" ->
+                        exchange.respondJson(
+                            200,
+                            """{"sessions":[{"id":"newer-side-chat","profile":"chef","created_at":1700000001000}]}""",
+                        )
+                    exchange.requestURI.path.endsWith("/messages") -> exchange.respondJson(200, """{"messages":[]}""")
+                    else -> exchange.respondEmpty(404)
+                }
+            }.use { server ->
+                val resolver = SessionResolver(api = Api(newHttpClient()))
+                resolver.register("bot", createAt, "chef")
+                resolver.registerBotChat("bot")
+                assertEquals("bot", resolver.create(Endpoint.parse(server.baseUrl), "bot", "chef"))
+                assertNotNull(resolver.verifiedMessages("bot"))
+                assertEquals(
+                    listOf("/api/sessions/bot/latest-descendant", "/api/sessions/bot/messages"),
+                    paths.toList(),
+                )
+                assertEquals("newer-side-chat", resolver.canonical("newer-side-chat"))
+            }
+        }
+
+    @Test
     fun `404 descendant falls back to the newest same-profile session inside the create window`() =
         runBlocking {
             var observedQuery: Map<String, String> = emptyMap()

@@ -12,9 +12,10 @@ menu's counts visibly flash "unavailable → 4 bots → unavailable → 825 sess
 - **One identity for the thread.** Its left control is always **Menu**; it is a top-level page, not a
   nested child of Settings. Hardware Back still walks Thread → Sessions, long-back opens Menu.
 - **Menu rows are Sessions and Bots** (Sessions replaces "History"), then Cron / Settings / About.
-- **Bots is a place, not a filter.** The Bots page lists bots; choosing one opens that bot's **main
-  session** (its newest/active session), exactly as the web UI does. Long-press on a bot opens that
-  bot's session list.
+- **Bots is a place, not a filter.** The Bots page lists profiles with model and description.
+  Choosing one resolves its canonical **Bot Chat** every time, including hidden rows; no session-id
+  pin or recency selection. Missing chats are created titled exactly `Bot Chat`, born hidden.
+  There is no per-bot session browser; long-press does nothing.
 - **Counts are cached and quiet.** The menu renders last-known counts immediately, refreshes in the
   background on open and at most every few minutes, and never shows placeholders that flip to numbers.
 - **Startup destination is a setting.** New session / bot-profile session / last used session /
@@ -32,10 +33,10 @@ menu's counts visibly flash "unavailable → 4 bots → unavailable → 825 sess
 ### Modified Capabilities
 
 - `menu-page`: rows renamed, counts cached, no flashing.
-- `bots`: a bot opens its main session; long-press opens its sessions.
+- `bots`: a bot opens its canonical `Bot Chat`; no per-bot session browser.
 
 ## Impact
 
 `ui/MenuScreen`, `ui/SessionsScreen`, `ui/BotsScreen`, `ui/ThreadScreen` (top bar), `AppController`
-(startup routing, count caching, bot → main session), `Prefs` (startup destination), `SettingsScreen`
+(startup routing, count caching, bot → canonical chat), `Prefs` (startup destination), `SettingsScreen`
 (new).

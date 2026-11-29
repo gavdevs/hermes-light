@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filter
 
 private const val RETRY_THROTTLE_MS = 250L
+internal val IGNORE_BOT_HOLD: () -> Unit = {}
 
 /**
  * Bots/profiles with honest loading and retry. A failed scan keeps a focusable retry row, so an
@@ -131,9 +132,8 @@ fun BotsScreen(
                 retry()
             }
         },
-        onHoldStart = {
-            state.bots.getOrNull(focusRow)?.let { actions.onShowSessions(it.id) }
-        },
+        // Consume holds without opening a browser or turning release into a tap.
+        onHoldStart = IGNORE_BOT_HOLD,
         onBack = actions.onBack,
         onLongBack = actions.onLongBack,
     ) {
@@ -174,8 +174,8 @@ fun BotsScreen(
                         modifier =
                             Modifier.lightTapAndLongPress(
                                 onTap = { actions.onOpenBot(bot.id) },
-                                onLongPress = { actions.onShowSessions(bot.id) },
-                                onLongClickLabel = "Open bot sessions",
+                                onLongPress = IGNORE_BOT_HOLD,
+                                hapticsEnabled = false,
                             ),
                     ) {
                         LightText(
@@ -184,15 +184,7 @@ fun BotsScreen(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val detail =
-                            buildString {
-                                append(bot.source.uppercase())
-                                append(" · ")
-                                append(bot.sessionCount)
-                                append(" sessions")
-                                if (bot.id == state.selectedBotId) append(" · current")
-                                bot.detail?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
-                            }
+                        val detail = bot.detail.orEmpty()
                         LightText(
                             text = detail,
                             variant = LightTextVariant.Superfine,

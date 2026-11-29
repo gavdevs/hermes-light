@@ -429,11 +429,6 @@ internal fun botChoiceDetail(
 ): String =
     buildString {
         if (bot.source.isNotBlank()) append(bot.source.uppercase())
-        if (bot.sessionCount > 0) {
-            if (isNotEmpty()) append(" · ")
-            append(bot.sessionCount)
-            append(if (bot.sessionCount == 1) " session" else " sessions")
-        }
         if (isChosenBot(bot, prefs)) {
             if (isNotEmpty()) append(" · ")
             append("chosen")

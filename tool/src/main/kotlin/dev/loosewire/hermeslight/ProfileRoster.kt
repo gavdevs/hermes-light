@@ -1,6 +1,5 @@
 package dev.loosewire.hermeslight
 
-import dev.loosewire.hermeslight.data.SessionSummary
 import dev.loosewire.hermeslight.net.DashboardProfile
 
 private const val FALLBACK_BOT_NAME = "Hermes"
@@ -24,15 +23,9 @@ internal fun profileDisplayName(
 /**
  * The dashboard roster, one row per real profile, in dashboard order.
  *
- * Profiles without sessions stay visible with a zero count. Counts are distinct session ids
- * explicitly labelled with the profile; unlabelled or blank profile sessions belong to no bot.
- * Ids keep the `profile:` prefix the controller uses for profile-filtered session requests.
+ * Ids keep the `profile:` prefix for profile routing. The roster never scans session history.
  */
-internal fun profileBots(
-    profiles: List<DashboardProfile>,
-    sessions: List<SessionSummary>,
-): List<BotSource> {
-    val counts = sessions.distinctBy { it.id }.groupingBy { it.profile?.trim() }.eachCount()
+internal fun profileBots(profiles: List<DashboardProfile>): List<BotSource> {
     val seen = mutableSetOf<String>()
     return profiles.mapNotNull { profile ->
         val key = profile.name.trim()
@@ -42,7 +35,7 @@ internal fun profileBots(
             name = profileDisplayName(key, profile.isDefault),
             source = "profile",
             profile = key,
-            count = counts[key] ?: 0,
+            description = profile.description?.trim()?.takeIf { it.isNotEmpty() },
             model = profile.model?.trim()?.takeIf { it.isNotEmpty() },
             gatewayRunning = profile.gatewayRunning,
         )
@@ -71,12 +64,13 @@ internal fun threadBotName(
     return profileDisplayName(selectedBot?.takeIf { it.startsWith("profile:") }?.removePrefix("profile:"))
 }
 
-/** Per-row secondary line: the profile's model when known, plus its gateway state. */
+/** Per-row secondary line: profile metadata, never session counts or a side-chat preview. */
 internal fun botDetail(
     model: String?,
     gatewayRunning: Boolean,
+    description: String? = null,
 ): String {
     val modelLabel = model?.trim()?.takeIf { it.isNotEmpty() }
     val gateway = if (gatewayRunning) "gateway running" else "gateway stopped"
-    return if (modelLabel == null) gateway else "$modelLabel · $gateway"
+    return listOfNotNull(modelLabel, description?.trim()?.takeIf { it.isNotEmpty() }, gateway).joinToString(" · ")
 }

@@ -475,9 +475,8 @@ private fun SimpleLightScreen<Unit>.Surface(
                                             id = it.id,
                                             name = it.name,
                                             source = it.source ?: "profile",
-                                            sessionCount = it.count,
                                             profileId = it.profile,
-                                            detail = botDetail(it.model, it.gatewayRunning),
+                                            detail = botDetail(it.model, it.gatewayRunning, it.description),
                                         )
                                     }
                                 },
@@ -540,13 +539,13 @@ private fun SimpleLightScreen<Unit>.Surface(
                         ),
                         MenuActions(
                             onSessions = {
-                                if (state.selectedBot != null) controller.showBotSessions(null)
+                                if (state.selectedBot != null) controller.showSessions()
                                 open(controller, route, Route.Sessions, voice)
                             },
                             onBots = { open(controller, route, Route.Bots, voice) },
                             onSettings = { open(controller, route, Route.Settings, voice) },
                             onOpenSession = {
-                                if (state.selectedBot != null) controller.showBotSessions(null)
+                                if (state.selectedBot != null) controller.showSessions()
                                 controller.openSession(it)
                                 open(controller, route, Route.Thread, voice)
                             },
@@ -617,9 +616,8 @@ private fun SimpleLightScreen<Unit>.Surface(
                                         id = it.id,
                                         name = it.name,
                                         source = it.source ?: "profile",
-                                        sessionCount = it.count,
                                         profileId = it.profile,
-                                        detail = botDetail(it.model, it.gatewayRunning),
+                                        detail = botDetail(it.model, it.gatewayRunning, it.description),
                                     )
                                 },
                             selectedBotId = state.selectedBot,
@@ -632,10 +630,6 @@ private fun SimpleLightScreen<Unit>.Surface(
                         BotsActions(
                             onOpenBot = {
                                 controller.openBot(it) { open(controller, route, Route.Thread, voice) }
-                            },
-                            onShowSessions = {
-                                controller.showBotSessions(it)
-                                open(controller, route, Route.Sessions, voice)
                             },
                             onLoadBots = controller::loadBots,
                             onPositionChanged = { position.list = it },

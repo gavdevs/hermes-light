@@ -42,6 +42,7 @@ internal class SessionResolver(
     private val registrations = mutableMapOf<String, Registration>()
     private val aliases = mutableMapOf<String, String>()
     private val verifiedPages = mutableMapOf<String, MessagePage>()
+    private val botChats = mutableSetOf<String>()
     private var generation = 0L
 
     /**
@@ -66,6 +67,14 @@ internal class SessionResolver(
                 aliases[provisionalId] = hint
                 aliases[hint] = hint
             }
+        }
+    }
+
+    /** Bot identity comes from its registry, never a creation-window or recent-session guess. */
+    fun registerBotChat(id: String) {
+        synchronized(lock) {
+            botChats += id
+            botChats += canonicalLocked(id)
         }
     }
 
@@ -97,6 +106,12 @@ internal class SessionResolver(
                 val page = verify(endpoint, descendant, effectiveProfile) ?: return@withLock id
                 if (!isLive(enteredGeneration)) return@withLock id
                 return@withLock adoptVerified(id, descendant, page, enteredGeneration)
+            }
+
+            if (synchronized(lock) { id in botChats || baseId in botChats }) {
+                val page = verify(endpoint, baseId, effectiveProfile) ?: return@withLock id
+                if (!isLive(enteredGeneration)) return@withLock id
+                return@withLock adoptVerified(id, baseId, page, enteredGeneration)
             }
 
             // The descendant endpoint is gone. A recent-session row can stand in only when its real
@@ -186,6 +201,7 @@ internal class SessionResolver(
             registrations.clear()
             aliases.clear()
             verifiedPages.clear()
+            botChats.clear()
         }
     }
 
@@ -287,6 +303,7 @@ internal class SessionResolver(
                 if (generation != enteredGeneration) return sourceId
                 val sourceCanonical = canonicalLocked(sourceId)
                 val target = canonicalLocked(tipId)
+                if (sourceId in botChats || sourceCanonical in botChats) botChats += target
                 val registration =
                     registrations[sourceId]
                         ?: registrations[sourceCanonical]
