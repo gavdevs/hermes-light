@@ -88,8 +88,8 @@ data backup must not be used to transfer that key to another device.
 Turn the wheel to focus/scroll, click to open or expand, back to return one level. Home's History
 and Bots actions open their screens directly. Back follows Thread → Sessions → Home; long-back
 opens Setup. Wheeling beyond the thread's oldest row never changes focus or navigates elsewhere.
-On Home, turning down past the newest message focuses History, Bots and any active strip before
-returning to the thread; `›` marks the focused action. Empty Home starts at History.
+On Home and Thread, turning down past the newest message focuses the composer; turning up from
+the composer returns to the newest message without wrapping or reloading.
 The strip prioritizes pending approvals, then clarifications, then running sessions; idle means no
 strip and no reserved space. Setup starts with an editable loopback address, saved only after connection succeeds.
 Tool rows show names (call ids only as a fallback) and outcomes; tool/reasoning rows expand and
@@ -99,9 +99,11 @@ and a separate square stops the running turn. The SDK editor saves the draft wit
 The model label opens a wheel list; a selection changes only this session after gateway acknowledgement.
 Expensive-model confirmation requires a separate explicit action. The compact field is 56 dp;
 the one-row thread/Home header is 44 dp. Tool blocks retain a single outer border and caption.
-In nonempty transcripts, wheel to `Message controls` and click to focus Model; turn down once
-to Stop while running, then Send. Turning at either transcript end still never changes focus
-into chrome automatically. This path also works when the transcript contains only tool blocks.
+Composer chrome remains wheel-reachable through Send, Model and Attach, including tool-only threads.
+
+Focus selects the whole composer row with a low-contrast wash and a thicker square frame.
+Transcript/list selection uses the same filled-frame treatment, not a left-edge divider.
+
 Sends remain pending until gateway evidence, and rejected text returns to the draft with a retry
 row. Queued cancellation uses its admission receipt. Stop waits for gateway completion; a lost RPC
 reply is outcome-unknown, not permission to resend. Approval Yes/No/Always and clarify rows require explicit activation;

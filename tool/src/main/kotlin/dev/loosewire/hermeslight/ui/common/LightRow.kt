@@ -11,7 +11,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
@@ -20,23 +19,9 @@ import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 import com.thelightphone.sdk.ui.verticalGridUnitsAsDp
 
-private val FOCUS_RULE_WIDTH = 2.dp
 private val FOCUS_INSET_UNITS = 0.8f
 
-/** Shared wheel-focus mark for transcript rows and the composer field. */
-@Composable
-internal fun Modifier.wheelFocusMark(focused: Boolean): Modifier {
-    val color = LightThemeTokens.colors.content
-    val ruleWidthPx = with(LocalDensity.current) { FOCUS_RULE_WIDTH.toPx() }
-    return drawBehind {
-        if (focused) drawRect(color = color, size = Size(ruleWidthPx, size.height))
-    }
-}
-
-/**
- * One wheel-focusable row. Focus is a solid rule at the left edge, not an inverted card: on an
- * AMOLED panel the rule is the quietest mark that still reads at arm's length.
- */
+/** One wheel-focusable row. Selection fills and frames the whole row, never a divider-like rule. */
 @Composable
 fun FocusRow(
     focused: Boolean,

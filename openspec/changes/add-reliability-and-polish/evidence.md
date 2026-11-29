@@ -595,3 +595,27 @@ No adb/emulator, installation, physical-wheel test, screenshot, live gateway act
 or push. Actual LP3 focus-mark visibility and bring-into-view acceptance remain pending.
 Canonical Obsidian vault unavailable (`Home.md` not found); intended update saved temporarily as
 `local://hermes-light-focus-vault-update.md`, with no vault note changed.
+
+## 2026-11-28 — group 16: whole-block focus
+
+Owner report: the composer focus mark looked like a left border beside the input. Removed that
+mark entirely. Composer selection now washes the full 56 dp row with theme content ink at 12%
+alpha and doubles the shared square frame from 1 to 2 dp. Idle composer retains its 1 dp frame.
+Message/list rows use the same selected fill/frame; idle rows have neither. No layout shift,
+inner field border, new widget, voice binding or navigation change.
+
+`WheelFocusStyleTest` covers both zones' focused/idle styles and their shared selected treatment.
+README documents the new focus state and the existing explicit thread/composer boundary.
+
+Verification after the final code edit: `scripts/check-square-corners.sh` **ok**; requested
+`ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug` **BUILD SUCCESSFUL
+in 15s**. Used JDK 21, the requested Android SDK and both explicit JDK installation paths.
+JUnit XML: **425 tests / 42 classes, zero failures, errors or skips**.
+An initial compile failure from removing imports also used by `RuleLine` was fixed before this run.
+
+Local/development SDK: `../light-sdk`, `main`, `e7efa62bd29d001a29a261c4b5f188ebfb12eca3`,
+origin `gavdevs/light-sdk`; pre-existing SDK edits untouched. Identity remains
+`dev.loosewire.hermeslight`, 0.3.3 / 113. APK: `tool/build/outputs/apk/debug/tool-debug.apk`.
+No adb/emulator, rendered screenshot, installation, signing release, publication or push.
+LP3 visual acceptance remains unverified, as required by this run's no-emulator constraint.
+Canonical vault unavailable (`Home.md` and `Projects/Projects.md` absent); no vault note changed.

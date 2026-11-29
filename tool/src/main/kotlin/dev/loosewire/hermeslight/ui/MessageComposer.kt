@@ -1,7 +1,6 @@
 package dev.loosewire.hermeslight.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,8 +34,7 @@ import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
-import dev.loosewire.hermeslight.ui.common.FRAMED_BLOCK_BORDER_WIDTH
-import dev.loosewire.hermeslight.ui.common.FRAMED_BLOCK_SHAPE
+import dev.loosewire.hermeslight.ui.common.FocusZone
 import dev.loosewire.hermeslight.ui.common.HintLine
 import dev.loosewire.hermeslight.ui.common.wheelFocusMark
 
@@ -112,7 +110,7 @@ fun MessageComposer(
                 Modifier
                     .fillMaxWidth()
                     .height(COMPOSER_COLLAPSED_HEIGHT)
-                    .border(FRAMED_BLOCK_BORDER_WIDTH, colors.content, FRAMED_BLOCK_SHAPE)
+                    .wheelFocusMark(fieldFocused, FocusZone.Composer)
                     .padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -131,7 +129,6 @@ fun MessageComposer(
             )
             ComposerField(
                 state = state,
-                focused = fieldFocused,
                 onClick = onOpenEditor,
                 modifier = Modifier.weight(1f),
             )
@@ -228,7 +225,6 @@ private fun ComposerModelTarget(
 @Composable
 private fun ComposerField(
     state: ThreadUi,
-    focused: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -236,7 +232,6 @@ private fun ComposerField(
         modifier =
             modifier
                 .height(COMPOSER_ICON_TARGET)
-                .wheelFocusMark(focused)
                 .lightClickable(
                     role = Role.Button,
                     onClickLabel = "Edit message",

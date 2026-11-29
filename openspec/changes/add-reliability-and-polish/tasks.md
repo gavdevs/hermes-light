@@ -162,9 +162,9 @@ Focus model to implement (two zones, both exits explicit, no wrap, no reload):
 
 ## 16. Focus must look like focus (owner: the indicator shows up as a left border next to the input)
 
-- [ ] 16.1 Composer focus is a whole-row state, not a rule: when focused, the composer block fills with a low-contrast wash and its border thickens (or inverts), so the eye lands on the block. No stray left-edge bar.
-- [ ] 16.2 Message-row focus uses the same treatment family (filled block or inverted text), so a focused row and a focused composer cannot be confused with a divider.
-- [ ] 16.3 Tests: focus style tokens resolve for focused vs unfocused in both zones.
+- [x] 16.1 Composer focus is a whole-row state, not a rule: when focused, the composer block fills with a low-contrast wash and its border thickens (or inverts), so the eye lands on the block. No stray left-edge bar.
+- [x] 16.2 Message-row focus uses the same treatment family (filled block or inverted text), so a focused row and a focused composer cannot be confused with a divider.
+- [x] 16.3 Tests: focus style tokens resolve for focused vs unfocused in both zones.
 
 ## 17. Wheel sensitivity is ours to fix
 
