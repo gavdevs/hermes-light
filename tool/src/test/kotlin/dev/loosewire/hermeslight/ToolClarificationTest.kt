@@ -7,8 +7,11 @@ import dev.loosewire.hermeslight.net.Endpoint
 import dev.loosewire.hermeslight.net.TestHttpServer
 import dev.loosewire.hermeslight.net.hermesJson
 import dev.loosewire.hermeslight.net.newHttpClient
+import dev.loosewire.hermeslight.ui.StatusStripUi
 import dev.loosewire.hermeslight.ui.ThreadMessageKind
+import dev.loosewire.hermeslight.ui.ThreadPosition
 import dev.loosewire.hermeslight.ui.common.ThreadReader
+import dev.loosewire.hermeslight.ui.common.threadRestoreTarget
 import dev.loosewire.hermeslight.ui.readerRows
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -100,7 +103,7 @@ class ToolClarificationTest {
             assertNull(block.expandableText)
             assertFalse(rows.readerRows().any { it.body.contains("choices_offered") })
             assertEquals(labels, rows.readerRows().filter { it.decisionOption }.map { it.body })
-            assertNull(rows.blockingDecisionFocusId())
+            assertEquals("clarify:tool:42:0:0", rows.blockingDecisionFocusId())
         }
 
     @Test
@@ -122,11 +125,64 @@ class ToolClarificationTest {
             reader.messages = rows.readerRows()
             var action: String? = null
             reader.onAction = { action = it }
-            assertEquals(1, reader.focusDecision(rows.blockingDecisionFocusId()!!))
+            assertEquals(0, reader.focusDecision(rows.blockingDecisionFocusId()!!))
             assertEquals(labels.first(), reader.focusedMessage()?.body)
             assertNull(action)
             reader.activate()
             assertEquals("clarify:tool:42:0:0", action)
+        }
+
+    @Test
+    fun `opening a prose-ended transcript leads with its earlier unanswered decision`() =
+        runBlocking {
+            // Include the exact undelivered fixture: attention must not require a live action.
+            for (content in listOf(payload(), payload("undelivered"))) {
+                val message = load(content)
+                val prose = message.copy(rowId = 43, role = "assistant", text = "Which should I pick up?", toolClarifications = emptyList())
+                val opened = state(message).copy(messages = listOf(message, prose), positionRow = 43, positionOffset = 80)
+                val thread = opened.threadUi()
+                val rows = thread.messages.readerRows(includeComposerControls = true)
+                val option = thread.messages.blockingDecisionFocusId()!!
+                for (saved in listOf(null, ThreadPosition("43", 80))) {
+                    val target = threadRestoreTarget(rows, saved, option)!!
+                    assertEquals("clarify:tool:42:0", rows[target.index].id)
+                    assertEquals(option, target.id)
+                    assertEquals(0, target.offsetPx)
+                    assertFalse(target.alignBottom)
+                }
+                val reader = ThreadReader(LazyListState(), CoroutineScope(EmptyCoroutineContext), mutableMapOf())
+                reader.messages = rows
+                reader.focusOn("43")
+                var sent = false
+                var navigated = false
+                reader.onAction = { sent = true }
+                reader.onActivate = { navigated = true }
+                assertEquals(0, reader.focusDecision(option))
+                assertEquals(labels.first(), reader.focusedMessage()?.body)
+                assertFalse(sent)
+                assertEquals(StatusStripUi("1 decision", "stored"), opened.statusStripUi())
+                if (content["outcome"] != null) {
+                    reader.activate()
+                    assertFalse(sent)
+                    assertFalse(navigated)
+                }
+            }
+        }
+
+    @Test
+    fun `acknowledged tool answer clears attention and stale decision target`() =
+        runBlocking {
+            val message = load(payload())
+            val answered = state(message, ToolClarifyAnswer(DecisionStatus.SETTLED, labels[0]))
+            val rows = answered.threadUi().messages
+            assertNull(rows.blockingDecisionFocusId())
+            assertNull(answered.statusStripUi())
+            val reader = ThreadReader(LazyListState(), CoroutineScope(EmptyCoroutineContext), mutableMapOf())
+            reader.messages = rows.readerRows()
+            assertNull(reader.focusDecision("clarify:tool:42:0:0"))
+            val sending = state(message, ToolClarifyAnswer(DecisionStatus.SENDING, labels[0]))
+            assertNull(sending.threadUi().messages.blockingDecisionFocusId())
+            assertNull(sending.statusStripUi())
         }
 
     @Test

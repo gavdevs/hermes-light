@@ -69,7 +69,6 @@ fun HomeScreen(
     // click on Home must answer, and the press is still explicit.
     LaunchedEffect(decisionFocusId, reader.restorationCompleted) {
         if (reader.restorationCompleted && decisionFocusId != null) {
-            reader.focusDecision(decisionFocusId)?.let { reader.listState.scrollToItem(it) }
             focus = HomeWheelFocus.Thread
         }
     }

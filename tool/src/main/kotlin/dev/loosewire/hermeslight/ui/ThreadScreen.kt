@@ -68,11 +68,10 @@ fun ThreadScreen(
             initialFocusId = decisionFocusId,
         )
 
-    // Runs after restoration, so a later approval arrival (or a restore that had to scroll first)
-    // still lands on the answer row. Recomposition alone does not move focus again.
+    // The reader owns scrolling; the screen only transfers wheel control to its selection.
     LaunchedEffect(decisionFocusId, reader.restorationCompleted) {
         if (reader.restorationCompleted && decisionFocusId != null) {
-            reader.focusDecision(decisionFocusId)?.let { reader.listState.scrollToItem(it) }
+            // Disabled expired options can receive attention, never activation.
             focus = ThreadWheelFocus.Thread
         }
     }
@@ -143,7 +142,7 @@ fun ThreadScreen(
                     ThreadWheelFocus.Thread -> {
                         val action = reader.focusedMessage()?.action
                         when {
-                            action != null -> reader.activate()
+                            action != null || reader.focusedMessage()?.decisionOption == true -> reader.activate()
                             reader.focusedMessage()?.kind == ThreadMessageKind.Tool ||
                                 reader.focusedMessage()?.kind == ThreadMessageKind.Reasoning -> reader.activate()
                             state.canSendDraft() -> actions.onSubmit(state.composer)

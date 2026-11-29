@@ -47,6 +47,10 @@ use the dashboard's session authority rather than modifying the global default. 
 physical-wheel acceptance remain separate from local build/unit-test evidence; no adb/emulator
 is allowed in this implementation run.
 
+Group 14 follows in **0.3.3 / code 113**: recovered/live decisions lead with their caption in view
+and first option selected, even when later prose is newer. Undelivered tool decisions remain
+disabled but gain attention and a Home `1 decision` strip. Device visual acceptance is still pending.
+
 ## Standing constraints
 
 - Six screens maximum: Home (conditional strip + thread), Menu (status + destinations + recents),

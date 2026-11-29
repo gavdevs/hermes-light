@@ -149,7 +149,7 @@ class ConversationRowsTest {
         val messages = listOf(earlier) + conversation.liveRows()
         val target = messages.blockingDecisionFocusId()!!
         reader.messages = messages.readerRows()
-        assertEquals(2, reader.focusDecision(target))
+        assertEquals(1, reader.focusDecision(target))
         assertEquals("Alpha", reader.focusedMessage()?.body)
         assertNull(action) // Arrival and focus never auto-answer.
         assertTrue(reader.activate())
@@ -177,7 +177,7 @@ class ConversationRowsTest {
         var action: String? = null
         reader.onAction = { action = it }
         val target = messages.blockingDecisionFocusId()!!
-        assertEquals(1, reader.focusDecision(target))
+        assertEquals(0, reader.focusDecision(target))
         assertEquals("Yes", reader.focusedMessage()?.body)
         assertNull(action)
         assertTrue(reader.activate())
@@ -274,7 +274,7 @@ class ConversationRowsTest {
         assertEquals("approval:request:with:colons:once", focusId)
         val blocking = threadRestoreTarget(rows, ThreadPosition("1"), focusId)
         assertEquals(focusId, blocking?.id)
-        assertEquals(rows.indexOfFirst { it.id == focusId }, blocking?.index)
+        assertEquals(rows.indexOfFirst { it.kind == ThreadMessageKind.Approval }, blocking?.index)
 
         val saved = threadRestoreTarget(rows, ThreadPosition("1"))
         assertEquals("1", saved?.id)

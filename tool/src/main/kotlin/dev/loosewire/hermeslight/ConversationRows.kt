@@ -10,13 +10,14 @@ internal fun ApprovalDecision.rowKey(): String = request.requestId ?: request.pr
 internal fun ClarifyDecision.rowKey(): String = request.clarifyId ?: request.promptId ?: "pending"
 
 /**
- * First actionable approval/clarify row. Approvals list Yes before No/Always and clarify lists the
- * offered options in server order, so this is the blocking focus target on screen open.
+ * First actionable approval/clarify row, or the first disabled option of an undelivered result.
+ * Attention never grants permission to answer: disabled options remain inert.
  */
 internal fun List<ThreadMessageUi>.blockingDecisionFocusId(): String? {
     for (message in this) {
         if (message.action.isDecisionAction()) return message.id
         message.actions.firstOrNull { it.action.isDecisionAction() }?.let { return it.id }
+        message.decisionFocusId?.let { return it }
     }
     return null
 }

@@ -139,9 +139,9 @@ Confirmed on the AVD: the clarify block DOES render from the tool-message JSON â
 without scrolling up, the screen showed only the assistant's prose re-ask, which is why it reads as
 "nothing came through".
 
-- [ ] 14.1 When a decision arrives (live event or recovered on open), scroll the thread so the decision block is fully visible and give it focus; never rely on the user finding it.
-- [ ] 14.2 If the block is already above the fold when the thread opens, mark it in the Home strip ("1 decision") and lead with it on open.
-- [ ] 14.3 Test: a thread whose last message is prose and whose decision block sits above scrolls to the block on open.
+- [x] 14.1 When a decision arrives (live event or recovered on open), scroll the thread so the decision block is fully visible and give it focus; never rely on the user finding it.
+- [x] 14.2 If the block is already above the fold when the thread opens, mark it in the Home strip ("1 decision") and lead with it on open.
+- [x] 14.3 Test: a thread whose last message is prose and whose decision block sits above scrolls to the block on open.
 
 ## 15. Focus must come back to the composer (owner: "it won't ever scroll back into the composer")
 

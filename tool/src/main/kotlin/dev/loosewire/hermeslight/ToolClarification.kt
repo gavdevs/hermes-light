@@ -66,6 +66,10 @@ internal fun toolClarifications(content: JsonElement?): List<ToolClarification> 
 
 internal fun ToolClarification.key(rowId: Int): String = "clarify:tool:$rowId:$index"
 
+/** Authoritative terminal results win over an in-flight phone answer. */
+internal fun ToolClarification.effectiveStatus(local: ToolClarifyAnswer?): DecisionStatus =
+    if (status == DecisionStatus.PENDING) local?.status ?: status else status
+
 internal fun ToolClarification.rows(
     rowId: Int,
     timestamp: String?,
@@ -73,8 +77,7 @@ internal fun ToolClarification.rows(
     local: ToolClarifyAnswer?,
 ): ThreadMessageUi {
     val key = key(rowId)
-    // Authoritative terminal results win over an in-flight phone answer.
-    val state = if (status == DecisionStatus.PENDING) local?.status ?: status else status
+    val state = effectiveStatus(local)
     val answer = if (status == DecisionStatus.SETTLED) answer else local?.label
     val detail =
         when (state) {
@@ -89,6 +92,8 @@ internal fun ToolClarification.rows(
         body = question + (detail?.let { "\n$it" } ?: ""),
         timestamp = timestamp,
         origin = "tool: ${toolName ?: "clarify"}",
+        decisionFocusId =
+            if (choices.isNotEmpty() && (state == DecisionStatus.PENDING || state == DecisionStatus.EXPIRED)) "$key:0" else null,
         actions =
             if (state == DecisionStatus.SETTLED) {
                 emptyList()

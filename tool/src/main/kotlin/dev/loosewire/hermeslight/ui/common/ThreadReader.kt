@@ -88,12 +88,11 @@ class ThreadReader internal constructor(
         focusId = id
     }
 
-    /** Arrival changes selection, never activation; stale/settled option ids cannot take focus. */
+    /** Select the first option, but scroll from its question so the block is not clipped above. */
     internal fun focusDecision(id: String): Int? {
-        val index = messages.indexOfFirst { it.id == id && it.action != null }
-        if (index < 0) return null
-        focusId = id
-        return index
+        val target = decisionRestoreTarget(messages, id) ?: return null
+        focusId = target.id
+        return target.index
     }
 
     /**
@@ -274,11 +273,27 @@ private fun sameRow(
  * reading position so the first wheel click answers the oldest decision, not a scrolled-away row.
  */
 internal data class ThreadRestoreTarget(
+    /** Scroll anchor; a decision starts at its caption/question, not its first option. */
     val index: Int,
+    /** Wheel selection, independent of the scroll anchor. */
     val id: String,
     val offsetPx: Int = 0,
     val alignBottom: Boolean = false,
 )
+
+internal fun decisionRestoreTarget(
+    messages: List<ThreadMessageUi>,
+    id: String,
+): ThreadRestoreTarget? {
+    val option = messages.indexOfFirst { it.id == id && it.decisionOption }
+    if (option < 0) return null
+    var header = option - 1
+    while (header >= 0 && messages[header].decisionOption) header--
+    val block = messages.getOrNull(header) ?: return null
+    if (block.kind != ThreadMessageKind.Approval && block.kind != ThreadMessageKind.Clarify) return null
+    if (messages[option].action == null && block.decisionFocusId != id) return null
+    return ThreadRestoreTarget(header, id)
+}
 
 internal fun threadRestoreTarget(
     messages: List<ThreadMessageUi>,
@@ -288,7 +303,7 @@ internal fun threadRestoreTarget(
     if (messages.isEmpty()) return null
     val initial = initialFocusId?.let { id -> messages.indexOfFirst { it.id == id } } ?: -1
     if (initial >= 0) {
-        return ThreadRestoreTarget(initial, messages[initial].id)
+        return decisionRestoreTarget(messages, messages[initial].id) ?: ThreadRestoreTarget(initial, messages[initial].id)
     }
     val index =
         position?.let { saved ->
@@ -327,6 +342,7 @@ fun rememberThreadReader(
     var anchorOffset by remember(sessionId) { mutableStateOf(0) }
     var knownFirstId by remember(sessionId) { mutableStateOf<String?>(null) }
     var atBottom by remember(sessionId) { mutableStateOf(false) }
+    var seenDecisionId by remember(sessionId) { mutableStateOf<String?>(null) }
 
     SideEffect {
         reader.messages = currentMessages.value
@@ -335,12 +351,25 @@ fun rememberThreadReader(
         reader.onAction = currentAction.value
     }
 
-    LaunchedEffect(sessionId, messages.isNotEmpty()) {
-        if (restored || messages.isEmpty()) return@LaunchedEffect
-        restored = true
-        reader.restore(currentPosition.value, currentInitialFocus.value)
-        reader.markRestorationCompleted()
-        restoreSettled = true
+    // Restoration, decision arrival and prepends share one scroll owner. A prepend must never
+    // restore the old prose anchor after a newly recovered decision has taken attention.
+    LaunchedEffect(sessionId, messages, initialFocusId) {
+        if (messages.isEmpty()) return@LaunchedEffect
+        val previousFirst = knownFirstId
+        knownFirstId = messages.first().id
+        val decisionChanged = initialFocusId != seenDecisionId
+        seenDecisionId = initialFocusId
+        if (!restored) {
+            reader.restore(currentPosition.value, currentInitialFocus.value)
+            restored = true
+            reader.markRestorationCompleted()
+            restoreSettled = true
+        } else if (decisionChanged && initialFocusId != null) {
+            reader.focusDecision(initialFocusId)?.let { listState.scrollToItem(it) }
+        } else if (previousFirst != null && messages.first().id != previousFirst) {
+            val index = messages.indexOfFirst { it.id == anchorId }
+            if (index >= 0) listState.scrollToItem(index, anchorOffset)
+        }
     }
 
     // Remember the first visible row before a prepend so the reading anchor can be restored.
@@ -352,20 +381,6 @@ fun rememberThreadReader(
             if (id != null) {
                 anchorId = id
                 anchorOffset = offset
-            }
-        }
-    }
-
-    // Older pages arrive at the front. Re-anchor by message id instead of by shuffled index.
-    LaunchedEffect(messages.firstOrNull()?.id, messages.size) {
-        val first = messages.firstOrNull()?.id
-        val previous = knownFirstId
-        knownFirstId = first
-        if (previous != null && first != previous) {
-            val id = anchorId
-            if (id != null) {
-                val index = messages.indexOfFirst { it.id == id }
-                if (index >= 0) listState.scrollToItem(index, anchorOffset)
             }
         }
     }

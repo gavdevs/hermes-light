@@ -167,6 +167,8 @@ data class ThreadMessageUi(
     val actions: List<ThreadActionUi> = emptyList(),
     /** Choice labels are verbatim text; null actions are genuinely disabled, not navigation. */
     val decisionOption: Boolean = false,
+    /** First unanswered option needing attention, even when an undelivered result disables it. */
+    val decisionFocusId: String? = null,
 )
 
 /** Expand choices only at the reading surface, keeping request identity in application state. */

@@ -46,7 +46,15 @@ internal fun AppState.statusStripUi(): StatusStripUi? {
             }
         }
     }
-    if (approvals == 0 && clarifications == 0 && liveSessions.isEmpty()) return null
+    val localAnswers = conversations[selectedSession]?.toolClarifyAnswers.orEmpty()
+    var decisions = 0
+    for (message in messages) {
+        for (request in message.toolClarifications) {
+            val state = request.effectiveStatus(localAnswers[request.key(message.rowId)])
+            if (request.choices.isNotEmpty() && (state == DecisionStatus.PENDING || state == DecisionStatus.EXPIRED)) decisions++
+        }
+    }
+    if (approvals == 0 && clarifications == 0 && decisions == 0 && liveSessions.isEmpty()) return null
     val summary =
         buildString {
             if (approvals > 0) {
@@ -55,6 +63,10 @@ internal fun AppState.statusStripUi(): StatusStripUi? {
             if (clarifications > 0) {
                 if (isNotEmpty()) append(" · ")
                 append(clarifications).append(if (clarifications == 1) " clarification" else " clarifications")
+            }
+            if (decisions > 0) {
+                if (isNotEmpty()) append(" · ")
+                append(decisions).append(if (decisions == 1) " decision" else " decisions")
             }
             if (liveSessions.isNotEmpty()) {
                 if (isNotEmpty()) append(" · ")
@@ -65,6 +77,7 @@ internal fun AppState.statusStripUi(): StatusStripUi? {
         when {
             approvals > 0 -> approvalSession
             clarifications > 0 -> clarificationSession
+            decisions > 0 -> selectedSession
             else -> liveSessions.first()
         }
     return StatusStripUi(summary, session?.takeUnless { it == GLOBAL_NOTICE })

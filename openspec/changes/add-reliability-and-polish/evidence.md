@@ -496,3 +496,45 @@ same four-gate command above: **BUILD SUCCESSFUL in 2s**. JUnit XML totals: **41
 40 classes; zero failures, errors or skips**. The correction's first run found only import
 ordering, corrected before this final run. Artifact path and no-adb/emulator/visual-acceptance
 limits are unchanged.
+
+## 2026-11-28 — group 14: lead with unanswered decisions (0.3.3 / code 113)
+
+Owner's AVD evidence on 0.3.2 is the baseline: the tool-JSON clarify rows already render, but sit
+above the assistant's final prose and outside the opening viewport. No device reproduction was run.
+
+- Decision attention now includes unanswered, undelivered tool results with disabled choices.
+  They remain disabled; attention never grants response permission or auto-answers.
+- The reader separates the scroll anchor (caption/question) from wheel selection (first option).
+  Opening/recovered decisions outrank the saved prose position. Live decisions use the same target.
+  Restoration, late recovery and prepend anchoring have one scroll owner, so an old prose anchor
+  cannot overwrite the decision jump. Ordinary recomposition does not keep stealing wheel focus.
+- Home counts recovered unanswered tool decisions as `1 decision` (pluralised for multiple),
+  with the selected session as its open target. Existing approval/clarification notices remain.
+  Sending/answered decisions no longer request attention. Expired rows still say answer on desktop.
+- Android-free regression covers pending and exact captured undelivered JSON with later prose,
+  saved/default positions, caption scroll anchor, first-option selection, Home strip destination,
+  inert expired activation, and clearing attention after acknowledgement.
+- Version source: `tool/lighttool.toml`, **dev.loosewire.hermeslight, 0.3.3 / code 113**.
+  No widgets, frame shapes, voice bindings, permissions or dependencies changed.
+
+Local/development lane: owner SDK `../light-sdk`, `main`,
+`e7efa62bd29d001a29a261c4b5f188ebfb12eca3`, origin `gavdevs/light-sdk`; existing SDK edits untouched.
+No official-builder compatibility or signed release is implied.
+
+Verification command:
+
+```sh
+export ANDROID_HOME="$HOME/.local/share/light-tern-toolchain/android-sdk"
+export JAVA_HOME="$HOME/.local/opt/temurin21"
+export PATH="$JAVA_HOME/bin:$PATH"
+./gradlew -Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21" ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug --continue --console=plain
+```
+
+**BUILD SUCCESSFUL in 25s.** All four gates passed after the last code edit. JUnit XML totals:
+**421 tests across 40 classes; zero failures, errors or skips**.
+Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`.
+
+No adb/emulator, installation, live response, publication or push. Actual LP3 visual acceptance
+remains pending: a block fitting the viewport starts at its caption; an oversized block necessarily
+requires wheel paging. Unit state targets are not a claim that every label fits simultaneously.
+Canonical Obsidian vault unavailable (`Home.md` not found); no vault note changed.
