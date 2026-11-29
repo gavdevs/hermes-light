@@ -92,3 +92,29 @@ The supplied dashboard observations report directory reads as HTTP 400 (`Path is
 - Package/version unchanged: `dev.loosewire.hermeslight`, `0.5.0` / `121`. Groups B, C and D remain untouched.
 - No adb, emulator, installation, live-dashboard requests or push. No UI/widget/frame changes; live-device acceptance remains unverified.
 - The configured Obsidian vault `/home/gav/Documents/obsidian-vault` was unavailable; no vault note was changed.
+
+## Group D — phone-created session identity — 2026-11-29
+
+### Supplied evidence and correction
+
+- Owner-observed new-chat banners named HTTP 404 and offered Retry transcript while tool activity and replies arrived. The dashboard held stored sessions `20261129_134429_b48336` and, in the earlier identical case, `20261129_125805_35a115`. These observations were accepted without rerunning a live failing baseline.
+- Creation retains the provisional `session_id`, optional `stored_session_id` hint, selected profile and create-call start time. Before opening, the app resolves the stored descendant. A missing/empty descendant falls back to the newest same-profile session created between that start time and 15 seconds later, without a source filter. Creation time is separate from last activity; a recently active old thread cannot win.
+- Candidate messages must load before the identity is adopted or the thread opens. The verified page seeds the thread without a duplicate initial read. The session roster refreshes after opening.
+- Session REST operations recover HTTP 404 once through descendant/list resolution, then retry the original operation once. Fenced rename/deletion acquire the adopted session's own counters. Final failures name the held/attempted id and direct the owner to Sessions or a new chat. Transcript failures expose an actionable New chat row beside Retry transcript through the existing wheel/touch reader.
+- Verified aliases migrate thread state and event routing. Submit and interrupt use the adopted identity; definite RPC session 404 rejections also receive bounded recovery, while unknown transport outcomes are not replayed. Switch logging is debug-only and contains ids, not prompt/title contents. Profile invalidation prevents stale resolution from adopting into another connection.
+- Group E approval sweeping and group A file-card behavior are unchanged. Package/version remain `dev.loosewire.hermeslight`, `0.5.0` / `121`.
+
+### Regression coverage
+
+- `net.SessionResolverTest`: descendant and stored-id-hint adoption, empty/404 descendant fallback, inclusive 15-second boundaries, old/recently-active and wrong-profile rejection, failed candidate verification, named create failure, stale-page removal, profile-generation invalidation and foreground gating.
+- `net.SessionRecoveryTest`: bounded retries, named final errors, canonical aliases, non-404 failures without retry, profile separation and fenced mutation retargeting.
+- `SessionIdentityTest`: real controller with loopback HTTP/WebSocket fixtures; verified opening/list refresh, fallback adoption, named failure without opening a dead thread, preservation of the old selected thread, New chat activation, exactly one transcript retry, and stored ids in submit/interrupt payloads.
+- Existing gateway, startup, runtime, transcript-refresh and reader-action tests cover the updated contracts. New chat is activated through the production reader model; this is not a composed-screen or device visual test.
+
+### Verification and limits
+
+- Passed after the final code/test edit: `ktlintCheck`, `checkColorLiterals`, unfiltered `:tool:testDebugUnitTest`, and `:tool:assembleDebug` (`BUILD SUCCESSFUL`, 43 seconds). `scripts/check-square-corners.sh`: `check-square-corners: ok`.
+- Initial verification caught four function-signature formatting errors, then three new JUnit methods inferred non-void return types. These were corrected before the successful final gate run.
+- Used `ANDROID_HOME=$HOME/.local/share/light-tern-toolchain/android-sdk`, `JAVA_HOME=$HOME/.local/opt/temurin21`, and `-Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21"`.
+- Local composite SDK remains `../light-sdk`, `main` at `e7efa62bd29d001a29a261c4b5f188ebfb12eca3`; its existing modifications were left untouched. Existing SDK publication/compile-SDK warnings remain. Local debug integration only, not official builder/release compatibility.
+- No adb, emulator, installation, live-dashboard requests or push. LP3 visual and physical-wheel acceptance remain unverified as requested. The configured Obsidian vault `/home/gav/Documents/obsidian-vault` remains unavailable; no vault note was changed.

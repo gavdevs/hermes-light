@@ -1,5 +1,6 @@
 package dev.loosewire.hermeslight
 
+import dev.loosewire.hermeslight.data.MessageWindow
 import dev.loosewire.hermeslight.net.SessionRuntime
 import kotlinx.coroutines.CancellationException
 
@@ -11,6 +12,7 @@ internal class SessionCreation(
     private val create: suspend () -> String,
     private val opened: (String) -> Unit,
     private val submit: (String, String) -> Unit,
+    private val verified: (String) -> MessageWindow? = { null },
 ) {
     suspend fun start() {
         createAndOpen(null, null)
@@ -44,9 +46,10 @@ internal class SessionCreation(
         try {
             val id = create()
             runtime.registerCreated(id)
-            // A fresh session is already a runtime. Do not REST-hydrate/resume it as an old thread.
+            // create() returns only after the stored transcript identity has been verified.
             update { current ->
-                val opened = current.openCreatedSession(id, prompt?.text.orEmpty())
+                val empty = current.openCreatedSession(id, prompt?.text.orEmpty())
+                val opened = verified(id)?.let { empty.reconcileTranscript(it) } ?: empty
                 if (prompt == null) {
                     opened
                 } else {

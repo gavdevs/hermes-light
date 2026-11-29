@@ -15,6 +15,8 @@ internal class ThreadTranscript(
     private val current: () -> Boolean = { true },
     private val resolve: suspend (String) -> String = { it },
     private val onAdopt: (String, String) -> Unit = { _, _ -> },
+    private val canonical: (String) -> String = { it },
+    private val resolvedWindow: (String) -> MessageWindow? = { null },
 ) {
     suspend fun open(
         session: String,
@@ -24,15 +26,18 @@ internal class ThreadTranscript(
         try {
             val revision = state().conversations[session]?.streamRevision ?: 0L
             var window = if (row == null) snapshot(session) else checkedWindow { around(session, row) }
-            if (!current() || state().selectedSession != session) return session
+            target = canonical(session)
+            if (!current() || state().selectedSession != target) return target
             if (window.messages.all { it.displayKind == "missing" }) {
-                val tip = resolve(session)
-                if (!current() || state().selectedSession != session) return session
-                window = checkedWindow { latest(tip) }
-                if (!current() || state().selectedSession != session) return session
-                if (tip != session) {
-                    update { it.adoptThreadSession(session, tip) }
-                    onAdopt(session, tip)
+                val tip = resolve(target)
+                target = canonical(session)
+                if (!current() || state().selectedSession != target) return target
+                window = resolvedWindow(tip) ?: checkedWindow { latest(tip) }
+                target = canonical(session)
+                if (!current() || state().selectedSession != target) return target
+                if (tip != target) {
+                    update { it.adoptThreadSession(target, tip) }
+                    onAdopt(target, tip)
                     target = tip
                 }
             }
@@ -53,6 +58,7 @@ internal class ThreadTranscript(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            target = canonical(session)
             if (current()) {
                 update {
                     if (it.selectedSession == target) {
@@ -80,7 +86,7 @@ internal class ThreadTranscript(
                 ?.maxOrNull() ?: return window
         // A disjoint latest snapshot must not strand the interval between it and loaded history.
         while (window.hasOlder && first.toLong() - boundary > 1) {
-            if (!current() || state().selectedSession != session) return window
+            if (!current() || state().selectedSession != canonical(session)) return window
             val previous = checkedWindow { around(session, first) }
             val rows = previous.messages.distinctBy { it.rowId }.sortedBy { it.rowId }
             check(rows.isNotEmpty() && rows.first().rowId in 1 until first && rows.last().rowId >= first) {
@@ -105,19 +111,21 @@ internal class ThreadTranscript(
         update { it.withSessionError(session, null).copy(threadLoading = true) }
         try {
             val window = checkedWindow { around(session, anchor) }
+            val target = canonical(session)
+            val resolved = if (target == session) window else checkedWindow { latest(target) }
             if (current()) {
-                update { if (it.selectedSession == session) it.withSessionError(session, null).reconcileTranscript(window) else it }
+                update { if (it.selectedSession == target) it.withSessionError(target, null).reconcileTranscript(resolved) else it }
             }
         } finally {
             if (current() && currentCoroutineContext().isActive) {
-                update { if (it.selectedSession == session) it.copy(threadLoading = false) else it }
+                update { if (it.selectedSession == canonical(session)) it.copy(threadLoading = false) else it }
             }
         }
     }
 }
 
 /** A descendant owns a different row-id space; only local conversation state crosses identities. */
-private fun AppState.adoptThreadSession(
+internal fun AppState.adoptThreadSession(
     source: String,
     tip: String,
 ): AppState {

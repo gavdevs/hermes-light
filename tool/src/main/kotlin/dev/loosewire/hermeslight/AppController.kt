@@ -26,6 +26,7 @@ import dev.loosewire.hermeslight.net.GatewayState
 import dev.loosewire.hermeslight.net.ProbeResult
 import dev.loosewire.hermeslight.net.RpcFailureKind
 import dev.loosewire.hermeslight.net.SessionFence
+import dev.loosewire.hermeslight.net.SessionResolver
 import dev.loosewire.hermeslight.net.SessionRuntime
 import dev.loosewire.hermeslight.net.SignInResult
 import dev.loosewire.hermeslight.net.TicketResult
@@ -202,7 +203,25 @@ internal class AppController(
     private var modelFenceEpoch = -1
     private var confirmedSessionModel: ModelOption? = null
     private var confirmedSessionModelSession: String? = null
-    private val api = Api(client, tokenProvider = { profile?.takeIf { it.authMode == AuthMode.TOKEN }?.token })
+    private val resolutionApi = Api(client, tokenProvider = { profile?.takeIf { it.authMode == AuthMode.TOKEN }?.token })
+    private val sessionResolver =
+        SessionResolver(
+            resolutionApi,
+            current = { foreground },
+            onAdopt = { source, tip -> adoptSession(source, tip, invalidateRuntime = true) },
+        )
+    private val api =
+        Api(
+            client,
+            tokenProvider = { profile?.takeIf { it.authMode == AuthMode.TOKEN }?.token },
+            recoverSession = { endpoint, id, selected ->
+                val epoch = connectionEpoch
+                val tip = sessionResolver.resolve(endpoint, id, selected)
+                check(epoch == connectionEpoch && foreground) { "Connection changed while resolving session $id" }
+                tip
+            },
+            canonicalSession = ::storedId,
+        )
 
     suspend fun readFile(path: String): DashboardFile {
         val saved = profile ?: error("Not connected to the dashboard")
@@ -471,6 +490,7 @@ internal class AppController(
         if (persist) {
             sessionAliases.clear()
             sessionProfiles.clear()
+            sessionResolver.clear()
         }
         mutable.update {
             it.copy(
@@ -571,7 +591,7 @@ internal class AppController(
                     SessionRuntime(
                         resolve = { session ->
                             val selected = sessionProfile(session)
-                            val id = api.latestDescendant(endpoint, session, selected)
+                            val id = sessionResolver.resolve(endpoint, session, selected)
                             check(epoch == connectionEpoch) { "Connection changed before the prompt was sent" }
                             sessionProfiles[id] = selected
                             id
@@ -579,24 +599,25 @@ internal class AppController(
                         resumeSession = { tip ->
                             check(epoch == connectionEpoch) { "Connection changed before the session was resumed" }
                             val id =
-                                gateway.resumeSession(
-                                    tip,
-                                    sessionProfile(tip),
-                                    onSnapshot = { snapshot ->
-                                        if (epoch == connectionEpoch) {
-                                            adoptModelSnapshot(storedId(tip), snapshot)
-                                        }
-                                    },
-                                ) { event ->
-                                    check(epoch == connectionEpoch) { "Connection changed while recovering a decision" }
-                                    receive(event, storedId(tip))
+                                retrySession404(tip) { target ->
+                                    gateway.resumeSession(
+                                        target,
+                                        sessionProfile(target),
+                                        onSnapshot = { snapshot ->
+                                            if (epoch == connectionEpoch) {
+                                                adoptModelSnapshot(storedId(target), snapshot)
+                                            }
+                                        },
+                                    ) { event ->
+                                        check(epoch == connectionEpoch) { "Connection changed while recovering a decision" }
+                                        receive(event, storedId(target))
+                                    }
                                 }
-                            check(epoch == connectionEpoch) { "Connection changed while the session was resuming" }
                             id
                         },
                         request = { params ->
                             check(epoch == connectionEpoch) { "Connection changed before the prompt was sent" }
-                            gateway.request("prompt.submit", params)
+                            sessionRequest("prompt.submit", params)
                         },
                     ).also { runtime -> sessionAliases.forEach { (source, tip) -> runtime.adopt(source, tip) } }
                 mutable.update {
@@ -938,10 +959,7 @@ internal class AppController(
                         update = { transform -> mutable.update(transform) },
                         runtime = runtime,
                         create = {
-                            check(epoch == connectionEpoch && foreground) { "Connection changed — session was not created" }
-                            val id = gateway.createSession(title, selectedProfile(saved))
-                            check(epoch == connectionEpoch && foreground) { "Connection changed — session creation outcome unknown" }
-                            id
+                            createVerifiedSession(title, saved, epoch)
                         },
                         opened = { id ->
                             sessionProfiles[id] = selectedProfile(saved)
@@ -950,10 +968,12 @@ internal class AppController(
                             sessionListRevision++
                             updateMenuCounts { it.copy(sessions = it.sessions?.plus(1)) }
                             rememberLastSession(id)
+                            loadSessions(reset = true, clearError = false)
                             if (startup) finishStartup(Route.Thread)
                             onOpened(id)
                         },
                         submit = ::submit,
+                        verified = ::verifiedWindow,
                     )
                 try {
                     if (recoverySession != null && promptId != null) {
@@ -1079,22 +1099,10 @@ internal class AppController(
                 }
             },
             current = { epoch == connectionEpoch && foreground },
-            resolve = { id -> api.latestDescendant(endpoint, id, sessionProfile(id)) },
-            onAdopt = { source, tip ->
-                sessionProfiles[tip] = sessionProfile(source)
-                sessionAliases.replaceAll { _, target -> if (target == source) tip else target }
-                sessionAliases[source] = tip
-                sessionRuntime?.adopt(source, tip)
-                eventRevisions[tip] = maxOf(eventRevisions.remove(source) ?: 0L, eventRevisions[tip] ?: 0L)
-                activityRevisions[tip] = maxOf(activityRevisions.remove(source) ?: 0L, activityRevisions[tip] ?: 0L)
-                if (threadVisible && foreground) activityWatchdog.focus(tip)
-                val prefs = mutable.value.prefs
-                if (prefs.lastSessionId == source) {
-                    rememberLastSession(tip)
-                } else {
-                    persist { it.copy(selectedSessionId = tip) }
-                }
-            },
+            resolve = { id -> sessionResolver.resolve(endpoint, id, sessionProfile(id)) },
+            onAdopt = { source, tip -> adoptSession(source, tip) },
+            canonical = ::storedId,
+            resolvedWindow = ::verifiedWindow,
         )
     }
 
@@ -1350,7 +1358,7 @@ internal class AppController(
                     val fence = modelFenceFor(requestScope, endpoint)
                     if (!modelScopeOwned(requestScope)) return@launch
                     val result =
-                        gateway.request(
+                        sessionRequest(
                             "session.mutate",
                             modelMutationParams(runtimeId, option, fence),
                         ) as? JsonObject
@@ -1427,7 +1435,7 @@ internal class AppController(
                     val runtimeId = runtime.resume(session)
                     if (!modelScopeOwned(pending.scope)) return@launch
                     val result =
-                        gateway.request(
+                        sessionRequest(
                             "session.mutate",
                             modelMutationParams(
                                 runtimeId,
@@ -1689,7 +1697,7 @@ internal class AppController(
         diagnostics.error("dashboard")
         val message = error.message ?: "Dashboard request failed"
         mutable.update {
-            if (session == null) it.copy(operationError = message) else it.withSessionError(session, message)
+            if (session == null) it.copy(operationError = message) else it.withSessionError(storedId(session), message)
         }
     }
 
@@ -1944,10 +1952,12 @@ internal class AppController(
                 },
                 create = { title ->
                     check(epoch == connectionEpoch && foreground) { "Connection changed" }
-                    val id = gateway.createSession(title, selectedProfile(saved))
-                    check(epoch == connectionEpoch && foreground) { "Connection changed" }
+                    val id = createVerifiedSession(title, saved, epoch)
                     runtime.registerCreated(id)
-                    mutable.update { it.openCreatedSession(id) }
+                    mutable.update {
+                        val opened = it.openCreatedSession(id)
+                        verifiedWindow(id)?.let(opened::reconcileTranscript) ?: opened
+                    }
                     id
                 },
                 submit = { session, report ->
@@ -2099,7 +2109,7 @@ internal class AppController(
                 null
             } else {
                 { target ->
-                    val prepared = prepareAttachments(target, text, attachments) { method, params -> gateway.request(method, params) }
+                    val prepared = prepareAttachments(target, text, attachments) { method, params -> sessionRequest(method, params) }
                     updateConversation(session) { current ->
                         current.copy(prompts = current.prompts.map { if (it.id == promptId) it.copy(wireText = prepared) else it })
                     }
@@ -2160,7 +2170,7 @@ internal class AppController(
                             if (params == null) {
                                 false
                             } else {
-                                val result = gateway.request("prompt.cancel", params) as? JsonObject
+                                val result = sessionRequest("prompt.cancel", params) as? JsonObject
                                 val status = (result?.get("status") as? JsonPrimitive)?.content?.lowercase()
                                 val outcome = (result?.get("outcome") as? JsonPrimitive)?.content?.lowercase()
                                 check(epoch == connectionEpoch) { "Dashboard connection changed — reconcile before resending" }
@@ -2200,6 +2210,7 @@ internal class AppController(
         val conversation = mutable.value.conversations[session] ?: Conversation(running = session in mutable.value.liveSessions)
         when {
             action == "retry-transcript" -> openSession(session)
+            action == "new-chat" -> createSession(onOpened = onSessionCreated)
             action == "stop" -> stop(session)
             action.startsWith("new-chat:") ->
                 launchSessionCreation(
@@ -2263,7 +2274,7 @@ internal class AppController(
                 resume = { stored -> runtime.resume(stored) },
                 interrupt = { id ->
                     check(epoch == connectionEpoch) { "Dashboard connection changed before the turn was stopped" }
-                    gateway.request("session.interrupt", buildJsonObject { put("session_id", id) })
+                    sessionRequest("session.interrupt", buildJsonObject { put("session_id", id) })
                 },
                 pollRunning = {
                     check(epoch == connectionEpoch) { "Dashboard connection changed before live state was checked" }
@@ -2293,7 +2304,7 @@ internal class AppController(
         updateConversation(session) { it.cancelQueued(id) }
         scope.launch {
             try {
-                val result = gateway.request("prompt.cancel", params) as? JsonObject
+                val result = sessionRequest("prompt.cancel", params) as? JsonObject
                 val status = (result?.get("status") as? JsonPrimitive)?.content?.lowercase()
                 val outcome = (result?.get("outcome") as? JsonPrimitive)?.content?.lowercase()
                 val cancelled = status in CANCELLED_STATUSES || outcome in CANCELLED_STATUSES
@@ -2320,7 +2331,7 @@ internal class AppController(
         updateConversation(session) { it.markApprovalSending(id, choice) }
         scope.launch {
             try {
-                val result = gateway.request("approval.respond", params) as? JsonObject
+                val result = sessionRequest("approval.respond", params) as? JsonObject
                 val resolved = (result?.get("resolved") as? JsonPrimitive)?.content?.toIntOrNull()
                 val status = (result?.get("status") as? JsonPrimitive)?.content
                 when {
@@ -2363,7 +2374,7 @@ internal class AppController(
                         update = { answer ->
                             updateConversation(session) { it.copy(toolClarifyAnswers = it.toolClarifyAnswers + (key to answer)) }
                         },
-                        send = { gateway.request("clarify.respond", it) },
+                        send = { sessionRequest("clarify.respond", it) },
                     )
                 }
                 return
@@ -2381,7 +2392,7 @@ internal class AppController(
         updateConversation(session) { it.markClarifySending(clarify.request.clarifyId) }
         scope.launch {
             try {
-                for (call in calls) gateway.request(call.method, call.params)
+                for (call in calls) sessionRequest(call.method, call.params)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -2486,6 +2497,87 @@ internal class AppController(
                     }
                 }
             }
+    }
+
+    private fun verifiedWindow(id: String): MessageWindow? =
+        sessionResolver.verifiedMessages(id)?.let { MessageWindow(it.messages, it.hasOlder, it.hasNewer, it.total) }
+
+    private suspend fun createVerifiedSession(
+        title: String?,
+        saved: Profile,
+        epoch: Int,
+    ): String {
+        check(epoch == connectionEpoch && foreground) { "Connection changed — session was not created" }
+        val createdAt = clock()
+        var storedHint: String? = null
+        val provisionalId = gateway.createSession(title, selectedProfile(saved)) { _, stored -> storedHint = stored }
+        check(epoch == connectionEpoch && foreground) { "Connection changed — session creation outcome unknown" }
+        sessionProfiles[provisionalId] = selectedProfile(saved)
+        sessionResolver.register(provisionalId, createdAt, selectedProfile(saved), storedHint)
+        val id = sessionResolver.create(Endpoint.parse(saved.endpoint), provisionalId, selectedProfile(saved))
+        check(epoch == connectionEpoch && foreground) { "Connection changed — session creation outcome unknown" }
+        check(sessionResolver.verifiedMessages(id) != null) {
+            "Session $id not found on the dashboard — reopen from Sessions or create a new chat"
+        }
+        return id
+    }
+
+    private fun adoptSession(
+        source: String,
+        tip: String,
+        invalidateRuntime: Boolean = false,
+    ) {
+        if (source == tip) return
+        sessionProfiles[tip] = sessionProfile(source)
+        if (invalidateRuntime) sessionRuntime?.forgetRuntime(source)
+        sessionAliases.replaceAll { _, target -> if (target == source) tip else target }
+        sessionAliases[source] = tip
+        sessionRuntime?.adopt(source, tip)
+        mutable.update { it.adoptThreadSession(source, tip) }
+        eventRevisions[tip] = maxOf(eventRevisions.remove(source) ?: 0L, eventRevisions[tip] ?: 0L)
+        activityRevisions[tip] = maxOf(activityRevisions.remove(source) ?: 0L, activityRevisions[tip] ?: 0L)
+        if (threadVisible && foreground && mutable.value.selectedSession == tip) activityWatchdog.focus(tip)
+        if (mutable.value.prefs.lastSessionId == source) rememberLastSession(tip)
+    }
+
+    /** A definite session 404 is safe to retry; transport-unknown outcomes are never replayed. */
+    private suspend fun <T> retrySession404(
+        id: String,
+        call: suspend (String) -> T,
+    ): T {
+        val source = storedId(id)
+        try {
+            return call(source)
+        } catch (error: GatewayRpcException) {
+            if (error.kind != RpcFailureKind.REJECTED || error.code != 404) throw error
+        }
+        val saved = profile ?: error("Not connected to the dashboard")
+        val epoch = connectionEpoch
+        val target = sessionResolver.resolve(Endpoint.parse(saved.endpoint), source, sessionProfile(source))
+        check(epoch == connectionEpoch && foreground) { "Connection changed while resolving session $source" }
+        sessionRuntime?.forgetRuntime(source)
+        return try {
+            call(target)
+        } catch (error: GatewayRpcException) {
+            if (error.kind != RpcFailureKind.REJECTED || error.code != 404) throw error
+            throw GatewayRpcException(
+                "Session $target not found on the dashboard (404) — reopen from Sessions or create a new chat",
+                error.kind,
+                error.code,
+                error,
+            )
+        }
+    }
+
+    private suspend fun sessionRequest(
+        method: String,
+        params: JsonObject,
+    ): JsonElement? {
+        val id = (params["session_id"] as? JsonPrimitive)?.content ?: return gateway.request(method, params)
+        return retrySession404(id) { target ->
+            val runtime = runtimeId(target)
+            gateway.request(method, if (runtime == id) params else JsonObject(params + ("session_id" to JsonPrimitive(runtime))))
+        }
     }
 
     private fun runtimeId(session: String): String = sessionRuntime?.runtimeId(session) ?: session

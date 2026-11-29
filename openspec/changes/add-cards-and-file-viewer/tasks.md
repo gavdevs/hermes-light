@@ -33,10 +33,10 @@ Evidence: a chat started from the phone showed `ERROR — Not found on the dashb
 id than the one the session ended up with: the id from `session.create` is provisional and the dashboard
 settles on another (stored) id.
 
-- [ ] D1 After `session.create`, adopt the **stored_session_id** when the result provides one, and refresh the session list so the row and the thread agree.
-- [ ] D2 On a 404 from any session call, resolve `latest-descendant` for the held id, retry once with the result, and only then surface an error naming the id.
-- [ ] D3 If the held id is unknown to the dashboard entirely, list sessions and adopt the newest one whose title matches, instead of showing a dead thread.
-- [ ] D4 Tests: create returns stored id → adopted; 404 → descendant retry; unknown id → list-and-match adoption; no infinite retry.
+- [x] D1 Retain `session.create`'s provisional id and optional stored-id hint. Before opening, resolve `latest-descendant`, fall back on an empty/404 result to the newest session created at/after the create call within 15 seconds, verify its messages, and refresh the session list.
+- [x] D2 On a session HTTP 404, resolve descendant then list-and-match and retry the session call once. A second failure names the attempted id and offers New chat alongside Retry transcript.
+- [x] D3 Unknown provisional ids adopt the newest creation-time/profile match, not a recently active old session; debug-log verified id switches without prompt/title contents.
+- [x] D4 Tests: stored-id hint and descendant adoption; empty/404 descendant list fallback; creation-time boundaries; failed verification and named errors; exactly one retry and no retry loop; resolved ids used for submit and interrupt.
 
 ## E. "Not found on the dashboard" on open — the approval sweep (diagnosed)
 

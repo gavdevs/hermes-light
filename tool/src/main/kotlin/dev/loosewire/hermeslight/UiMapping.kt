@@ -123,7 +123,7 @@ private const val LOAD_ERROR_ROW_ID = "load:error"
 private const val LOAD_RETRY_ROW_ID = "load:retry"
 
 /**
- * A failed load is not an empty session. A failure renders the error and an explicit retry row
+ * A failed load is not an empty session. A failure renders the error, retry and new-chat rows
  * before the live rows, keeping any loaded history above them so a tail-refresh failure still
  * shows its retry without dropping the transcript. A load in flight offers no retry: the reader
  * shows the pending state instead.
@@ -142,6 +142,12 @@ private fun AppState.loadFailureRows(selected: String?): List<ThreadMessageUi> {
             kind = ThreadMessageKind.System,
             body = "Retry transcript",
             action = RETRY_TRANSCRIPT_ACTION,
+        ),
+        ThreadMessageUi(
+            id = "load:new-chat",
+            kind = ThreadMessageKind.System,
+            body = "New chat",
+            action = "new-chat",
         ),
     )
 }

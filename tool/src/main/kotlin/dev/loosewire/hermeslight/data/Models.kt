@@ -78,6 +78,12 @@ data class SessionSummary(
     val messageCount: Int?,
     val status: String?,
     val updatedAtEpochMs: Long?,
+    /**
+     * Real creation time (`created_at`, else the legacy start columns), never the last activity.
+     * Recovery uses this window so an old chat that was active a moment ago cannot be mistaken for
+     * a newly created one.
+     */
+    val createdAtEpochMs: Long? = null,
     val unread: Boolean?,
     val pinned: Boolean,
     val archived: Boolean,

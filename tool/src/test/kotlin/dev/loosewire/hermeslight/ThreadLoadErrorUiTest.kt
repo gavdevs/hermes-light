@@ -71,6 +71,20 @@ class ThreadLoadErrorUiTest {
     }
 
     @Test
+    fun `failed load offers a new chat through the reader action model`() {
+        val rows = AppState(selectedSession = "s", sessionErrors = mapOf("s" to failure)).threadUi().messages.readerRows()
+        val alternative = rows.single { it.action == "new-chat" }
+        val reader = ThreadReader(LazyListState(), CoroutineScope(EmptyCoroutineContext), mutableMapOf())
+        reader.messages = rows
+        var action: String? = null
+        reader.onAction = { action = it }
+        reader.focusOn(alternative.id)
+        assertNull(action)
+        assertTrue(reader.activate())
+        assertEquals("new-chat", action)
+    }
+
+    @Test
     fun `a failed tail refresh keeps loaded history and adds retry after it`() {
         val state =
             AppState(

@@ -451,16 +451,13 @@ class Gateway(
     }
 
     /**
-     * Create a fresh session as the Desktop surface and return the session id the dashboard
-     * minted.
-     *
-     * Only an explicit user action reaches this call; nothing here retries or falls back to
-     * another id. [title] and [profile] are sent only when nonblank. A reply without a nonblank
-     * string `session_id` is a failure.
+     * Create once and return the provisional runtime identity. The caller must verify the stored
+     * transcript identity before opening; [onIdentity] also receives an optional stored-id hint.
      */
     suspend fun createSession(
         title: String? = null,
         profile: String? = null,
+        onIdentity: (provisionalId: String, storedId: String?) -> Unit = { _, _ -> },
     ): String {
         val params =
             buildJsonObject {
@@ -477,6 +474,7 @@ class Gateway(
                 kind = RpcFailureKind.REJECTED,
             )
         }
+        onIdentity(sessionId, (result as? JsonObject)?.get("stored_session_id").asStringOrNull()?.takeIf { it.isNotBlank() })
         return sessionId
     }
 

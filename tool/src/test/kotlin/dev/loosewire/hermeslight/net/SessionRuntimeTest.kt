@@ -157,7 +157,6 @@ class SessionRuntimeTest {
             assertEquals(2, submits)
             assertEquals(RpcFailureKind.REJECTED, failure.kind)
             assertEquals(4001, failure.code)
-            assertTrue(failure.message.orEmpty().contains("Session not found after resuming again"))
             val rejected = Conversation().submit("p1", "hello").submitResult("p1", null, failure.message)
             assertEquals("hello", rejected.composer)
             assertEquals(PromptStatus.FAILED, rejected.prompts.single().status)

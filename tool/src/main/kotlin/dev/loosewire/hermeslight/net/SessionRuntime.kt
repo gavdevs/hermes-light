@@ -32,15 +32,16 @@ internal class SessionRuntime(
 
     private fun canonicalStored(id: String): String = storedIds[id] ?: id
 
-    /**
-     * A freshly created session is already live: its minted id is both the stored identity and
-     * the runtime id. Seeding both maps lets an immediate open or first submit use it as-is,
-     * with no descendant lookup or resume. A later 4001 still invalidates it like any runtime id.
-     */
+    /** Register a verified fresh stored identity as live; never seed a provisional create id. */
     fun registerCreated(id: String) {
         require(id.isNotBlank()) { "created session id must not be blank" }
         currentIds[id] = id
         storedIds[id] = id
+    }
+
+    /** A definite missing-session rejection invalidates the live mapping, not its event aliases. */
+    fun forgetRuntime(id: String) {
+        currentIds.remove(canonicalStored(id))
     }
 
     /**
@@ -110,7 +111,7 @@ internal class SessionRuntime(
                 if (currentIds[canonical] == refreshed) currentIds.remove(canonical)
             }
             throw GatewayRpcException(
-                message = "Session not found after resuming again — reopen from Sessions or create on desktop",
+                message = "Session ${canonicalStored(storedId)} not found after resuming again — reopen from Sessions or create a new chat",
                 kind = RpcFailureKind.REJECTED,
                 code = 4001,
                 cause = error,

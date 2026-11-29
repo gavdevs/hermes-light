@@ -80,6 +80,28 @@ class ApiException(
 ) : Exception(message, cause)
 
 /**
+ * The only session-404 wording the user sees: it names the id the caller held and, when a resolved
+ * tip was tried as well, that tip too. Kind and HTTP code stay those of the dashboard response.
+ */
+internal fun sessionNotFound(
+    attemptedId: String,
+    resolvedId: String? = null,
+    cause: ApiException? = null,
+): ApiException {
+    val tried =
+        resolvedId
+            ?.takeIf { it.isNotBlank() && it != attemptedId }
+            ?.let { " (tried $it)" }
+            .orEmpty()
+    return ApiException(
+        message = "Session $attemptedId$tried was not found on the dashboard — reopen from Sessions or create a new chat",
+        kind = cause?.kind ?: ApiErrorKind.HTTP,
+        httpCode = cause?.httpCode ?: 404,
+        cause = cause,
+    )
+}
+
+/**
  * Dashboard REST for sessions, profiles, menu snapshots and voice transcription.
  *
  * Loopback token mode authenticates REST with `Authorization: Bearer <token>` (the dashboard
@@ -90,6 +112,14 @@ class Api(
     private val client: OkHttpClient = defaultHttpClient(),
     private val json: Json = hermesJson,
     private val tokenProvider: () -> String? = { null },
+    /**
+     * Resolves a session 404 once before the operation gives up. The resolver is expected to
+     * return the id it was given when it cannot prove a better one; a second 404 then becomes the
+     * named session error. Non-404 failures and cancellation are never retried.
+     */
+    private val recoverSession: (suspend (Endpoint, String, String?) -> String)? = null,
+    /** Maps a stale held id to its verified tip before the first request, avoiding a known 404. */
+    private val canonicalSession: ((String) -> String)? = null,
 ) {
     /** Empty speech is a successful empty transcript; malformed text is a wire failure. */
     suspend fun transcribe(
@@ -218,6 +248,14 @@ class Api(
     suspend fun sessionFence(
         endpoint: Endpoint,
         id: String,
+    ): SessionFence =
+        recoveringSession(endpoint, id, null) { target ->
+            sessionFenceRaw(endpoint, target)
+        }
+
+    private suspend fun sessionFenceRaw(
+        endpoint: Endpoint,
+        id: String,
     ): SessionFence {
         val fence = mutationFence(endpoint, id)
         val revision =
@@ -318,6 +356,15 @@ class Api(
         endpoint: Endpoint,
         id: String,
         profile: String? = null,
+    ): SessionDetail =
+        recoveringSession(endpoint, id, profile) { target ->
+            sessionRaw(endpoint, target, profile)
+        }
+
+    private suspend fun sessionRaw(
+        endpoint: Endpoint,
+        id: String,
+        profile: String?,
     ): SessionDetail {
         val body =
             getJson(
@@ -362,6 +409,19 @@ class Api(
         order: String = "latest",
         includeCompacted: Boolean = true,
         profile: String? = null,
+    ): MessagePage =
+        recoveringSession(endpoint, id, profile) { target ->
+            messagesRaw(endpoint, target, limit, offset, order, includeCompacted, profile)
+        }
+
+    private suspend fun messagesRaw(
+        endpoint: Endpoint,
+        id: String,
+        limit: Int,
+        offset: Int,
+        order: String,
+        includeCompacted: Boolean,
+        profile: String?,
     ): MessagePage {
         require(limit in 1..MAX_PAGE_SIZE) { "limit must be between 1 and $MAX_PAGE_SIZE" }
         require(offset >= 0) { "offset must not be negative" }
@@ -411,6 +471,17 @@ class Api(
         rowId: Int,
         limit: Int = DEFAULT_PAGE_SIZE,
         profile: String? = null,
+    ): MessageWindow =
+        recoveringSession(endpoint, id, profile) { target ->
+            messagesAroundRaw(endpoint, target, rowId, limit, profile)
+        }
+
+    private suspend fun messagesAroundRaw(
+        endpoint: Endpoint,
+        id: String,
+        rowId: Int,
+        limit: Int,
+        profile: String?,
     ): MessageWindow {
         require(limit in 1..MAX_PAGE_SIZE) { "limit must be between 1 and $MAX_PAGE_SIZE" }
         if (rowId < 0) {
@@ -459,6 +530,14 @@ class Api(
         endpoint: Endpoint,
         id: String,
         title: String,
+    ) = recoveringSession(endpoint, id, null) { target ->
+        renameSessionRaw(endpoint, target, title)
+    }
+
+    private suspend fun renameSessionRaw(
+        endpoint: Endpoint,
+        id: String,
+        title: String,
     ) {
         sendFencedMutation(endpoint, id) { fence, requestId ->
             val payload =
@@ -480,6 +559,13 @@ class Api(
     suspend fun deleteSession(
         endpoint: Endpoint,
         id: String,
+    ) = recoveringSession(endpoint, id, null) { target ->
+        deleteSessionRaw(endpoint, target)
+    }
+
+    private suspend fun deleteSessionRaw(
+        endpoint: Endpoint,
+        id: String,
     ) {
         sendFencedMutation(endpoint, id) { fence, requestId ->
             Request
@@ -496,6 +582,48 @@ class Api(
                     ),
                 ).header("Accept", "application/json")
                 .delete()
+        }
+    }
+
+    /**
+     * Runs one whole session operation, recovering exactly once from a 404. Internal calls are the
+     * raw variants, so the retry can never nest another recovery. A non-404 failure, a cancellation
+     * or a failure of the recovery itself is surfaced as-is; a retry that still 404s becomes the
+     * named session error for the id the caller held.
+     */
+    private suspend fun <T> recoveringSession(
+        endpoint: Endpoint,
+        id: String,
+        profile: String?,
+        operation: suspend (String) -> T,
+    ): T {
+        val canonical = canonicalSession?.invoke(id)?.takeIf { it.isNotBlank() } ?: id
+        var firstFailure: ApiException? = null
+        try {
+            return operation(canonical)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: ApiException) {
+            if (error.httpCode != 404) throw error
+            firstFailure = error
+        }
+        val recovery = recoverSession ?: throw sessionNotFound(id, cause = firstFailure)
+        val resolved =
+            try {
+                // The resolver sees the id the caller actually held; it applies its own aliases.
+                recovery(endpoint, id, profile)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: ApiException) {
+                if (error.httpCode == 404) canonical else throw error
+            }
+        try {
+            return operation(resolved)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: ApiException) {
+            if (error.httpCode == 404) throw sessionNotFound(id, resolved, error)
+            throw error
         }
     }
 
@@ -631,6 +759,10 @@ class Api(
                     updatedAtEpochMs =
                         item.last_active.asEpochMillisOrNull()
                             ?: item.last_activity_at.asEpochMillisOrNull()
+                            ?: item.session_started.asEpochMillisOrNull()
+                            ?: item.started_at.asEpochMillisOrNull(),
+                    createdAtEpochMs =
+                        item.created_at.asEpochMillisOrNull()
                             ?: item.session_started.asEpochMillisOrNull()
                             ?: item.started_at.asEpochMillisOrNull(),
                     unread = item.unread.asLenientBooleanOrNull(),
@@ -990,6 +1122,7 @@ private data class SessionWire(
     val model: String? = null,
     val message_count: JsonElement? = null,
     val status: String? = null,
+    val created_at: JsonElement? = null,
     val last_active: JsonElement? = null,
     val last_activity_at: JsonElement? = null,
     val session_started: JsonElement? = null,

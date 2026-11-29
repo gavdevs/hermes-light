@@ -45,9 +45,9 @@ class StartupRoutingTest {
             ).use { fixture ->
                 fixture.start()
                 fixture.awaitStartup(Route.Thread)
-                val state = fixture.awaitSelected("created-startup")
+                val state = fixture.awaitSelected("created-startup-tip")
                 assertEquals(1, fixture.creates.get())
-                assertEquals("created-startup", state.selectedSession)
+                assertEquals("created-startup-tip", state.selectedSession)
                 assertNull(state.connectionProfile)
                 fixture.consumeStartup()
             }
@@ -95,7 +95,7 @@ class StartupRoutingTest {
             ).use { fixture ->
                 fixture.start()
                 fixture.awaitStartup(Route.Thread)
-                val state = fixture.awaitSelected("created-startup")
+                val state = fixture.awaitSelected("created-startup-tip")
                 assertEquals(1, fixture.creates.get())
                 assertEquals("chef", state.connectionProfile)
                 fixture.consumeStartup()
@@ -265,7 +265,7 @@ class StartupRoutingTest {
                 fixture.start()
                 fixture.awaitStartup(Route.Thread)
                 fixture.consumeStartup()
-                fixture.awaitSelected("created-startup")
+                fixture.awaitSelected("created-startup-tip")
                 assertEquals(1, fixture.creates.get())
 
                 fixture.call { pause() }

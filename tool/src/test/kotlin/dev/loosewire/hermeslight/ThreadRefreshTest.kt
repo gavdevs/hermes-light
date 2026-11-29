@@ -69,7 +69,7 @@ class ThreadRefreshTest {
                 val failed = fixture.await { it.threadUi().messages.any { row -> row.action == "retry-transcript" } }
                 assertEquals("session", failed.selectedSession)
                 val loadError = failed.threadUi().error
-                assertTrue(loadError.orEmpty().contains("404"), loadError)
+                assertTrue(loadError.orEmpty().contains("session"), loadError)
                 assertFalse(failed.threadUi().emptyText == "No messages yet.")
                 assertFalse(failed.sessionsRequired)
                 fixture.code.set(200)

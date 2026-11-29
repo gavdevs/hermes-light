@@ -383,8 +383,13 @@ class GatewayTransportTest {
                     gateway.connect(connection(server))
                     listener.awaitConnected()
 
-                    val sessionId = withTimeout(TEST_TIMEOUT) { gateway.createSession("New chat", "work") }
+                    var identity: Pair<String, String?>? = null
+                    val sessionId =
+                        withTimeout(TEST_TIMEOUT) {
+                            gateway.createSession("New chat", "work") { provisional, stored -> identity = provisional to stored }
+                        }
                     assertEquals("created-9", sessionId)
+                    assertEquals("created-9" to "stored-9", identity)
 
                     val frame = params(commands.poll(2, TimeUnit.SECONDS) ?: error("no create command"))
                     assertEquals("session.create", frame.getValue("method").jsonPrimitive.content)
