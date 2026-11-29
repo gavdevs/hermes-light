@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,7 +59,6 @@ data class MenuActions(
 )
 
 private const val DESTINATION_ROWS = 5
-private const val RECENT_LIMIT = 3
 
 private enum class MenuExpansion { Cron, About }
 
@@ -77,19 +75,16 @@ fun MenuScreen(
 ) {
     val colors = LightThemeTokens.colors
     val listState = rememberLazyListState()
-    val recents = remember(state.recentSessions) { state.recentSessions.take(RECENT_LIMIT) }
-    val lastRow = DESTINATION_ROWS - 1 + recents.size
+    // No recent-session list here: Back returns to Home and History is one action away, so the menu
+    // stays a set of destinations only (owner direction).
+    val lastRow = DESTINATION_ROWS - 1
     var focusRow by remember { mutableIntStateOf(0) }
     var expansion by remember { mutableStateOf<MenuExpansion?>(null) }
 
-    // A shrinking recent snapshot must not leave focus parked on a row that no longer exists.
     LaunchedEffect(lastRow) { focusRow = focusRow.coerceIn(0, lastRow) }
 
-    // Destination items are 0..4; the section label occupies the next item before the recents.
-    fun itemIndex(row: Int): Int = if (row < DESTINATION_ROWS) row else row + 1
-
-    LaunchedEffect(focusRow, expansion, recents.size) {
-        listState.animateScrollToItem(itemIndex(focusRow))
+    LaunchedEffect(focusRow, expansion) {
+        listState.animateScrollToItem(focusRow)
     }
 
     val sessionsText = countText(state.sessionCount, "session")
@@ -112,7 +107,7 @@ fun MenuScreen(
                 focusRow == 2 -> expansion = expansion.toggle(MenuExpansion.Cron)
                 focusRow == 3 -> actions.onSettings()
                 focusRow == 4 -> expansion = expansion.toggle(MenuExpansion.About)
-                else -> recents.getOrNull(focusRow - DESTINATION_ROWS)?.let { actions.onOpenSession(it.id) }
+                else -> Unit
             }
         },
         onBack = actions.onBack,
@@ -223,43 +218,6 @@ fun MenuScreen(
                                     "the desktop dashboard remains the control room.",
                             )
                         }
-                    }
-                }
-                item(key = "menu-recents-label") { SectionLabel("Recent sessions") }
-                itemsIndexed(
-                    items = recents,
-                    key = { _, session -> "menu-recent-${session.id}" },
-                ) { index, session ->
-                    val row = DESTINATION_ROWS + index
-                    FocusRow(
-                        focused = focusRow == row,
-                        onClick = { actions.onOpenSession(session.id) },
-                    ) {
-                        LightText(
-                            text = session.title.ifBlank { "Untitled session" },
-                            variant = LightTextVariant.Copy,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        val detail =
-                            buildString {
-                                append(session.source.uppercase())
-                                append(" · ")
-                                append(session.age)
-                                if (session.live) append(" · ● live")
-                                session.detail?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
-                            }
-                        LightText(
-                            text = detail,
-                            variant = LightTextVariant.Superfine,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                if (recents.isEmpty()) {
-                    item(key = "menu-recents-empty") {
-                        HintLine("Recent sessions appear here once the gateway has messages.")
                     }
                 }
             }
