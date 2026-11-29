@@ -37,3 +37,18 @@ settles on another (stored) id.
 - [ ] D2 On a 404 from any session call, resolve `latest-descendant` for the held id, retry once with the result, and only then surface an error naming the id.
 - [ ] D3 If the held id is unknown to the dashboard entirely, list sessions and adopt the newest one whose title matches, instead of showing a dead thread.
 - [ ] D4 Tests: create returns stored id → adopted; 404 → descendant retry; unknown id → list-and-match adoption; no infinite retry.
+
+## E. "Not found on the dashboard" on open — the approval sweep (diagnosed)
+
+Evidence from logcat on 0.3.2-era flow and re-confirmed today:
+`rpc approval.pending failed: code=4001 … session not found`, repeatedly, while the thread itself loads
+fine. In `AppController` the approval sweep calls `approval.pending` for **every** session in
+`desktopNotices + conversations + active + selected`, using `runtimeId(session)`; any session the gateway
+does not know answers 4001 and the catch calls `operationFailure(error, session)`, which paints the
+banner. Killing the app clears the conversation cache, so fewer stale ids are swept — hence "restart
+fixes it".
+
+- [ ] E1 A 4001/`session not found` from `approval.pending` is NOT a user-facing error: treat it as "no pending approval" for that session, clear the flag, and continue silently (log at debug only).
+- [ ] E2 Sweep only plausible candidates: sessions in the gateway's active list (active + idle runtime) plus the currently open thread. Do not sweep the entire cached conversation history.
+- [ ] E3 Cap a sweep at 10 sessions per pass and skip ids already answered 4001 during this connection.
+- [ ] E4 Tests: 4001 produces no banner and no repeat call in the same connection; only active+selected sessions are swept; cap respected.
