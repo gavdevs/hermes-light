@@ -14,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -319,11 +318,10 @@ private fun DrawScope.drawComposerGlyph(
             }
         }
         ComposerGlyph.Stop -> {
-            drawRoundRect(
+            drawRect(
                 color = color,
                 topLeft = Offset(width * 0.22f, height * 0.22f),
                 size = Size(width * 0.56f, height * 0.56f),
-                cornerRadius = CornerRadius(2.dp.toPx()),
             )
         }
     }
