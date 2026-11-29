@@ -42,3 +42,28 @@ The supplied dashboard observations report directory reads as HTTP 400 (`Path is
 - The requested unfiltered unit-test gate was also run. It reported an unrelated `ThreadRefreshTest` failure during fixture shutdown (`TestHttpServer.kt:133`, `Missing request target`), plus a new JUnit method returning a non-void result. The JUnit method was corrected and all group A tests then passed. The unrelated refresh fixture was not changed or rerun to hide that failure; the full-suite gate is not claimed green.
 - Commands used `ANDROID_HOME=$HOME/.local/share/light-tern-toolchain/android-sdk`, `JAVA_HOME=$HOME/.local/opt/temurin21`, and `-Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21"`.
 - Existing SDK publication/compile-SDK warnings remain. No release build, emulator or hardware acceptance was performed.
+
+## Group A regression fix — 2026-11-29
+
+### Failure evidence and correction
+
+- The existing `ThreadRefreshTest` XML records `IllegalArgumentException: Missing request target` in `TestRequest.read`, before the route handler runs. This corrects the earlier “unrelated refresh fixture” classification above: the fixture needed hardening. No failing baseline was rerun.
+- Card metadata remains derived only from tool JSON (`resolved_path` / `bytes_written` or `path` / `size`). Rendering, selecting focus and refreshing the transcript do not request file contents.
+- Home and Thread now supply the explicitly opened file path to an open-scoped read state. A closed viewer supplies no path and performs no read. Each open performs one `api/files/read` request; transcript recomposition, callback replacement and viewport measurement do not restart it. Closing cancels the effect; reopening performs a fresh read.
+- Image decoding uses the already-loaded contents and can respond to viewport changes without another HTTP request. Viewer chrome remains SDK widgets and existing square frames.
+- Unhandled fixture routes return HTTP 404 with `{"error":"Not found"}`. A client disconnecting before its request is EOF, not a handler assertion failure. Shutdown waits for fixture workers so their failures are not missed; genuine handler assertions remain failures.
+
+### Regression tests
+
+- `ThreadRefreshTest`: both file-card JSON shapes retain filename, extension and size through initial rendering and a thread-focus refresh, with zero file-read requests.
+- `FileViewerReadTest`: actual reader activation and the production Compose read state perform exactly one HTTP read per open, retain decoded whitespace, do not reread during transcript recomposition, and read again only after closing/reopening.
+- `net.TestHttpServerTest`: an unknown route returns 404 with a body and a subsequent known route still works; an empty disconnected socket does not poison shutdown.
+
+### Verification and limits
+
+- Passed after the final code/test edit: `ktlintCheck`, `checkColorLiterals`, unfiltered `:tool:testDebugUnitTest` (including the originally failing `ThreadRefreshTest`), and `:tool:assembleDebug` (`BUILD SUCCESSFUL`, 45 seconds).
+- `scripts/check-square-corners.sh`: `check-square-corners: ok`.
+- Used the Android SDK, JVM 21 and explicit JDK 17 / JVM 21 installation paths requested for this fix, with the existing local composite `../light-sdk`. Local debug integration only; no official release/builder compatibility claim.
+- Package and version remain `dev.loosewire.hermeslight`, `0.5.0` / `121`; groups B and C are unchanged.
+- No adb, emulator, installation, live-dashboard requests or push. No new controls or frame geometry; LP3 visual/hardware acceptance remains unverified as requested. The configured Obsidian vault remains unavailable; no vault note was changed.
+- Automated rendering coverage is limited to REST refresh, thread/card UI-model mapping, reader activation and the production Compose file-read state. It does not compose the actual `ThreadScreen` / `FileCard` UI nodes; a future prefetch introduced directly in those rendering bodies would require additional UI-level coverage. The existing JVM harness is Android-free; no emulator/UI-node verification is claimed.

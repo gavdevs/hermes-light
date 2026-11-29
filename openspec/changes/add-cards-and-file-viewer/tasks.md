@@ -10,6 +10,7 @@ ktlint, colour guard, `scripts/check-square-corners.sh`, unit tests, assembleDeb
 - [x] A1.3 Full-screen viewer: `X` top-left closes and returns focus to the card; title = filename; body = text from `GET api/files/read?path=…` (decode `data_url`), monospace, wheel-scrollable, preserving leading whitespace; images render inline; anything else shows `binary · <mime> · <size>` and its path.
 - [x] A1.4 Failure is named: a 404/unreadable file shows `cannot read this file` inside the viewer, with the path, and the card stays usable.
 - [x] A1.5 Tests: card detection (write/read shapes, non-file JSON ignored), size formatting, text decode, failure state, viewer close restores focus.
+- [x] A1.6 Regression: cards/refreshes perform zero file reads; each viewer open reads once regardless of recomposition or layout changes; unhandled fixture routes return 404 with a body; disconnected clients do not poison the fixture.
 
 ## B. Question card shapes
 

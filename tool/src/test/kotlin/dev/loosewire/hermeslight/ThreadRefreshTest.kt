@@ -8,6 +8,9 @@ import dev.loosewire.hermeslight.data.SecretCipher
 import dev.loosewire.hermeslight.data.StartupMode
 import dev.loosewire.hermeslight.net.TestHttpServer
 import dev.loosewire.hermeslight.net.newHttpClient
+import dev.loosewire.hermeslight.ui.FileResult
+import dev.loosewire.hermeslight.ui.formatFileSize
+import dev.loosewire.hermeslight.ui.readerRows
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
@@ -76,15 +79,56 @@ class ThreadRefreshTest {
             }
         }
 
+    @Test
+    fun `rendering and refreshing file cards never reads file contents`() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.latest.set(FILE_CARDS)
+                fixture.call { resume() }
+                val initial = fixture.awaitRows(1, 2, 3)
+
+                fun assertCards(state: AppState) {
+                    val cards =
+                        state
+                            .threadUi()
+                            .messages
+                            .readerRows()
+                            .mapNotNull { it.file }
+                    assertEquals(
+                        listOf(FileResult("/tmp/SOUL.md", 8213), FileResult("/tmp/photo.png", 1024)),
+                        cards,
+                    )
+                    assertEquals(listOf("SOUL.md", "photo.png"), cards.map { it.name })
+                    assertEquals(listOf("md", "png"), cards.map { it.extension })
+                    assertEquals(listOf("8.0 KB", "1.0 KB"), cards.map { formatFileSize(it.size) })
+                    assertEquals(0, fixture.fileReads.get())
+                }
+
+                assertCards(initial)
+                fixture.call { threadShown() }
+                fixture.call { threadHidden() }
+                fixture.latest.set(FILE_CARDS.replace("latest initial", "latest refreshed"))
+                fixture.call { threadShown() }
+                val refreshed = fixture.await { it.messages.lastOrNull()?.text == "latest refreshed" }
+                assertCards(refreshed)
+            }
+        }
+
     private class Fixture : AutoCloseable {
         val latest = AtomicReference(INITIAL)
         val code = AtomicInteger(200)
+        val fileReads = AtomicInteger()
         private val server =
             TestHttpServer { request ->
                 when (request.requestURI.path) {
                     "/api/sessions/session/messages" -> request.respondJson(code.get(), latest.get())
+                    "/api/files/read" -> {
+                        fileReads.incrementAndGet()
+                        request.respondJson(404, """{"error":"File not found"}""")
+                    }
                     // Keep the gateway unavailable: REST refresh must not depend on socket success.
-                    else -> request.respondJson(503, "{}")
+                    "/ws" -> request.respondJson(503, "{}")
+                    else -> request.respondJson(404, """{"error":"Not found"}""")
                 }
             }
         private val dispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
@@ -156,4 +200,14 @@ private const val TAIL = """
       {"id":3,"role":"assistant","content":"corrected"},
       {"id":4,"role":"assistant","content":"latest"}
     ],"has_older":true,"has_newer":false}
+"""
+
+private const val FILE_CARDS = """
+    {"messages":[
+      {"id":1,"role":"tool","name":"write_file",
+       "content":"{\"resolved_path\":\"/tmp/SOUL.md\",\"bytes_written\":8213}"},
+      {"id":2,"role":"tool","name":"read_file",
+       "content":"{\"path\":\"/tmp/photo.png\",\"size\":1024}"},
+      {"id":3,"role":"assistant","content":"latest initial"}
+    ],"has_older":false,"has_newer":false}
 """

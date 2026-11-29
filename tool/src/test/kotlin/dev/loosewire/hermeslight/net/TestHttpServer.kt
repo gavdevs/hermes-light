@@ -5,6 +5,7 @@
  */
 package dev.loosewire.hermeslight.net
 
+import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
@@ -15,6 +16,7 @@ import java.net.URI
 import java.util.Collections
 import java.util.TreeMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /** Loopback HTTP fixture using only APIs on Android's JVM-test compile classpath. */
@@ -43,7 +45,9 @@ internal class TestHttpServer(
                     try {
                         socket.use {
                             it.soTimeout = 2_000
-                            handler(TestRequest.read(it))
+                            val request = TestRequest.read(it)
+                            handler(request)
+                            if (!request.responded) request.respondJson(404, """{"error":"Not found"}""")
                         }
                     } catch (_: IOException) {
                         // A canceled client/watchdog closes its socket before a response.
@@ -66,6 +70,7 @@ internal class TestHttpServer(
         server.close()
         synchronized(sockets) { sockets.forEach { it.close() } }
         workers.shutdownNow()
+        workers.awaitTermination(2, TimeUnit.SECONDS)
         failure.get()?.let { throw AssertionError("Test dashboard handler failed", it) }
     }
 }
@@ -90,6 +95,9 @@ internal class TestRequest private constructor(
     private val body: String,
     private val socket: Socket,
 ) {
+    var responded: Boolean = false
+        private set
+
     fun bodyText(): String = body
 
     fun respondJson(
@@ -111,6 +119,7 @@ internal class TestRequest private constructor(
         contentType: String,
         headers: Map<String, String>,
     ) {
+        responded = true
         val bytes = body.encodeToByteArray()
         val response =
             buildString {
@@ -129,11 +138,11 @@ internal class TestRequest private constructor(
     companion object {
         fun read(socket: Socket): TestRequest {
             val input = socket.getInputStream().buffered()
-            val first = readLine(input).split(' ')
+            val first = (readLine(input) ?: throw EOFException("Client disconnected before request")).split(' ')
             require(first.size >= 2) { "Missing request target" }
             val headers = TestHeaders()
             while (true) {
-                val line = readLine(input)
+                val line = readLine(input) ?: throw EOFException("Truncated request headers")
                 if (line.isEmpty()) break
                 val split = line.indexOf(':')
                 require(split > 0) { "Malformed request header" }
@@ -141,15 +150,19 @@ internal class TestRequest private constructor(
             }
             val size = headers.getFirst("Content-Length")?.toInt() ?: 0
             val bytes = input.readNBytes(size)
-            require(bytes.size == size) { "Truncated request body" }
+            if (bytes.size != size) throw EOFException("Truncated request body")
             return TestRequest(first[0], URI(first[1]), headers, bytes.decodeToString(), socket)
         }
 
-        private fun readLine(input: InputStream): String {
+        private fun readLine(input: InputStream): String? {
             val result = StringBuilder()
             while (true) {
                 val byte = input.read()
-                if (byte < 0 || byte == '\n'.code) return result.toString().trimEnd('\r')
+                if (byte < 0) {
+                    if (result.isEmpty()) return null
+                    throw EOFException("Truncated HTTP line")
+                }
+                if (byte == '\n'.code) return result.toString().trimEnd('\r')
                 result.append(byte.toChar())
             }
         }

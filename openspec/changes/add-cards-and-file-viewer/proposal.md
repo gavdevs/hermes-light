@@ -10,9 +10,10 @@ Three kinds of content arrive in a thread that the phone currently flattens into
 ## What Changes
 
 - **File card.** A tool result carrying `resolved_path` + `bytes_written` (or `read_file`'s path/size)
-  renders as a card: name, extension, size, and `open`. Opening shows a full-screen viewer: contents
-  from `GET api/files/read?path=…` (`{name, path, size, mime_type, data_url}`), monospace and
-  wheel-scrollable for text, an image for image types, and an `X` to close. Binary that cannot render
+  renders as a card: name, extension, size, and `open`, using only the tool JSON. Rendering or
+  refreshing cards never reads file contents. Opening the viewer makes exactly one
+  `GET api/files/read?path=…` request per open (`{name, path, size, mime_type, data_url}`).
+  The viewer shows text monospace and wheel-scrollable, images inline, and an `X` to close. Binary that cannot render
   shows name, type and size with its path.
 - **Question card.** All `clarify` shapes: one or many questions (`qid`), `choices_offered` (labels
   verbatim), `multi_select`, the `(Recommended)` marker preserved, and a typed answer when a question

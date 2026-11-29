@@ -31,10 +31,8 @@ import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
-import dev.loosewire.hermeslight.net.DashboardFile
 import dev.loosewire.hermeslight.net.FileContents
 import dev.loosewire.hermeslight.net.FileReadState
-import dev.loosewire.hermeslight.net.loadFile
 import dev.loosewire.hermeslight.ui.common.RuleLine
 import dev.loosewire.hermeslight.ui.common.WheelScroll
 import kotlinx.coroutines.Dispatchers
@@ -45,27 +43,20 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun FileViewerScreen(
     file: FileResult,
-    readFile: suspend (String) -> DashboardFile,
+    state: FileReadState,
     onClose: () -> Unit,
 ) {
-    var state by remember(file.path) { mutableStateOf<FileReadState>(FileReadState.Loading) }
-    var image by remember(file.path) { mutableStateOf<ImageBitmap?>(null) }
     var viewportWidth by remember { mutableIntStateOf(0) }
+    var image by remember(state, viewportWidth) { mutableStateOf<ImageBitmap?>(null) }
+    var imageFailed by remember(state, viewportWidth) { mutableStateOf(false) }
     var viewportHeight by remember { mutableIntStateOf(1) }
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(file.path, viewportWidth) {
-        if (viewportWidth == 0) return@LaunchedEffect
-        state = FileReadState.Loading
-        val loaded = withContext(Dispatchers.Default) { loadFile(file.path, readFile) }
-        if (loaded is FileReadState.Ready && loaded.contents is FileContents.Image) {
-            image =
-                withContext(Dispatchers.Default) {
-                    decodeFileImage(loaded.contents.bytes, viewportWidth)
-                }
-            state = if (image == null) FileReadState.Failed(file.path) else loaded
-        } else {
-            state = loaded
+    LaunchedEffect(state, viewportWidth) {
+        val contents = (state as? FileReadState.Ready)?.contents as? FileContents.Image
+        if (contents != null && viewportWidth > 0) {
+            image = withContext(Dispatchers.Default) { decodeFileImage(contents.bytes, viewportWidth) }
+            imageFailed = image == null
         }
     }
     WheelScroll(
@@ -92,7 +83,7 @@ internal fun FileViewerScreen(
                         }.verticalScroll(scroll)
                         .padding(0.5f.gridUnitsAsDp()),
             ) {
-                when (val current = state) {
+                when (val current = if (imageFailed) FileReadState.Failed(file.path) else state) {
                     FileReadState.Loading -> LightText("loading…", LightTextVariant.Detail)
                     is FileReadState.Failed -> {
                         LightText("cannot read this file", LightTextVariant.Detail)

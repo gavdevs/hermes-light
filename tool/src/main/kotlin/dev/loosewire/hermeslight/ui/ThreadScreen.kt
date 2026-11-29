@@ -90,8 +90,10 @@ internal fun ThreadScreen(
     // A stop target that no longer exists never keeps focus: fall back to Send immediately.
     val wheelFocus = if (focus == ThreadWheelFocus.Stop && !state.running) ThreadWheelFocus.Send else focus
 
-    reader.openFile?.file?.let { file ->
-        FileViewerScreen(file, actions.readFile) {
+    val openFile = reader.openFile?.file
+    val fileState by rememberFileReadState(openFile?.path, actions.readFile)
+    openFile?.let { file ->
+        FileViewerScreen(file, fileState) {
             reader.closeFile()
             focus = ThreadWheelFocus.Thread
         }

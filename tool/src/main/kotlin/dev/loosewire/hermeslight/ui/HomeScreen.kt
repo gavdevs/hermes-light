@@ -88,8 +88,10 @@ internal fun HomeScreen(
         if (thread.canSendDraft()) actions.threadActions.onSubmit(thread.composer)
     }
 
-    reader.openFile?.file?.let { file ->
-        FileViewerScreen(file, actions.threadActions.readFile) {
+    val openFile = reader.openFile?.file
+    val fileState by rememberFileReadState(openFile?.path, actions.threadActions.readFile)
+    openFile?.let { file ->
+        FileViewerScreen(file, fileState) {
             reader.closeFile()
             focus = HomeWheelFocus.Thread
         }
