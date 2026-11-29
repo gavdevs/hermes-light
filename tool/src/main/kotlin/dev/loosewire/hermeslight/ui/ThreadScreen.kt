@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.gridUnitsAsDp
+import dev.loosewire.hermeslight.RETRY_TRANSCRIPT_ACTION
 import dev.loosewire.hermeslight.blockingDecisionFocusId
 import dev.loosewire.hermeslight.hw.WheelTurnSensitivity
 import dev.loosewire.hermeslight.ui.common.HintLine
@@ -181,10 +182,12 @@ internal fun ThreadScreen(
             } else {
                 state.voiceFeedback?.let { HintLine(it) }
 
+                // The failed-load transcript carries its own error and retry rows.
+                val loadFailureShown = state.messages.any { it.action == RETRY_TRANSCRIPT_ACTION }
                 when {
                     state.loading && state.messages.isEmpty() -> HintLine("loading transcript…")
                     state.loadingOlder -> HintLine("loading older…")
-                    error != null -> HintLine(error)
+                    error != null && !loadFailureShown -> HintLine(error)
                 }
                 if (state.loadingOlder && error != null) {
                     HintLine("older load failed — turn at the top to retry")

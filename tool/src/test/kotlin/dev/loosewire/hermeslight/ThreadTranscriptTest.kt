@@ -2,6 +2,8 @@ package dev.loosewire.hermeslight
 
 import dev.loosewire.hermeslight.data.MessageWindow
 import dev.loosewire.hermeslight.data.TranscriptMessage
+import dev.loosewire.hermeslight.net.ApiErrorKind
+import dev.loosewire.hermeslight.net.ApiException
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -228,6 +230,106 @@ class ThreadTranscriptTest {
         assertEquals("Not found on the dashboard (HTTP 404)", created.copy(selectedSession = "stale").threadUi().error)
     }
 
+    @Test
+    fun `empty stored window resolves and adopts descendant with its local draft`() =
+        runBlocking {
+            val fixture = Fixture(window())
+            fixture.state =
+                fixture.state.copy(
+                    conversations = mapOf("session" to Conversation(composer = "keep this draft")),
+                    positionRow = 99,
+                    positionOffset = 20,
+                )
+            fixture.tip = "tip"
+            fixture.onResolve = { fixture.latest = window(10, 11) }
+
+            assertEquals("tip", fixture.reader.open("session", 99))
+            assertEquals(listOf("session"), fixture.resolutions)
+            assertEquals(listOf("tip"), fixture.latestSessions)
+            assertEquals("tip", fixture.state.selectedSession)
+            assertEquals(listOf(10, 11), fixture.state.messages.map { it.rowId })
+            assertEquals("keep this draft", fixture.state.conversations["tip"]?.composer)
+            assertFalse("session" in fixture.state.conversations)
+            assertNull(fixture.state.positionRow)
+            assertEquals(0, fixture.state.positionOffset)
+            assertEquals(listOf("session" to "tip"), fixture.adoptions)
+        }
+
+    @Test
+    fun `empty latest fetch refetches the resolved tip exactly once`() =
+        runBlocking {
+            val fixture = Fixture(window())
+            fixture.tip = "tip"
+            fixture.onResolve = { fixture.latest = window(7, 8) }
+            fixture.reader.open("session", null)
+            assertEquals(listOf("session", "tip"), fixture.latestSessions)
+            assertEquals(listOf(7, 8), fixture.state.messages.map { it.rowId })
+            assertEquals("tip", fixture.state.selectedSession)
+        }
+
+    @Test
+    fun `all missing rows resolve the descendant but synthetic real rows do not`() =
+        runBlocking {
+            val fixture = Fixture(window(1, 2).copy(messages = listOf(message(1).copy(displayKind = "missing"))))
+            fixture.tip = "tip"
+            fixture.onResolve = { fixture.latest = window(-1, -2) }
+            fixture.reader.open("session", null)
+            assertEquals("tip", fixture.state.selectedSession)
+            assertEquals(listOf(-1, -2), fixture.state.messages.map { it.rowId })
+            assertEquals(listOf("session"), fixture.resolutions)
+        }
+
+    @Test
+    fun `truly empty current tip terminates without recursively resolving`() =
+        runBlocking {
+            val fixture = Fixture(window())
+            fixture.reader.open("session", null)
+            assertEquals(listOf("session"), fixture.resolutions)
+            assertEquals(listOf("session", "session"), fixture.latestSessions)
+            assertTrue(fixture.state.messages.isEmpty())
+            assertNull(fixture.state.threadUi().error)
+            assertEquals("No messages yet.", fixture.state.threadUi().emptyText)
+        }
+
+    @Test
+    fun `failed load keeps the selected session and explicit retry rather than empty state`() =
+        runBlocking {
+            val fixture = Fixture(window())
+            fixture.failure = ApiException("Not found on the dashboard (HTTP 404)", ApiErrorKind.HTTP, 404)
+            assertFailsWith<ApiException> { fixture.reader.open("session", null) }
+            val ui = fixture.state.threadUi()
+            assertEquals("session", ui.sessionId)
+            assertEquals("Not found on the dashboard (HTTP 404)", ui.error)
+            assertFalse(ui.emptyText == "No messages yet.")
+            assertTrue(ui.messages.any { it.action == "retry-transcript" })
+            assertTrue(fixture.resolutions.isEmpty())
+        }
+
+    @Test
+    fun `failed descendant fetch does not adopt an unreadable tip`() =
+        runBlocking {
+            val fixture = Fixture(window())
+            fixture.tip = "tip"
+            fixture.onResolve = { fixture.failure = java.io.IOException("Dashboard unreachable") }
+            assertFailsWith<java.io.IOException> { fixture.reader.open("session", null) }
+            assertEquals("session", fixture.state.selectedSession)
+            assertEquals("Dashboard unreachable", fixture.state.threadUi().error)
+            assertTrue(fixture.adoptions.isEmpty())
+        }
+
+    @Test
+    fun `leaving during descendant resolution cannot adopt into another thread`() =
+        runBlocking {
+            val fixture = Fixture(window())
+            fixture.tip = "tip"
+            fixture.onResolve = { fixture.state = AppState(selectedSession = "other", messages = listOf(message(20))) }
+            fixture.reader.open("session", null)
+            assertEquals("other", fixture.state.selectedSession)
+            assertEquals(listOf(20), fixture.state.messages.map { it.rowId })
+            assertTrue(fixture.adoptions.isEmpty())
+            assertEquals(listOf("session"), fixture.latestSessions)
+        }
+
     private class Fixture(
         var latest: MessageWindow,
     ) {
@@ -236,12 +338,20 @@ class ThreadTranscriptTest {
         var latestCalls = 0
         val anchors = mutableListOf<Int>()
         var onAround: () -> Unit = {}
+        var tip = "session"
+        var failure: Exception? = null
+        var onResolve: () -> Unit = {}
+        val resolutions = mutableListOf<String>()
+        val latestSessions = mutableListOf<String>()
+        val adoptions = mutableListOf<Pair<String, String>>()
         val reader =
             ThreadTranscript(
                 state = { state },
                 update = { transform -> state = transform(state) },
-                latest = {
+                latest = { session ->
                     latestCalls++
+                    latestSessions += session
+                    failure?.let { throw it }
                     latest
                 },
                 around = { _, row ->
@@ -250,6 +360,12 @@ class ThreadTranscriptTest {
                     onAround()
                     response
                 },
+                resolve = { session ->
+                    resolutions += session
+                    onResolve()
+                    tip
+                },
+                onAdopt = { source, target -> adoptions += source to target },
             )
     }
 }

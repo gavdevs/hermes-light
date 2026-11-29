@@ -139,25 +139,4 @@ internal fun AppState.settleApproval(
     )
 }
 
-internal fun AppState.clearMissingSession(id: String): AppState =
-    if (selectedSession != id) {
-        this
-    } else {
-        copy(
-            selectedSession = null,
-            messages = emptyList(),
-            positionRow = null,
-            positionOffset = 0,
-            threadHasOlder = false,
-            threadHasNewer = false,
-            threadLoading = false,
-            operationError = null,
-            sessionErrors = sessionErrors - id,
-            conversations = conversations - id,
-            desktopNotices = desktopNotices - id,
-            liveSessions = liveSessions - id,
-            sessionsRequired = true,
-        )
-    }
-
 internal const val GLOBAL_NOTICE = "\u0000dashboard"

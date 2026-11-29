@@ -370,6 +370,222 @@ class SessionRuntimeTest {
             assertEquals("created/1", runtime.storedId("runtime/new"))
             assertEquals("created/1", runtime.storedId("created/1"))
         }
+
+    @Test
+    fun `adoption retargets the open thread and keeps old runtime final events on the tip`() =
+        runBlocking {
+            val resumed = mutableListOf<String>()
+            val sent = mutableListOf<JsonObject>()
+            val receipt = buildJsonObject { put("status", "accepted") }
+            val runtime =
+                SessionRuntime(
+                    resolve = { "live/tip" },
+                    resumeSession = {
+                        resumed.add(it)
+                        if (resumed.size == 1) "runtime/old" else "runtime/current"
+                    },
+                    request = {
+                        sent.add(it)
+                        if (sent.size == 1) throw notFound() else receipt
+                    },
+                )
+            // A 4001 teaches the runtime about both the old and the current runtime id.
+            runtime.submit("stored/root", "first", queued = false)
+            assertEquals(listOf("live/tip", "live/tip"), resumed)
+            assertEquals(
+                listOf("runtime/old", "runtime/current"),
+                sent.map { it["session_id"]?.jsonPrimitive?.content },
+            )
+
+            runtime.adopt("stored/root", "live/tip")
+            assertEquals("live/tip", runtime.storedId("stored/root"))
+            assertEquals("live/tip", runtime.storedId("live/tip"))
+            assertEquals("live/tip", runtime.storedId("runtime/old"))
+            assertEquals("live/tip", runtime.storedId("runtime/current"))
+            assertEquals("runtime/current", runtime.runtimeId("live/tip"))
+
+            var state = AppState(selectedSession = "live/tip")
+            state =
+                reduceGatewayEvent(
+                    state,
+                    GatewayEvent.MessageStart("turn/1", "runtime/current"),
+                    runtime.storedId("runtime/current"),
+                )
+            state =
+                reduceGatewayEvent(
+                    state,
+                    GatewayEvent.MessageDelta("answer", "runtime/current"),
+                    runtime.storedId("runtime/current"),
+                )
+            assertEquals(setOf("live/tip"), state.conversations.keys)
+            assertEquals(setOf("live/tip"), state.liveSessions)
+            assertEquals(
+                "answer",
+                state.conversations
+                    .getValue("live/tip")
+                    .stream
+                    ?.text,
+            )
+
+            // An earlier turn's final frame may still arrive on the old runtime id.
+            state =
+                reduceGatewayEvent(
+                    state,
+                    GatewayEvent.MessageDone("runtime/old"),
+                    runtime.storedId("runtime/old"),
+                )
+            assertEquals(setOf("live/tip"), state.conversations.keys)
+            assertFalse(state.conversations.getValue("live/tip").running)
+            assertFalse(
+                state.conversations
+                    .getValue("live/tip")
+                    .stream!!
+                    .streaming,
+            )
+            assertFalse("live/tip" in state.liveSessions)
+        }
+
+    @Test
+    fun `adoption keeps the cached runtime for submits and interrupts and resume keeps the tip`() =
+        runBlocking {
+            var resolutions = 0
+            var resumes = 0
+            val sent = mutableListOf<JsonObject>()
+            val runtime =
+                SessionRuntime(
+                    resolve = {
+                        resolutions++
+                        "live/tip"
+                    },
+                    resumeSession = {
+                        resumes++
+                        "runtime/current"
+                    },
+                    request = {
+                        sent.add(it)
+                        buildJsonObject { put("status", "accepted") }
+                    },
+                )
+            assertEquals("runtime/current", runtime.resume("stored/root"))
+            runtime.adopt("stored/root", "live/tip")
+
+            // What AppController's interrupt path asks for must still be the live runtime.
+            assertEquals("runtime/current", runtime.runtimeId("live/tip"))
+            runtime.submit("live/tip", "hello", queued = false)
+            runtime.submit("stored/root", "again", queued = false)
+            assertEquals(
+                listOf("runtime/current", "runtime/current"),
+                sent.map { it["session_id"]?.jsonPrimitive?.content },
+            )
+            assertEquals(listOf("hello", "again"), sent.map { it["text"]?.jsonPrimitive?.content })
+
+            // Resuming through the old source reuses the adopted runtime and never restores it.
+            assertEquals("runtime/current", runtime.resume("stored/root"))
+            assertEquals(1, resolutions)
+            assertEquals(1, resumes)
+            assertEquals("live/tip", runtime.storedId("stored/root"))
+            assertEquals("live/tip", runtime.storedId("runtime/current"))
+            assertEquals("live/tip", runtime.storedId("live/tip"))
+        }
+
+    @Test
+    fun `adoption before resume keeps the tip canonical when a retry resolves another tip`() =
+        runBlocking {
+            val resolved = mutableListOf<String>()
+            val resumed = mutableListOf<String>()
+            val sent = mutableListOf<JsonObject>()
+            val runtime =
+                SessionRuntime(
+                    resolve = {
+                        resolved.add(it)
+                        if (resolved.size == 1) "live/tip" else "live/tip2"
+                    },
+                    resumeSession = {
+                        resumed.add(it)
+                        if (resumed.size == 1) "runtime/first" else "runtime/second"
+                    },
+                    request = {
+                        sent.add(it)
+                        if (sent.size == 1) throw notFound() else buildJsonObject { put("status", "accepted") }
+                    },
+                )
+            runtime.adopt("stored/root", "live/tip")
+            assertEquals("live/tip", runtime.storedId("stored/root"))
+            assertEquals("live/tip", runtime.storedId("live/tip"))
+
+            runtime.submit("stored/root", "hello", queued = false)
+            // Refresh follows the adopted tip, not the old source, and records the newer tip as an alias.
+            assertEquals(listOf("live/tip", "live/tip"), resolved)
+            assertEquals(listOf("live/tip", "live/tip2"), resumed)
+            assertEquals(
+                listOf("runtime/first", "runtime/second"),
+                sent.map { it["session_id"]?.jsonPrimitive?.content },
+            )
+            assertEquals("live/tip", runtime.storedId("stored/root"))
+            assertEquals("live/tip", runtime.storedId("live/tip"))
+            assertEquals("live/tip", runtime.storedId("live/tip2"))
+            assertEquals("live/tip", runtime.storedId("runtime/first"))
+            assertEquals("live/tip", runtime.storedId("runtime/second"))
+            assertEquals("runtime/second", runtime.runtimeId("live/tip"))
+        }
+
+    @Test
+    fun `refresh without adoption keeps the original stored identity while aliases follow the tips`() =
+        runBlocking {
+            val resolved = mutableListOf<String>()
+            val sent = mutableListOf<JsonObject>()
+            val runtime =
+                SessionRuntime(
+                    resolve = {
+                        resolved.add(it)
+                        if (resolved.size == 1) "live/tip" else "live/tip2"
+                    },
+                    resumeSession = { if (it == "live/tip") "runtime/old" else "runtime/new" },
+                    request = {
+                        sent.add(it)
+                        if (sent.size == 1) throw notFound() else buildJsonObject { put("status", "accepted") }
+                    },
+                )
+            runtime.submit("stored/root", "hello", queued = false)
+            assertEquals(listOf("stored/root", "stored/root"), resolved)
+            assertEquals("stored/root", runtime.storedId("stored/root"))
+            assertEquals("stored/root", runtime.storedId("live/tip"))
+            assertEquals("stored/root", runtime.storedId("live/tip2"))
+            assertEquals("stored/root", runtime.storedId("runtime/old"))
+            assertEquals("stored/root", runtime.storedId("runtime/new"))
+            assertEquals("runtime/new", runtime.runtimeId("stored/root"))
+        }
+
+    @Test
+    fun `chained adoption moves the cached runtime to the latest tip`() =
+        runBlocking {
+            var resolutions = 0
+            var resumes = 0
+            val runtime =
+                SessionRuntime(
+                    resolve = {
+                        resolutions++
+                        "live/tip"
+                    },
+                    resumeSession = {
+                        resumes++
+                        "runtime/current"
+                    },
+                    request = { error("No prompt should be sent") },
+                )
+            assertEquals("runtime/current", runtime.resume("stored/root"))
+            runtime.adopt("stored/root", "live/tip")
+            runtime.adopt("live/tip", "live/tip2")
+
+            assertEquals("runtime/current", runtime.runtimeId("live/tip2"))
+            assertEquals("live/tip2", runtime.storedId("stored/root"))
+            assertEquals("live/tip2", runtime.storedId("live/tip"))
+            assertEquals("live/tip2", runtime.storedId("live/tip2"))
+            assertEquals("live/tip2", runtime.storedId("runtime/current"))
+            assertEquals("runtime/current", runtime.resume("stored/root"))
+            assertEquals(1, resolutions)
+            assertEquals(1, resumes)
+        }
 }
 
 private fun notFound() = GatewayRpcException("prompt.submit rejected (code 4001): session not found", RpcFailureKind.REJECTED, 4001)

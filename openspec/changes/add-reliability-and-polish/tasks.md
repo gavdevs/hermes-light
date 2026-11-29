@@ -218,8 +218,8 @@ fault is the **id** or the refresh path, not the query:
   messages while its tip does — a 200 with an empty list, which the UI renders as "No messages yet.";
 - a thread opened before the socket settles is never re-fetched, so the tail stays stale.
 
-- [ ] 22.1 On open: fetch; if the window comes back empty (or all rows are missing), resolve the current tip via `latest-descendant`, fetch again with that id, and adopt it for the thread and for submits.
-- [ ] 22.2 Distinguish failure from emptiness: a 404/transport error must show an explicit error with retry — never "No messages yet." for a session that exists.
-- [ ] 22.3 Refresh the tail on every reconnect, on app resume, and when a thread regains focus: fetch the latest window and reconcile (replace the last window, keep loaded history).
-- [ ] 22.4 Live delta that arrives for a session whose thread is open but whose id differs (stored vs runtime) must still land in the open thread.
-- [ ] 22.5 Tests: empty-first-fetch → descendant refetch; 404 → error not empty; resume refreshes tail; alias-id delta applies.
+- [x] 22.1 On open: fetch; if the window comes back empty (or all rows are missing), resolve the current tip via `latest-descendant`, fetch again with that id, and adopt it for the thread and for submits.
+- [x] 22.2 Distinguish failure from emptiness: a 404/transport error must show an explicit error with retry — never "No messages yet." for a session that exists.
+- [x] 22.3 Refresh the tail on every reconnect, on app resume, and when a thread regains focus: fetch the latest window and reconcile (replace the last window, keep loaded history).
+- [x] 22.4 Live delta that arrives for a session whose thread is open but whose id differs (stored vs runtime) must still land in the open thread.
+- [x] 22.5 Tests: empty-first-fetch → descendant refetch; 404 → error not empty; resume refreshes tail; alias-id delta applies.

@@ -2,6 +2,7 @@ package dev.loosewire.hermeslight
 
 import dev.loosewire.hermeslight.data.MessageWindow
 import dev.loosewire.hermeslight.data.TranscriptMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 
@@ -12,26 +13,56 @@ internal class ThreadTranscript(
     private val latest: suspend (String) -> MessageWindow,
     private val around: suspend (String, Int) -> MessageWindow,
     private val current: () -> Boolean = { true },
+    private val resolve: suspend (String) -> String = { it },
+    private val onAdopt: (String, String) -> Unit = { _, _ -> },
 ) {
     suspend fun open(
         session: String,
         row: Int?,
-    ) {
-        val revision = state().conversations[session]?.streamRevision ?: 0L
-        val window = if (row == null) snapshot(session) else checkedWindow { around(session, row) }
-        if (!current()) return
-        update { existing ->
-            if (existing.selectedSession != session) {
-                existing
-            } else {
-                val next = existing.withSessionError(session, null).reconcileTranscript(window)
-                val conversation = next.conversations[session]
-                if (conversation == null || window.hasNewer) {
-                    next
-                } else {
-                    next.copy(conversations = next.conversations + (session to conversation.reconcile(window.messages, revision)))
+    ): String {
+        var target = session
+        try {
+            val revision = state().conversations[session]?.streamRevision ?: 0L
+            var window = if (row == null) snapshot(session) else checkedWindow { around(session, row) }
+            if (!current() || state().selectedSession != session) return session
+            if (window.messages.all { it.displayKind == "missing" }) {
+                val tip = resolve(session)
+                if (!current() || state().selectedSession != session) return session
+                window = checkedWindow { latest(tip) }
+                if (!current() || state().selectedSession != session) return session
+                if (tip != session) {
+                    update { it.adoptThreadSession(session, tip) }
+                    onAdopt(session, tip)
+                    target = tip
                 }
             }
+            update { existing ->
+                if (existing.selectedSession != target) {
+                    existing
+                } else {
+                    val next = existing.withSessionError(target, null).reconcileTranscript(window)
+                    val conversation = next.conversations[target]
+                    if (conversation == null || window.hasNewer) {
+                        next
+                    } else {
+                        next.copy(conversations = next.conversations + (target to conversation.reconcile(window.messages, revision)))
+                    }
+                }
+            }
+            return target
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (current()) {
+                update {
+                    if (it.selectedSession == target) {
+                        it.withSessionError(target, error.message ?: "Unable to load transcript")
+                    } else {
+                        it
+                    }
+                }
+            }
+            throw error
         }
     }
 
@@ -83,6 +114,32 @@ internal class ThreadTranscript(
             }
         }
     }
+}
+
+/** A descendant owns a different row-id space; only local conversation state crosses identities. */
+private fun AppState.adoptThreadSession(
+    source: String,
+    tip: String,
+): AppState {
+    if (selectedSession != source) return this
+    val conversation = conversations[source] ?: conversations[tip]
+    val notices = desktopNotices[source].orEmpty() + desktopNotices[tip].orEmpty()
+    return copy(
+        selectedSession = tip,
+        createdSession = if (createdSession == source) tip else createdSession,
+        messages = emptyList(),
+        positionRow = null,
+        positionOffset = 0,
+        threadHasOlder = false,
+        threadHasNewer = false,
+        conversations = (conversations - source).let { if (conversation == null) it else it + (tip to conversation) },
+        desktopNotices =
+            (desktopNotices - source).let {
+                if (notices.isEmpty()) it else it + (tip to notices.distinctBy { notice -> notice.id })
+            },
+        liveSessions = (liveSessions - source).let { if (source in liveSessions) it + tip else it },
+        sessionErrors = sessionErrors - source - tip,
+    )
 }
 
 /** Retry precisely the same requested window once, never recurse on a persistent server gap. */

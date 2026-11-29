@@ -25,10 +25,12 @@ internal class SessionRuntime(
     private val storedIds = mutableMapOf<String, String>()
     private val resumeMutex = Mutex()
 
-    fun runtimeId(storedId: String): String = currentIds[storedId] ?: storedId
+    fun runtimeId(storedId: String): String = currentIds[canonicalStored(storedId)] ?: canonicalStored(storedId)
 
     // Retain old aliases until reconnect: an earlier turn may still emit its final events.
     fun storedId(runtimeId: String): String = storedIds[runtimeId] ?: runtimeId
+
+    private fun canonicalStored(id: String): String = storedIds[id] ?: id
 
     /**
      * A freshly created session is already live: its minted id is both the stored identity and
@@ -41,10 +43,38 @@ internal class SessionRuntime(
         storedIds[id] = id
     }
 
+    /**
+     * Makes a resolved descendant [tip] the stored identity of an open thread. The old source, the
+     * tip and every runtime alias learned for the source now map to the tip, while any cached
+     * runtime id follows it so submits and interrupts keep targeting the live session. The caller
+     * switches its selected thread in the same synchronous step; a later [refresh] may resolve a
+     * newer tip and record it as an alias, but never restores the old source as the identity.
+     */
+    fun adopt(
+        storedId: String,
+        tip: String,
+    ) {
+        require(storedId.isNotBlank()) { "stored session id must not be blank" }
+        require(tip.isNotBlank()) { "session tip must not be blank" }
+        val canonical = canonicalStored(storedId)
+        if (canonical == tip) {
+            storedIds[tip] = tip
+            return
+        }
+        val cached = currentIds.remove(canonical)
+        for (entry in storedIds) {
+            if (entry.value == canonical) entry.setValue(tip)
+        }
+        storedIds[storedId] = tip
+        storedIds[tip] = tip
+        if (cached != null) currentIds[tip] = cached
+    }
+
     /** Opening a thread and its first submit share one resume, even when they overlap. */
     suspend fun resume(storedId: String): String =
         resumeMutex.withLock {
-            currentIds[storedId] ?: refresh(storedId)
+            val canonical = canonicalStored(storedId)
+            currentIds[canonical] ?: refresh(canonical)
         }
 
     suspend fun submit(
@@ -62,12 +92,13 @@ internal class SessionRuntime(
         // Only an explicit refusal is safe to retry. Unknown transport outcomes pass through.
         val refreshed =
             resumeMutex.withLock {
-                val cached = currentIds[storedId]
+                val canonical = canonicalStored(storedId)
+                val cached = currentIds[canonical]
                 if (cached != null && cached != current) {
                     cached
                 } else {
-                    currentIds.remove(storedId)
-                    refresh(storedId)
+                    currentIds.remove(canonical)
+                    refresh(canonical)
                 }
             }
         try {
@@ -75,7 +106,8 @@ internal class SessionRuntime(
         } catch (error: GatewayRpcException) {
             if (!error.isSessionNotFound()) throw error
             resumeMutex.withLock {
-                if (currentIds[storedId] == refreshed) currentIds.remove(storedId)
+                val canonical = canonicalStored(storedId)
+                if (currentIds[canonical] == refreshed) currentIds.remove(canonical)
             }
             throw GatewayRpcException(
                 message = "Session not found after resuming again — reopen from Sessions or create on desktop",
@@ -89,8 +121,9 @@ internal class SessionRuntime(
     private suspend fun refresh(storedId: String): String {
         // descendant (stored tip) → resume (runtime id) → submit; REST alone never creates a runtime.
         val tip = resolve(storedId)
-        // Resume snapshots can surface prompts before the returned runtime id is bound.
-        storedIds[tip] = storedId
+        // Resume snapshots can surface prompts before the returned runtime id is bound. Re-read the
+        // canonical stored identity after each suspension: an adoption may have moved it meanwhile.
+        storedIds[tip] = canonicalStored(storedId)
         val current =
             try {
                 resumeSession(tip)
@@ -103,8 +136,10 @@ internal class SessionRuntime(
                     error,
                 )
             }
-        currentIds[storedId] = current
-        storedIds[current] = storedId
+        val canonical = canonicalStored(storedId)
+        currentIds[canonical] = current
+        storedIds[current] = canonical
+        storedIds[tip] = canonical
         return current
     }
 

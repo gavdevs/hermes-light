@@ -814,3 +814,51 @@ APK: `tool/build/outputs/apk/debug/tool-debug.apk`.
 Initial verification found a nullable local in the reasoning helper and ktlint layout issues;
 both were fixed before the final successful gates. Existing SDK publication, compile-SDK/AGP
 compatibility, safe-call and redundant-branch warnings remain unrelated.
+
+## 2026-11-28 — group 22: current thread identity and tail refresh (0.3.8 / 118)
+
+An empty or all-`missing` transcript window now resolves `latest-descendant`, fetches that tip,
+and adopts it only after the fetch succeeds. The thread, draft, pending conversation state and
+live-event aliases follow the adopted identity; the old reading anchor does not cross row-id spaces.
+Submits and interrupts retain the resumed runtime, including final events from older runtime aliases.
+Known stored aliases survive foreground reconnection in memory; runtime ids are not persisted.
+
+A remembered-session 404 no longer clears selection or redirects to History. Failed loads retain
+an explicit error and a wheel/touch `Retry transcript` action, including when older history remains.
+Failed and pending loads never say `No messages yet.`; a successful genuinely empty tip still can.
+Retry invokes the real thread-open path.
+
+REST tail reconciliation runs on socket reconnect, app resume and thread focus. Resume starts REST
+before the socket handshake settles; a failed remembered-anchor request cannot block the latest
+window. Authoritative tail rows replace overlapping stale rows while preserving loaded older history
+and bridging disjoint windows. Newer live reply revisions survive reconciliation.
+
+Regression coverage: `ThreadTranscriptTest` (22), `ThreadRefreshTest` (3),
+`ThreadLoadErrorUiTest` (7), `SessionRuntimeTest` (15). Controller tests use an isolated loopback
+HTTP dashboard with the gateway unavailable, proving resume/focus refresh and 404 retry do not wait
+for a socket. Reader tests activate the retry through the production action model.
+
+Version source: `tool/lighttool.toml`, **dev.loosewire.hermeslight, versionCode 118 /
+versionName 0.3.8**. Local/development SDK: `../light-sdk`, `main`,
+`e7efa62bd29d001a29a261c4b5f188ebfb12eca3`, origin `gavdevs/light-sdk`; existing dirty SDK files
+untouched. No dependency, permission, signing configuration or SDK changes.
+
+Final verification after the last code edit:
+
+```sh
+export ANDROID_HOME="$HOME/.local/share/light-tern-toolchain/android-sdk"
+export JAVA_HOME="$HOME/.local/opt/temurin21"
+export PATH="$JAVA_HOME/bin:$PATH"
+scripts/check-square-corners.sh && ./gradlew -Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21" ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug --continue --console=plain
+```
+
+**Square-corner guard: ok. BUILD SUCCESSFUL in 13s.**
+JUnit XML: **476 tests / 46 classes; zero failures, errors or skips**.
+APK: `tool/build/outputs/apk/debug/tool-debug.apk`.
+Initial verification exposed ktlint layout issues and shared-client lifecycle interference in the
+new controller fixtures; formatting and isolated test clients were fixed before the successful gates.
+
+No adb/emulator, installation, screenshot, live gateway action, publication or push.
+Rendered LP3 layout and physical-wheel acceptance remain unverified by request.
+Canonical Obsidian vault unavailable; intended update:
+`local://hermes-light-038-vault-update.md`. No canonical note or hub was changed.

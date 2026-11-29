@@ -9,7 +9,6 @@ import dev.loosewire.hermeslight.data.SessionPage
 import dev.loosewire.hermeslight.data.SessionSummary
 import dev.loosewire.hermeslight.data.TranscriptMessage
 import dev.loosewire.hermeslight.net.Api
-import dev.loosewire.hermeslight.net.ApiException
 import dev.loosewire.hermeslight.net.AttachmentUpload
 import dev.loosewire.hermeslight.net.Auth
 import dev.loosewire.hermeslight.net.AuthProvider
@@ -54,6 +53,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
 import java.util.UUID
 
 internal data class BotSource(
@@ -136,6 +136,7 @@ internal data class AppState(
 internal class AppController(
     private val store: ProfileStore,
     private val scope: CoroutineScope,
+    private val client: OkHttpClient = defaultHttpClient(),
 ) {
     private val mutable = MutableStateFlow(AppState())
     val state = mutable.asStateFlow()
@@ -160,7 +161,6 @@ internal class AppController(
     private var sessionsSearchJob: Job? = null
     private var historyEpoch = 0
     private var sessionListRevision = 0L
-    private val client = defaultHttpClient()
     private var nextPromptId = 0L
     private val eventRevisions = mutableMapOf<String, Long>()
     private val activityRevisions = mutableMapOf<String, Long>()
@@ -213,6 +213,7 @@ internal class AppController(
             current = { historyEpoch == connectionEpoch },
         )
     private var sessionRuntime: SessionRuntime? = null
+    private val sessionAliases = mutableMapOf<String, String>()
     private val auth = Auth(client)
     private val saveMutex = Mutex()
     private var handshake: CompletableDeferred<Unit>? = null
@@ -234,7 +235,7 @@ internal class AppController(
                             if (handshake != null) {
                                 handshake?.complete(Unit)
                             } else {
-                                mutable.value.selectedSession?.let { openSession(it, remembered = true) }
+                                mutable.value.selectedSession?.let(::refreshLatest)
                                 resumeQueuedChecks()
                                 refreshAttention()
                             }
@@ -299,6 +300,7 @@ internal class AppController(
     fun threadShown() {
         threadVisible = true
         activityWatchdog.focus(mutable.value.selectedSession)
+        if (foreground && threadJob?.isActive != true) mutable.value.selectedSession?.let(::refreshLatest)
     }
 
     fun threadHidden() {
@@ -422,6 +424,7 @@ internal class AppController(
         modelFenceEpoch = -1
         confirmedSessionModel = null
         confirmedSessionModelSession = null
+        if (persist) sessionAliases.clear()
         mutable.update {
             it.copy(
                 connecting = true,
@@ -433,6 +436,8 @@ internal class AppController(
                 modelSelector = ModelSelectorState(),
             )
         }
+        // REST can repair the visible tail even while the socket/auth handshake is still settling.
+        if (!persist) mutable.value.selectedSession?.let(::refreshLatest)
         try {
             withTimeout(25_000) {
                 val endpoint = Endpoint.parse(candidate.endpoint)
@@ -498,6 +503,16 @@ internal class AppController(
                 )
                 handshake?.await()
                 if (persist) withContext(Dispatchers.IO) { saveMutex.withLock { store.save(authenticated) } }
+                authenticated =
+                    if (persist) {
+                        authenticated
+                    } else {
+                        authenticated.copy(
+                            selectedSessionId = profile?.selectedSessionId,
+                            readPositions = profile?.readPositions.orEmpty(),
+                            readOffsets = profile?.readOffsets.orEmpty(),
+                        )
+                    }
                 profile = authenticated
                 sessionRuntime =
                     SessionRuntime(
@@ -528,14 +543,14 @@ internal class AppController(
                             check(epoch == connectionEpoch) { "Connection changed before the prompt was sent" }
                             gateway.request("prompt.submit", params)
                         },
-                    )
+                    ).also { runtime -> sessionAliases.forEach { (source, tip) -> runtime.adopt(source, tip) } }
                 mutable.update {
                     it.copy(
                         configured = true,
                         profileVersion = it.profileVersion + if (persist) 1 else 0,
                         endpoint = authenticated.endpoint,
                         selectedBot = authenticated.botProfile,
-                        selectedSession = authenticated.selectedSessionId,
+                        selectedSession = if (persist) authenticated.selectedSessionId else it.selectedSession,
                         sessionsQuery = "",
                         sessionsSearch = null,
                         sessionsSearchLoading = false,
@@ -556,14 +571,14 @@ internal class AppController(
                         sessionsRequired = false,
                     )
                 }
-                if (threadVisible) activityWatchdog.focus(authenticated.selectedSessionId)
+                if (threadVisible) activityWatchdog.focus(mutable.value.selectedSession)
                 loadSessions(reset = true)
                 loadBots()
                 refreshAttention()
                 if (menuVisible) {
                     loadMenu()
                 }
-                authenticated.selectedSessionId?.let { openSession(it, remembered = true) }
+                mutable.value.selectedSession?.let { openSession(it) }
                 resumeQueuedChecks()
             }
         } catch (error: CancellationException) {
@@ -754,15 +769,15 @@ internal class AppController(
             }
     }
 
-    fun openSession(
-        id: String,
-        remembered: Boolean = false,
-    ) {
+    fun openSession(sessionId: String) {
+        val id = storedId(sessionId)
         cancelVoice()
         val saved = profile ?: return
         val runtime = sessionRuntime
         val epoch = connectionEpoch
         threadJob?.cancel()
+        refreshJobs.values.forEach { it.cancel() }
+        refreshJobs.clear()
         modelJob?.cancel()
         pendingModelSwitch = null
         modelFence = null
@@ -808,31 +823,29 @@ internal class AppController(
         threadJob =
             scope.launch {
                 try {
-                    transcript(saved, epoch).open(id, row)
-                    checkNotNull(runtime) { "Not connected to the dashboard — session was not resumed" }.resume(id)
-                    if (epoch == connectionEpoch && mutable.value.selectedSession == id) {
+                    val target =
+                        try {
+                            transcript(saved, epoch).open(id, row)
+                        } finally {
+                            // A stale reading anchor must not prevent a latest-window refresh.
+                            if (row != null && foreground && epoch == connectionEpoch) {
+                                mutable.value.selectedSession
+                                    ?.takeIf { it == storedId(id) }
+                                    ?.let(::refreshLatest)
+                            }
+                        }
+                    if (epoch != connectionEpoch || mutable.value.selectedSession != target) return@launch
+                    checkNotNull(runtime) { "Not connected to the dashboard — session was not resumed" }.resume(target)
+                    if (epoch == connectionEpoch && mutable.value.selectedSession == target) {
                         loadModels(force = true)
                     }
                     reconcileRunning(epoch)
                     refreshAttention()
-                    if (remembered) refreshLatest(id)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
                     if (epoch != connectionEpoch) return@launch
-                    if (remembered && error is ApiException && error.httpCode == 404 && mutable.value.selectedSession == id) {
-                        mutable.update { it.clearMissingSession(id) }
-                        activityWatchdog.focus(null)
-                        persist {
-                            it.copy(
-                                selectedSessionId = null,
-                                readPositions = it.readPositions - id,
-                                readOffsets = it.readOffsets - id,
-                            )
-                        }
-                    } else {
-                        operationFailure(error, id)
-                    }
+                    operationFailure(error, mutable.value.selectedSession?.takeIf { it == storedId(id) } ?: id)
                 } finally {
                     if (currentCoroutineContext().isActive) {
                         val loadingModels = modelJob?.isActive == true
@@ -867,6 +880,16 @@ internal class AppController(
                 }
             },
             current = { epoch == connectionEpoch && foreground },
+            resolve = { id -> api.latestDescendant(endpoint, id, selectedProfile(saved)) },
+            onAdopt = { source, tip ->
+                sessionAliases.replaceAll { _, target -> if (target == source) tip else target }
+                sessionAliases[source] = tip
+                sessionRuntime?.adopt(source, tip)
+                eventRevisions[tip] = maxOf(eventRevisions.remove(source) ?: 0L, eventRevisions[tip] ?: 0L)
+                activityRevisions[tip] = maxOf(activityRevisions.remove(source) ?: 0L, activityRevisions[tip] ?: 0L)
+                if (threadVisible && foreground) activityWatchdog.focus(tip)
+                persist { it.copy(selectedSessionId = tip) }
+            },
         )
     }
 
@@ -1618,8 +1641,9 @@ internal class AppController(
         session: String,
         transform: (Conversation) -> Conversation,
     ) {
+        val target = storedId(session)
         mutable.update {
-            it.copy(conversations = it.conversations + (session to transform(it.conversations[session] ?: Conversation())))
+            it.copy(conversations = it.conversations + (target to transform(it.conversations[target] ?: Conversation())))
         }
     }
 
@@ -1902,6 +1926,7 @@ internal class AppController(
     ) {
         val conversation = mutable.value.conversations[session] ?: Conversation(running = session in mutable.value.liveSessions)
         when {
+            action == "retry-transcript" -> openSession(session)
             action == "stop" -> stop(session)
             action.startsWith("new-chat:") ->
                 launchSessionCreation(
@@ -2150,38 +2175,40 @@ internal class AppController(
             }
     }
 
-    /** Replace transient rows only with an authoritative snapshot that no newer event outran. */
+    /** Refresh REST independently of socket state; newer live replies survive transcript reconcile. */
     private fun refreshLatest(session: String) {
         val saved = profile ?: return
+        if (!foreground) return
         refreshJobs[session]?.cancel()
-        val revision = eventRevisions[session] ?: 0L
         val epoch = connectionEpoch
+        val loadingEmpty = mutable.value.selectedSession == session && mutable.value.messages.isEmpty()
+        if (loadingEmpty) mutable.update { it.copy(threadLoading = true) }
         refreshJobs[session] =
             scope.launch {
+                var target = session
                 try {
-                    val active = reconcileRunning(epoch)
-                    val page = transcript(saved, epoch).snapshot(session)
-                    if (epoch != connectionEpoch || revision != (eventRevisions[session] ?: 0L)) return@launch
-                    mutable.update { current ->
-                        val conversation = current.conversations[session] ?: Conversation()
-                        val reconciled = conversation.copy(running = session in active).reconcile(page.messages)
-                        val next = if (current.selectedSession == session) current.reconcileTranscript(page) else current
-                        next
-                            .copy(
-                                conversations = current.conversations + (session to reconciled),
-                            ).withSessionError(session, null)
-                    }
+                    target = transcript(saved, epoch).open(session, null)
+                    if (epoch != connectionEpoch || mutable.value.selectedSession != target) return@launch
+                    reconcileRunning(epoch)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    if (epoch == connectionEpoch) operationFailure(error, session)
+                    if (epoch == connectionEpoch) operationFailure(error, target)
+                } finally {
+                    if (refreshJobs[session] === currentCoroutineContext()[Job]) refreshJobs.remove(session)
+                    if (loadingEmpty && epoch == connectionEpoch && currentCoroutineContext().isActive) {
+                        mutable.update { if (it.selectedSession == target) it.copy(threadLoading = false) else it }
+                    }
                 }
             }
     }
 
     private fun runtimeId(session: String): String = sessionRuntime?.runtimeId(session) ?: session
 
-    private fun storedId(session: String): String = sessionRuntime?.storedId(session) ?: session
+    private fun storedId(session: String): String {
+        val stored = sessionRuntime?.storedId(session) ?: session
+        return sessionAliases[stored] ?: stored
+    }
 
     private fun receive(
         event: GatewayEvent,

@@ -115,6 +115,36 @@ internal fun ageLabel(
 
 private val timeFormat = DateTimeFormatter.ofPattern("MMM d HH:mm")
 
+/** Explicit retry for a transcript that failed to load; routed through the reader action callback. */
+internal const val RETRY_TRANSCRIPT_ACTION: String = "retry-transcript"
+
+private const val LOAD_ERROR_ROW_ID = "load:error"
+private const val LOAD_RETRY_ROW_ID = "load:retry"
+
+/**
+ * A failed load is not an empty session. A failure renders the error and an explicit retry row
+ * before the live rows, keeping any loaded history above them so a tail-refresh failure still
+ * shows its retry without dropping the transcript. A load in flight offers no retry: the reader
+ * shows the pending state instead.
+ */
+private fun AppState.loadFailureRows(selected: String?): List<ThreadMessageUi> {
+    val error = selected?.let { sessionErrors[it] } ?: return emptyList()
+    if (threadLoading) return emptyList()
+    return listOf(
+        ThreadMessageUi(
+            id = LOAD_ERROR_ROW_ID,
+            kind = ThreadMessageKind.Error,
+            body = error,
+        ),
+        ThreadMessageUi(
+            id = LOAD_RETRY_ROW_ID,
+            kind = ThreadMessageKind.System,
+            body = "Retry transcript",
+            action = RETRY_TRANSCRIPT_ACTION,
+        ),
+    )
+}
+
 internal fun AppState.threadUi(): ThreadUi {
     val currentConversation = conversations[selectedSession] ?: Conversation()
     val conversation =
@@ -212,19 +242,34 @@ internal fun AppState.threadUi(): ThreadUi {
         sessionsSearch?.sessions?.firstOrNull { it.id == selectedSession }
             ?: sessions.firstOrNull { it.id == selectedSession }
             ?: menuSessions.firstOrNull { it.id == selectedSession }
+    val selected = selectedSession
+    val loadError = selected?.let { sessionErrors[it] }
+    val threadMessages =
+        if (selected == null) {
+            rows
+        } else {
+            // A failure follows loaded history and precedes the live rows.
+            rows + loadFailureRows(selected) + conversation.liveRows()
+        }
     return ThreadUi(
-        sessionId = selectedSession,
+        sessionId = selected,
         title = selectedSummary?.title ?: "Thread",
         botName = threadBotName(selectedSummary?.profile, selectedBot, bots),
-        messages = if (selectedSession == null) rows else rows + conversation.liveRows(),
+        messages = threadMessages,
         notices = notices,
         position = positionRow?.let { ThreadPosition(it.toString(), positionOffset) },
         hasOlder = threadHasOlder,
         hasNewer = threadHasNewer,
         loading = threadLoading && messages.isEmpty(),
         loadingOlder = threadLoading && messages.isNotEmpty(),
-        error = selectedSession?.let { sessionErrors[it] },
-        emptyText = if (selectedSession == null) "Use History to choose a session." else "No messages yet.",
+        error = loadError,
+        emptyText =
+            when {
+                selected == null -> "Use History to choose a session."
+                // A failed or pending load never claims the session has no messages.
+                loadError != null || threadLoading -> ""
+                else -> "No messages yet."
+            },
         status = statusUi(),
         composer = conversation.composer,
         attachments = conversation.attachments,
