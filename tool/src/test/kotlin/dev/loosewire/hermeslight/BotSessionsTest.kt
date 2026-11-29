@@ -197,37 +197,45 @@ class BotSessionsTest {
                 when (method) {
                     "session.list" -> sessionList()
                     "session.create" -> created("runtime-1", stored = "stored-1")
-                    "session.title" -> titled("runtime-1", stored = "stored-2")
-                    "session.set_hidden" -> buildJsonObject { put("hidden", true) }
+                    "session.title" -> buildJsonObject { put("session_key", "stored-2") }
+                    "session.set_hidden" ->
+                        buildJsonObject {
+                            put("hidden", true)
+                            put("session_key", "stored-3")
+                        }
                     else -> error("unexpected $method")
                 }
             }.use { fixture ->
-                assertEquals("stored-2", fixture.resolve())
+                assertEquals("stored-3", fixture.resolve())
                 val titleParams = fixture.callsOf("session.title").single().params
                 val hiddenParams = fixture.callsOf("session.set_hidden").single().params
                 assertEquals("stored-1", titleParams["session_id"]?.jsonPrimitive?.content)
                 assertEquals("stored-2", hiddenParams["session_id"]?.jsonPrimitive?.content)
                 assertEquals(
-                    listOf("session.list", "session.create", "session.title", "session.set_hidden", "open:stored-2"),
+                    listOf("session.list", "session.create", "session.title", "session.set_hidden", "open:stored-3"),
                     fixture.events,
                 )
             }
         }
 
     @Test
-    fun `an already hidden create still titles but skips set_hidden`() =
+    fun `an already hidden create still titles and confirms hidden before opening`() =
         botTest {
             Fixture { method, _ ->
                 when (method) {
                     "session.list" -> sessionList()
                     "session.create" -> created("runtime-1", stored = "stored-1", hidden = true)
                     "session.title" -> titled("runtime-1")
+                    "session.set_hidden" -> buildJsonObject { put("hidden", true) }
                     else -> error("unexpected $method")
                 }
             }.use { fixture ->
                 assertEquals("stored-1", fixture.resolve())
-                assertEquals(listOf("session.list", "session.create", "session.title", "open:stored-1"), fixture.events)
-                assertTrue(fixture.callsOf("session.set_hidden").isEmpty())
+                assertEquals(
+                    listOf("session.list", "session.create", "session.title", "session.set_hidden", "open:stored-1"),
+                    fixture.events,
+                )
+                assertEquals(1, fixture.callsOf("session.set_hidden").size)
                 assertEquals(1, fixture.callsOf("session.title").size)
             }
         }

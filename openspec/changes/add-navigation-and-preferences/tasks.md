@@ -17,9 +17,9 @@ group: ktlint, colour guard, `scripts/check-square-corners.sh`, unit tests, asse
 ## A3. Bots as a place (web-UI parity)
 
 - [x] A3.1 Corrected roster: profiles with name, model and description; no session counts or history scan.
-- [x] A3.2 Resolve on selection and bot startup by WS `session.list` (exact `Bot Chat`, profile, include_hidden, limit 200); no REST scan, canonical-id shortcut or recency fallback. Missing → `session.create` → `session.title` → `session.set_hidden` unless already hidden → existing thread path, preferring stored ids. Single-flight per bot; named row errors with retry.
+- [x] A3.2 Resolve on selection and bot startup by WS `session.list` (exact `Bot Chat`, profile, include_hidden, limit 200); no REST scan, canonical-id shortcut or recency fallback. Missing → `session.create` → `session.title` → `session.set_hidden` → existing thread path, preferring stored ids including `session_key`. Single-flight per bot; retain thread identity until resolution succeeds, named row errors with retry.
 - [x] A3.3 Delete the per-bot session browser and its tests; touch long-press and wheel hold do nothing.
-- [x] A3.4 Tests: title-filter RPC, exact identity, ordered creation/title/hide/open, stored-id preference, double-tap single-flight, named RPC failures, no REST scan/recency fallback, inert long-press.
+- [x] A3.4 Tests: title-filter RPC, exact identity, ordered creation/title/hide/open, stored-id preference, double-tap single-flight, named RPC failures, no draft mutation/navigation before resolution and hide acknowledgement, no REST scan/recency fallback, inert long-press.
 
 ## A4. Counts that don't flash
 

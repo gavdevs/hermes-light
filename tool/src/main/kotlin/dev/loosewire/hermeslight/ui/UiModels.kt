@@ -300,7 +300,7 @@ data class BotsUi(
     /** Restore point. [ListPosition.index] indexes [bots]. */
     val position: ListPosition? = null,
     val loading: Boolean = false,
-    val opening: Boolean = false,
+    val openingBotId: String? = null,
     val loadError: String? = null,
     val emptyText: String = "No bots yet.",
     val status: StatusLineModel = StatusLineModel(""),

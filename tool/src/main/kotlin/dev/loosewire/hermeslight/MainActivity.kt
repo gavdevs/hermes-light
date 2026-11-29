@@ -624,7 +624,7 @@ private fun SimpleLightScreen<Unit>.Surface(
                             selectedBotId = state.selectedBot,
                             position = position.list,
                             loading = state.botsLoading,
-                            opening = state.openingBot != null || state.creatingSession,
+                            openingBotId = state.openingBot,
                             loadError = state.operationError?.takeIf { state.botErrors.isEmpty() },
                             status = state.statusUi(),
                         ),

@@ -9,7 +9,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
@@ -49,45 +48,47 @@ internal class BotSessions(
     }
 
     private suspend fun resolveChat(profile: String): String {
-        val listed =
-            call(
-                "session.list",
-                buildJsonObject {
-                    put("title", BOT_CHAT_TITLE)
-                    put("include_hidden", true)
-                    put("profile", profile)
-                    put("limit", PROFILE_SESSION_LIST_LIMIT)
-                },
-            )
-        val rows =
-            (listed as? JsonArray) ?: ((listed as? JsonObject)?.get("sessions") as? JsonArray)
-                ?: error("session.list failed: dashboard did not return sessions")
-        for (index in 0 until minOf(rows.size, PROFILE_SESSION_LIST_LIMIT)) {
-            val row = rows[index] as? JsonObject ?: continue
-            if (row.text("title")?.trim() != BOT_CHAT_TITLE) continue
-            if (row.text("profile")?.trim()?.let { it != profile } == true) continue
-            row.sessionId()?.let { return it }
-        }
-        val created =
-            call(
-                "session.create",
-                buildJsonObject {
-                    put("title", BOT_CHAT_TITLE)
-                    put("profile", profile)
-                },
-            ) as? JsonObject ?: error("session.create failed: dashboard did not return a session")
-        var id = created.sessionId() ?: error("session.create failed: dashboard did not return a session_id")
-        val titled =
-            call(
-                "session.title",
-                buildJsonObject {
-                    put("session_id", id)
-                    put("title", BOT_CHAT_TITLE)
-                    put("profile", profile)
-                },
-            )
-        (titled as? JsonObject)?.text("stored_session_id")?.let { id = it }
-        if ((created["hidden"] as? JsonPrimitive)?.booleanOrNull != true) {
+        var operation = "resolve"
+        try {
+            val listed =
+                call(
+                    "session.list",
+                    buildJsonObject {
+                        put("title", BOT_CHAT_TITLE)
+                        put("include_hidden", true)
+                        put("profile", profile)
+                        put("limit", PROFILE_SESSION_LIST_LIMIT)
+                    },
+                )
+            val rows =
+                (listed as? JsonArray) ?: ((listed as? JsonObject)?.get("sessions") as? JsonArray)
+                    ?: error("session.list failed: dashboard did not return sessions")
+            for (index in 0 until minOf(rows.size, PROFILE_SESSION_LIST_LIMIT)) {
+                val row = rows[index] as? JsonObject ?: continue
+                if (row.text("title")?.trim() != BOT_CHAT_TITLE) continue
+                if (row.text("profile")?.trim()?.let { it != profile } == true) continue
+                row.sessionId()?.let { return it }
+            }
+            operation = "create"
+            val created =
+                call(
+                    "session.create",
+                    buildJsonObject {
+                        put("title", BOT_CHAT_TITLE)
+                        put("profile", profile)
+                    },
+                ) as? JsonObject ?: error("session.create failed: dashboard did not return a session")
+            var id = created.sessionId() ?: error("session.create failed: dashboard did not return a session_id")
+            val titled =
+                call(
+                    "session.title",
+                    buildJsonObject {
+                        put("session_id", id)
+                        put("title", BOT_CHAT_TITLE)
+                        put("profile", profile)
+                    },
+                )
+            (titled as? JsonObject)?.storedSessionId()?.let { id = it }
             val hidden =
                 call(
                     "session.set_hidden",
@@ -97,9 +98,13 @@ internal class BotSessions(
                         put("profile", profile)
                     },
                 )
-            (hidden as? JsonObject)?.text("stored_session_id")?.let { id = it }
+            (hidden as? JsonObject)?.storedSessionId()?.let { id = it }
+            return id
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            throw IllegalStateException("could not $operation this bot's chat: ${error.message ?: "dashboard request failed"}", error)
         }
-        return id
     }
 
     private suspend fun call(
@@ -116,5 +121,7 @@ internal class BotSessions(
 
     private fun JsonObject.text(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 
-    private fun JsonObject.sessionId(): String? = text("stored_session_id") ?: text("session_id") ?: text("id")
+    private fun JsonObject.storedSessionId(): String? = text("stored_session_id") ?: text("session_key")
+
+    private fun JsonObject.sessionId(): String? = storedSessionId() ?: text("session_id") ?: text("id")
 }

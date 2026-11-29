@@ -155,7 +155,8 @@ fun BotsScreen(
             StatusLine(status = state.status)
 
             when {
-                state.opening -> HintLine("opening bot…")
+                state.openingBotId != null ->
+                    HintLine("opening ${state.bots.firstOrNull { it.id == state.openingBotId }?.name ?: state.openingBotId}…")
                 state.loading && state.bots.isEmpty() -> HintLine("scanning bots…")
                 state.loadError != null -> HintLine("Bots failed: ${state.loadError}")
                 state.bots.isEmpty() -> HintLine(state.emptyText)

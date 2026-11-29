@@ -730,8 +730,8 @@ internal class AppController(
                         finishStartup(Route.Sessions)
                         return
                     }
-                    selectBot("profile:$name")
                     val id = botSessions.resolve(name)
+                    selectBot("profile:$name", sessionId = id)
                     sessionProfiles[id] = name
                     sessionResolver.registerBotChat(id)
                     openSession(id)
@@ -1166,7 +1166,8 @@ internal class AppController(
             mutable.value.bots
                 .firstOrNull { it.id == source }
                 ?.profile ?: return
-        selectBot(source)
+        // A pending/failed bot open must not turn the retained thread into a bot-labelled draft.
+        botsHidden()
         val revision = botOpenRevision
         val epoch = connectionEpoch
         mutable.update { it.copy(openingBot = source, operationError = null, botErrors = it.botErrors - source) }
@@ -1180,6 +1181,7 @@ internal class AppController(
                     mutable.update { it.copy(bots = profileBots(profiles)) }
                     val id = botSessions.resolve(botProfile)
                     if (epoch != connectionEpoch || revision != botOpenRevision) throw CancellationException()
+                    selectBot(source, cancelBotOpen = false, sessionId = id)
                     sessionProfiles[id] = botProfile
                     sessionResolver.registerBotChat(id)
                     openSession(id)
@@ -1189,7 +1191,10 @@ internal class AppController(
                 } catch (error: Exception) {
                     if (epoch == connectionEpoch && revision == botOpenRevision) {
                         operationFailure(error)
-                        mutable.update { it.copy(botErrors = it.botErrors + (source to (error.message ?: "Bot Chat request failed"))) }
+                        val message = error.message ?: "could not resolve this bot's chat"
+                        val rowError =
+                            if (message.startsWith("could not ")) message else "could not resolve this bot's chat: $message"
+                        mutable.update { it.copy(botErrors = it.botErrors + (source to rowError)) }
                     }
                 } finally {
                     if (revision == botOpenRevision) mutable.update { it.copy(openingBot = null) }
@@ -1202,8 +1207,12 @@ internal class AppController(
         loadSessions(reset = true)
     }
 
-    private fun selectBot(source: String?) {
-        botsHidden()
+    private fun selectBot(
+        source: String?,
+        cancelBotOpen: Boolean = true,
+        sessionId: String? = null,
+    ) {
+        if (cancelBotOpen) botsHidden()
         sessionsJob?.cancel()
         cancelVoice()
         threadJob?.cancel()
@@ -1217,12 +1226,12 @@ internal class AppController(
         confirmedSessionModel = null
         confirmedSessionModelSession = null
         history.invalidate()
-        persist { it.copy(botProfile = source, selectedSessionId = null) }
+        persist { it.copy(botProfile = source, selectedSessionId = sessionId) }
         mutable.update {
             it.copy(
                 selectedBot = source,
                 connectionProfile = source?.removePrefix("profile:"),
-                selectedSession = null,
+                selectedSession = sessionId,
                 sessions = emptyList(),
                 sessionsLoading = false,
                 sessionsHaveMore = true,
