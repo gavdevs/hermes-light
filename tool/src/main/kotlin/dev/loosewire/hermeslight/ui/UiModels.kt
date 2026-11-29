@@ -260,6 +260,7 @@ data class ThreadActions(
     val onPositionChanged: (ThreadPosition) -> Unit = {},
     val onBack: () -> Unit = {},
     val onLongBack: () -> Unit = {},
+    val onMenu: () -> Unit = {},
     val onDraftChange: (String) -> Unit = {},
     val onSubmit: (String) -> Unit = {},
     val onAction: (String) -> Unit = {},

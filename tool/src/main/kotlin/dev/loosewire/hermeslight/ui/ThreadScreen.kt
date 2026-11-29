@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import dev.loosewire.hermeslight.RETRY_TRANSCRIPT_ACTION
+import dev.loosewire.hermeslight.Route
 import dev.loosewire.hermeslight.blockingDecisionFocusId
 import dev.loosewire.hermeslight.hw.WheelTurnSensitivity
 import dev.loosewire.hermeslight.ui.common.HintLine
@@ -168,7 +169,8 @@ internal fun ThreadScreen(
             CompactTopBar(
                 title = state.botName.ifBlank { state.title.ifBlank { "Thread" } },
                 modelLabel = state.modelSelector.ambientModelLabel(),
-                onBack = actions.onBack,
+                backLabel = Route.Thread.leadingLabel,
+                onBack = actions.onMenu,
                 status = state.status,
                 onStatusLongPress = actions.onDiagnostics,
             )

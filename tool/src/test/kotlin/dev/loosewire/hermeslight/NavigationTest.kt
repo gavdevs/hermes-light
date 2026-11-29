@@ -5,6 +5,22 @@ import kotlin.test.assertEquals
 
 class NavigationTest {
     @Test
+    fun `thread leading control is Menu on every arrival path while Back returns to Sessions`() {
+        for (arrival in listOf(Route.Home, Route.Sessions, Route.Bots, Route.Menu)) {
+            val stack = mutableListOf(Route.Home)
+            stack.open(arrival)
+            stack.open(Route.Thread)
+            assertEquals("Menu", stack.last().leadingLabel)
+            assertEquals(Route.Menu, stack.last().leadingDestination)
+            val backStack = stack.toMutableList()
+            backStack.removeAt(backStack.lastIndex)
+            assertEquals(Route.Sessions, backStack.last())
+            stack.open(requireNotNull(stack.last().leadingDestination))
+            assertEquals(listOf(Route.Home, Route.Menu), stack)
+        }
+    }
+
+    @Test
     fun `history opens a thread with exactly one parent per back press`() {
         val stack = mutableListOf(Route.Home)
         stack.open(Route.Menu)

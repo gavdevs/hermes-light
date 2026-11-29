@@ -203,6 +203,7 @@ private fun SimpleLightScreen<Unit>.Surface(
         }
     val back: () -> Unit = { if (route != Route.Home) goBack() }
     val setup: () -> Unit = { if (route != Route.Setup) open(controller, route, Route.Setup, voice) }
+    val menu: () -> Unit = { open(controller, route, Route.Menu, voice) }
     var composing by remember(state.selectedSession, state.profileVersion) { mutableStateOf(false) }
     var attaching by remember(state.selectedSession, state.profileVersion) { mutableStateOf(false) }
     var choosingModel by remember(state.selectedSession, state.profileVersion) { mutableStateOf(false) }
@@ -294,7 +295,8 @@ private fun SimpleLightScreen<Unit>.Surface(
                 if (row != null) state.selectedSession?.let { controller.rememberPosition(it, row, point.offsetPx) }
             },
             onBack = back,
-            onLongBack = setup,
+            onLongBack = if (route == Route.Thread) menu else setup,
+            onMenu = { open(controller, route, requireNotNull(Route.Thread.leadingDestination), voice) },
             onDraftChange = { text -> state.selectedSession?.let { controller.editDraft(it, text) } },
             onSubmit = { text ->
                 state.selectedSession?.let {

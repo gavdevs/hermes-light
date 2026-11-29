@@ -5,9 +5,9 @@ group: ktlint, colour guard, `scripts/check-square-corners.sh`, unit tests, asse
 
 ## A1. One thread identity
 
-- [ ] A1.1 The thread's top bar left control is **Menu** on every arrival path — from Home, from Sessions, from a bot, from a decision. No back chevron on a thread.
-- [ ] A1.2 Hardware Back from a thread returns to Sessions; long-back opens Menu. Nothing changes identity because of the route taken.
-- [ ] A1.3 Test: the top bar's left action resolves to Menu for the thread regardless of how it was opened.
+- [x] A1.1 The thread's top bar left control is **Menu** on every arrival path — from Home, from Sessions, from a bot, from a decision. No back chevron on a thread.
+- [x] A1.2 Hardware Back from a thread returns to Sessions; long-back opens Menu. Nothing changes identity because of the route taken.
+- [x] A1.3 Test: the top bar's left action resolves to Menu for the thread regardless of how it was opened.
 
 ## A2. Menu rows
 

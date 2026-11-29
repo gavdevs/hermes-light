@@ -9,6 +9,14 @@ internal enum class Route(
     Thread(Sessions),
     Bots(Menu),
     Setup(Menu),
+    ;
+
+    /** Thread chrome is top-level; hardware Back still uses the SDK parent stack. */
+    val leadingDestination: Route?
+        get() = if (this == Home || this == Thread) Menu else parent
+
+    val leadingLabel: String?
+        get() = if (this == Home || this == Thread) "Menu" else null
 }
 
 /** Use the SDK stack, including missing parents when opening a thread directly from Home. */
