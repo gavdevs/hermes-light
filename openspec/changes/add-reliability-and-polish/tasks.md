@@ -205,5 +205,5 @@ thinks a turn is live after it has ended, and keeps offering Stop.
 
 ## 21. Two small defects seen while verifying 0.3.5
 
-- [ ] 21.1 Reasoning row keeps saying "formulating…" after the reply has landed (seen on the AVD: hermes had already answered while the reasoning block still read `(-_-) formulating...`). The reasoning block must settle when its turn ends.
-- [ ] 21.2 A stray `Not found on the dashboard (HTTP 404)` hint renders at the top of a brand-new chat. It belongs to a stale session row, not the open thread — it must not appear in a session that loaded fine.
+- [x] 21.1 Reasoning row keeps saying "formulating…" after the reply has landed (seen on the AVD: hermes had already answered while the reasoning block still read `(-_-) formulating...`). The reasoning block must settle when its turn ends.
+- [x] 21.2 A stray `Not found on the dashboard (HTTP 404)` hint renders at the top of a brand-new chat. It belongs to a stale session row, not the open thread — it must not appear in a session that loaded fine.

@@ -107,6 +107,7 @@ internal fun AppState.openCreatedSession(
         positionOffset = 0,
         sessionsRequired = false,
         operationError = null,
+        sessionErrors = sessionErrors - id,
         conversations = conversations + (id to (conversations[id] ?: Conversation()).copy(composer = text)),
     )
 

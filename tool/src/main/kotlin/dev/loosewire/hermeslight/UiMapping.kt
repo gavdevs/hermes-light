@@ -95,7 +95,7 @@ internal fun AppState.sessionRows(
             age = ageLabel(session.updatedAtEpochMs, now),
             live = session.id in liveSessions,
             profileId = session.profile,
-            detail = session.preview,
+            detail = sessionErrors[session.id] ?: session.preview,
         )
     }
 
@@ -141,6 +141,25 @@ internal fun AppState.threadUi(): ThreadUi {
                     )
                 }
             }
+            if (message.displayKind == null && message.type == "reasoning") {
+                // A stored reasoning row that holds only the gateway's status line is not reasoning.
+                val trace =
+                    reasoningWithoutStatus(message.text).takeIf { it.isNotEmpty() }
+                        ?: reasoningWithoutStatus(message.reasoning)
+                return@flatMap if (trace.isEmpty()) {
+                    emptyList()
+                } else {
+                    listOf(
+                        ThreadMessageUi(
+                            id = id,
+                            kind = ThreadMessageKind.Reasoning,
+                            body = trace,
+                            timestamp = timestamp,
+                            expandableText = trace,
+                        ),
+                    )
+                }
+            }
             val body =
                 ThreadMessageUi(
                     id = id,
@@ -148,7 +167,6 @@ internal fun AppState.threadUi(): ThreadUi {
                         when {
                             message.displayKind != null -> ThreadMessageKind.System
                             message.role == "tool" || message.type == "tool" -> ThreadMessageKind.Tool
-                            message.type == "reasoning" -> ThreadMessageKind.Reasoning
                             message.role == "user" -> ThreadMessageKind.User
                             message.role == "assistant" -> ThreadMessageKind.Assistant
                             else -> ThreadMessageKind.System
@@ -159,16 +177,17 @@ internal fun AppState.threadUi(): ThreadUi {
                     toolOutcome = message.toolOutcome,
                     expandableText = message.text,
                 )
-            if (message.reasoning.isNullOrBlank()) {
+            val reasoning = message.reasoning?.let(::reasoningWithoutStatus)?.takeIf { it.isNotEmpty() }
+            if (reasoning == null) {
                 listOf(body)
             } else {
                 listOf(
                     ThreadMessageUi(
                         id = "$id:reasoning",
                         kind = ThreadMessageKind.Reasoning,
-                        body = message.reasoning,
+                        body = reasoning,
                         timestamp = timestamp,
-                        expandableText = message.reasoning,
+                        expandableText = reasoning,
                     ),
                     body,
                 )
@@ -204,7 +223,7 @@ internal fun AppState.threadUi(): ThreadUi {
         hasNewer = threadHasNewer,
         loading = threadLoading && messages.isEmpty(),
         loadingOlder = threadLoading && messages.isNotEmpty(),
-        error = operationError,
+        error = selectedSession?.let { sessionErrors[it] },
         emptyText = if (selectedSession == null) "Use History to choose a session." else "No messages yet.",
         status = statusUi(),
         composer = conversation.composer,

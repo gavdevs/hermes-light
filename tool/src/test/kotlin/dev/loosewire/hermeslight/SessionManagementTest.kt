@@ -18,6 +18,23 @@ import kotlin.test.assertTrue
 
 class SessionManagementTest {
     @Test
+    fun `session failure stays on its row while the healthy thread renders no error`() {
+        val missing = "Not found on the dashboard (HTTP 404)"
+        val state =
+            AppState(
+                selectedSession = "healthy",
+                sessions = listOf(session("stale", "Old chat"), session("healthy", "New chat", "Ready")),
+            ).withSessionError("stale", missing)
+
+        assertNull(state.threadUi().error)
+        val rows = state.sessionRows(now = 0)
+        assertEquals(missing, rows.first { it.id == "stale" }.detail)
+        assertEquals("Ready", rows.first { it.id == "healthy" }.detail)
+        assertEquals(missing, state.copy(selectedSession = "stale").threadUi().error)
+        assertTrue(state.deletedSession("stale").sessionErrors.isEmpty())
+    }
+
+    @Test
     fun `filter matches title and preview case-insensitively`() {
         val rows =
             listOf(

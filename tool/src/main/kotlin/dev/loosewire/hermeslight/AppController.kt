@@ -87,6 +87,7 @@ internal data class AppState(
     val endpoint: String = DEFAULT_ENDPOINT,
     val status: String = "connecting…",
     val operationError: String? = null,
+    val sessionErrors: Map<String, String> = emptyMap(),
     val connecting: Boolean = false,
     val authProviders: List<AuthProvider> = emptyList(),
     val passwordMode: Boolean = false,
@@ -426,6 +427,7 @@ internal class AppController(
                 connecting = true,
                 status = "connecting…",
                 operationError = null,
+                sessionErrors = emptyMap(),
                 sessionsSearch = null,
                 sessionsSearchLoading = false,
                 modelSelector = ModelSelectorState(),
@@ -817,7 +819,8 @@ internal class AppController(
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    if (remembered && error is ApiException && error.httpCode == 404) {
+                    if (epoch != connectionEpoch) return@launch
+                    if (remembered && error is ApiException && error.httpCode == 404 && mutable.value.selectedSession == id) {
                         mutable.update { it.clearMissingSession(id) }
                         activityWatchdog.focus(null)
                         persist {
@@ -828,7 +831,7 @@ internal class AppController(
                             )
                         }
                     } else {
-                        operationFailure(error)
+                        operationFailure(error, id)
                     }
                 } finally {
                     if (currentCoroutineContext().isActive) {
@@ -874,6 +877,7 @@ internal class AppController(
     private fun loadThreadPage(older: Boolean) {
         val saved = profile ?: return
         val epoch = connectionEpoch
+        val session = mutable.value.selectedSession ?: return
         if (mutable.value.threadLoading) return
         threadJob =
             scope.launch {
@@ -882,7 +886,7 @@ internal class AppController(
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    if (epoch == connectionEpoch) operationFailure(error)
+                    if (epoch == connectionEpoch) operationFailure(error, session)
                 }
             }
     }
@@ -1378,9 +1382,15 @@ internal class AppController(
         }
     }
 
-    private fun operationFailure(error: Exception) {
+    private fun operationFailure(
+        error: Exception,
+        session: String? = null,
+    ) {
         diagnostics.error("dashboard")
-        mutable.update { it.copy(operationError = error.message ?: "Dashboard request failed") }
+        val message = error.message ?: "Dashboard request failed"
+        mutable.update {
+            if (session == null) it.copy(operationError = message) else it.withSessionError(session, message)
+        }
     }
 
     fun sessionsShown() {
@@ -2129,7 +2139,7 @@ internal class AppController(
                             throw error
                         } catch (error: Exception) {
                             if (epoch != connectionEpoch) return@launch
-                            operationFailure(error)
+                            operationFailure(error, session)
                         }
                     }
                 } catch (error: CancellationException) {
@@ -2156,14 +2166,15 @@ internal class AppController(
                         val conversation = current.conversations[session] ?: Conversation()
                         val reconciled = conversation.copy(running = session in active).reconcile(page.messages)
                         val next = if (current.selectedSession == session) current.reconcileTranscript(page) else current
-                        next.copy(
-                            conversations = current.conversations + (session to reconciled),
-                        )
+                        next
+                            .copy(
+                                conversations = current.conversations + (session to reconciled),
+                            ).withSessionError(session, null)
                     }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    if (epoch == connectionEpoch && mutable.value.selectedSession == session) operationFailure(error)
+                    if (epoch == connectionEpoch) operationFailure(error, session)
                 }
             }
     }

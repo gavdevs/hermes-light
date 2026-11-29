@@ -780,7 +780,8 @@ private fun Conversation.completeMessage(event: GatewayEvent.MessageComplete): C
         stream =
             reply.copy(
                 text = event.text.ifEmpty { reply.text },
-                reasoning = event.reasoning ?: reply.reasoning,
+                // A stale status-only placeholder in the final frame never replaces real reasoning.
+                reasoning = preferredReasoning(event.reasoning, reply.reasoning) ?: reply.reasoning,
                 streaming = false,
             ),
         streamRevision = streamRevision + 1,
@@ -811,6 +812,28 @@ private fun Conversation.finishTurn(): Conversation {
 
 private fun Conversation.appendReasoning(text: String): Conversation {
     val reply = stream ?: LiveReply(text = "")
+    if (text.isEmpty()) {
+        // The gateway clears its spinner with an empty frame; a status line is not reasoning.
+        return if (isGatewayReasoningStatus(reply.reasoning)) {
+            copy(stream = reply.copy(reasoning = ""), streamRevision = streamRevision + 1)
+        } else {
+            this
+        }
+    }
+    if (isGatewayReasoningStatus(text)) {
+        // Thinking-channel chrome arrives once per model call. Show the latest status while the
+        // turn generates, but never stack spinner text onto a real reasoning trace.
+        if (isGatewayReasoningStatus(reply.reasoning)) {
+            val status = text.trim()
+            return if (reply.reasoning == status) {
+                this
+            } else {
+                copy(stream = reply.copy(reasoning = status), streamRevision = streamRevision + 1)
+            }
+        }
+        if (reply.reasoning.isNotBlank()) return this
+        return copy(stream = reply.copy(reasoning = text.trim()), streamRevision = streamRevision + 1)
+    }
     return copy(
         stream = reply.copy(reasoning = reply.reasoning + text),
         streamRevision = streamRevision + 1,
@@ -821,7 +844,7 @@ private fun Conversation.availableReasoning(text: String?): Conversation {
     if (text == null) return this
     val reply = stream ?: LiveReply(text = "")
     return copy(
-        stream = reply.copy(reasoning = text),
+        stream = reply.copy(reasoning = preferredReasoning(text, reply.reasoning) ?: text),
         streamRevision = streamRevision + 1,
     )
 }

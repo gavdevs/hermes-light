@@ -764,6 +764,72 @@ class ApiTest {
         }
 
     @Test
+    fun `stale display reasoning placeholder yields to the final raw trace`() =
+        runBlocking {
+            TestHttpServer { exchange ->
+                if (exchange.requestURI.path.endsWith("/messages")) {
+                    exchange.respondJson(
+                        200,
+                        """
+                        {
+                          "messages": [
+                            {
+                              "id": 1,
+                              "role": "assistant",
+                              "content": "one",
+                              "display_reasoning": "(-_-) formulating...",
+                              "reasoning": "Final raw trace"
+                            },
+                            {
+                              "id": 2,
+                              "role": "assistant",
+                              "content": "two",
+                              "display_reasoning": "Projected trace",
+                              "reasoning": "raw trace"
+                            },
+                            {
+                              "id": 3,
+                              "role": "assistant",
+                              "content": "three",
+                              "display_reasoning": "(-_-) formulating...",
+                              "reasoning_text": "Text trace"
+                            },
+                            {
+                              "id": 4,
+                              "role": "assistant",
+                              "content": "four",
+                              "reasoning": "(-_-) formulating..."
+                            },
+                            {
+                              "id": 5,
+                              "role": "assistant",
+                              "content": "five",
+                              "display_reasoning": "",
+                              "reasoning": "raw trace the projection hides"
+                            }
+                          ],
+                          "total": 5
+                        }
+                        """.trimIndent(),
+                    )
+                } else {
+                    exchange.respondEmpty(404)
+                }
+            }.use { server ->
+                val page =
+                    Api(newHttpClient()).messages(
+                        Endpoint.parse("${server.baseUrl}dash/"),
+                        id = "s",
+                        limit = 4,
+                    )
+                assertEquals(
+                    listOf("Final raw trace", "Projected trace", "Text trace", "(-_-) formulating...", null),
+                    page.messages.map { it.reasoning },
+                )
+            }
+        }
+
+    @Test
     fun `around window reports edges and refuses synthetic anchors`() =
         runBlocking {
             val requests = AtomicInteger(0)

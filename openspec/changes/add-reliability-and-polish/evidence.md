@@ -759,3 +759,58 @@ APK: `tool/build/outputs/apk/debug/tool-debug.apk`.
 Initial verification found only ktlint wrapping/indentation issues; those were corrected before
 the final successful gates. Existing SDK publication, compile-SDK/AGP compatibility and
 Conversation safe-call warnings remain unrelated.
+
+## 2026-11-28 — group 21: reasoning settlement and session error ownership (0.3.6 / 116)
+
+Reasoning distinguishes the gateway's status-only thinking placeholder from a model trace.
+The live placeholder is visible only while its reply is streaming and the turn is running;
+`message.complete`, `message.done`, `done` and authoritative idle/reconnect settle it immediately.
+Repeated status frames replace rather than accumulate; an empty status frame clears the placeholder
+without deleting a real trace. Final/available genuine reasoning wins over an echoed placeholder.
+Recovered transcript rows discard status-only reasoning, and a stale `display_reasoning` status
+cannot mask genuine raw reasoning. An intentionally empty dashboard projection remains empty.
+
+`ReasoningSettlementTest` covers active/completed rendering, done signals, idle reconnect,
+successive turns, repeated/cleared status frames, final traces and recovered rows.
+`ApiTest` covers stored display/raw reasoning precedence.
+
+Session failures previously wrote the global `operationError`, which `threadUi()` displayed
+regardless of the failed request's session. Thread open/paging, background approval reads and
+transcript refreshes now retain the requested session identity in `sessionErrors`. A healthy
+thread reads only its own entry; History shows the stale session's failure on that session's row.
+A successful open/page/refresh clears only the loaded session's request error. A late failure
+from an old session cannot contaminate a newly created chat. Deleted/missing session state drops
+its error, and reconnect clears errors from the previous connection.
+
+Host regression coverage exercises healthy transcript loading beside a stale 404, error visibility
+when selecting the failed entity, successful reopen, new-chat late failure, row-local display and
+missing/deleted-session cleanup. These assertions use the production render model, not an Android
+rendered screenshot.
+
+Version source: `tool/lighttool.toml`, **dev.loosewire.hermeslight, versionCode 116 /
+versionName 0.3.6**. Local/development SDK: `../light-sdk`, `main`,
+`e7efa62bd29d001a29a261c4b5f188ebfb12eca3`, origin `gavdevs/light-sdk`; existing dirty SDK files
+untouched. No dependency, permission, signing configuration or SDK changes.
+
+No adb/emulator, installation, screenshot, live gateway action, publication or push.
+Rendered LP3 layout and physical-wheel acceptance remain unverified by request.
+Canonical Obsidian vault unavailable; intended update:
+`local://hermes-light-036-vault-update.md`. No canonical note or hub was changed.
+
+Final verification after the last code edit:
+
+```sh
+export ANDROID_HOME="$HOME/.local/share/light-tern-toolchain/android-sdk"
+export JAVA_HOME="$HOME/.local/opt/temurin21"
+export PATH="$JAVA_HOME/bin:$PATH"
+scripts/check-square-corners.sh && ./gradlew -Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21" ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug --continue --console=plain
+```
+
+**Square-corner guard: ok. BUILD SUCCESSFUL in 20s.**
+JUnit XML: **461 tests / 45 classes; zero failures, errors or skips**.
+Targeted classes: ReasoningSettlement (14), Api (32), ThreadTranscript (15),
+SessionManagement (19), MissingSession (2), all passing.
+APK: `tool/build/outputs/apk/debug/tool-debug.apk`.
+Initial verification found a nullable local in the reasoning helper and ktlint layout issues;
+both were fixed before the final successful gates. Existing SDK publication, compile-SDK/AGP
+compatibility, safe-call and redundant-branch warnings remain unrelated.

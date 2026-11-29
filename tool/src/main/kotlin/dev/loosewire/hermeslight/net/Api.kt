@@ -13,6 +13,7 @@ import dev.loosewire.hermeslight.data.SessionDetail
 import dev.loosewire.hermeslight.data.SessionPage
 import dev.loosewire.hermeslight.data.SessionSummary
 import dev.loosewire.hermeslight.data.TranscriptMessage
+import dev.loosewire.hermeslight.storedReasoning
 import dev.loosewire.hermeslight.toolClarifications
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
@@ -777,10 +778,16 @@ class Api(
                     index = viewIndex,
                     around = around,
                 )
-        val reasoningElement =
-            message.display_reasoning?.takeIf { it is JsonPrimitive && it.isString }
-                ?: message.reasoning
-                ?: message.reasoning_text
+        val displayReasoning =
+            message.display_reasoning
+                ?.takeIf { it is JsonPrimitive && it.isString }
+                ?.let(::flattenText)
+        val reasoning =
+            storedReasoning(
+                displayReasoning,
+                message.reasoning?.let(::flattenText),
+                message.reasoning_text?.let(::flattenText),
+            )
         val tool =
             if (message.role == "tool" || message.type == "tool") {
                 toolMetadata(message.content, message.tool_name?.takeIf { it.isNotBlank() } ?: message.name)
@@ -791,7 +798,7 @@ class Api(
             rowId = rowId,
             role = message.role.orEmpty(),
             text = displayText(message.display_content, message.content),
-            reasoning = reasoningElement?.let(::flattenText)?.takeIf { it.isNotBlank() },
+            reasoning = reasoning,
             type = message.type,
             toolCallId = message.tool_call_id,
             timestampEpochMs = message.timestamp.asEpochMillisOrNull(),

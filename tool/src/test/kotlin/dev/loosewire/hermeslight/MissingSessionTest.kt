@@ -13,6 +13,7 @@ class MissingSessionTest {
             AppState(
                 selectedSession = "gone",
                 operationError = "Not found on the dashboard (HTTP 404)",
+                sessionErrors = mapOf("gone" to "Not found on the dashboard (HTTP 404)", "other" to "unavailable"),
                 positionRow = 12,
                 positionOffset = 20,
                 liveSessions = setOf("gone", "other"),
@@ -25,6 +26,7 @@ class MissingSessionTest {
         val cleared = state.clearMissingSession("gone")
         assertNull(cleared.selectedSession)
         assertNull(cleared.operationError)
+        assertEquals(mapOf("other" to "unavailable"), cleared.sessionErrors)
         assertNull(cleared.positionRow)
         assertTrue(cleared.sessionsRequired)
         assertFalse(cleared.threadLoading)

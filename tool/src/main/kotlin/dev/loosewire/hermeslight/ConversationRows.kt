@@ -114,8 +114,8 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
 
         for (prompt in prompts) if (!prompt.queued || prompt.status == PromptStatus.STARTED) promptRow(prompt)
         stream?.let { reply ->
-            if (reply.reasoning.isNotBlank()) {
-                add(ThreadMessageUi("live:reasoning", ThreadMessageKind.Reasoning, reply.reasoning))
+            liveReasoningBody(reply.reasoning, reply.streaming && running)?.let { reasoning ->
+                add(ThreadMessageUi("live:reasoning", ThreadMessageKind.Reasoning, reasoning))
             }
             reply.tool?.let {
                 add(ThreadMessageUi("live:tool", ThreadMessageKind.Tool, body = it, title = it, toolName = reply.toolName))

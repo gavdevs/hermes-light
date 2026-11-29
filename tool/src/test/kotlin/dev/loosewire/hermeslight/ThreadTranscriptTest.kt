@@ -180,6 +180,54 @@ class ThreadTranscriptTest {
             assertEquals(listOf(1, 2, 3), fixture.state.messages.map { it.rowId })
         }
 
+    @Test
+    fun `healthy thread load does not inherit a stale session error`() =
+        runBlocking {
+            val fixture = Fixture(window(1))
+            val missing = "Not found on the dashboard (HTTP 404)"
+            fixture.state = fixture.state.withSessionError("stale", missing)
+            fixture.reader.open("session", null)
+
+            val rendered = fixture.state.threadUi()
+            assertEquals("row 1", rendered.messages.single().body)
+            assertNull(rendered.error)
+            assertEquals(missing, fixture.state.sessionErrors["stale"])
+            assertEquals(
+                missing,
+                fixture.state
+                    .copy(selectedSession = "stale")
+                    .threadUi()
+                    .error,
+            )
+        }
+
+    @Test
+    fun `successful reopen clears only that session request error`() =
+        runBlocking {
+            val fixture = Fixture(window(1))
+            fixture.state =
+                fixture.state
+                    .withSessionError("session", "Not found on the dashboard (HTTP 404)")
+                    .withSessionError("other", "Dashboard unavailable")
+            assertEquals("Not found on the dashboard (HTTP 404)", fixture.state.threadUi().error)
+
+            fixture.reader.open("session", null)
+
+            assertNull(fixture.state.threadUi().error)
+            assertEquals(mapOf("other" to "Dashboard unavailable"), fixture.state.sessionErrors)
+        }
+
+    @Test
+    fun `new chat cannot acquire a late failure from the previously selected session`() {
+        val created =
+            AppState(selectedSession = "stale")
+                .openCreatedSession("new")
+                .withSessionError("stale", "Not found on the dashboard (HTTP 404)")
+        assertEquals("new", created.threadUi().sessionId)
+        assertNull(created.threadUi().error)
+        assertEquals("Not found on the dashboard (HTTP 404)", created.copy(selectedSession = "stale").threadUi().error)
+    }
+
     private class Fixture(
         var latest: MessageWindow,
     ) {

@@ -265,12 +265,22 @@ internal fun AppState.deletedSession(id: String): AppState {
         positionOffset = if (wasSelected) 0 else positionOffset,
         conversations = conversations - id,
         desktopNotices = desktopNotices - id,
+        sessionErrors = sessionErrors - id,
         liveSessions = liveSessions - id,
         sessionsRequired = if (wasSelected) true else sessionsRequired,
         historyAction = null,
         historyError = null,
     )
 }
+
+/** Session request failures belong to that entity, never whichever thread is now selected. */
+internal fun AppState.withSessionError(
+    session: String,
+    message: String?,
+): AppState =
+    copy(
+        sessionErrors = if (message == null) sessionErrors - session else sessionErrors + (session to message),
+    )
 
 private fun failureReason(error: Exception): String =
     error.message

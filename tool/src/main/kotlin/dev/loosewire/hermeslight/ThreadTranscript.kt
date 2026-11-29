@@ -24,7 +24,7 @@ internal class ThreadTranscript(
             if (existing.selectedSession != session) {
                 existing
             } else {
-                val next = existing.reconcileTranscript(window)
+                val next = existing.withSessionError(session, null).reconcileTranscript(window)
                 val conversation = next.conversations[session]
                 if (conversation == null || window.hasNewer) {
                     next
@@ -71,11 +71,11 @@ internal class ThreadTranscript(
         val session = initial.selectedSession ?: return
         if (initial.threadLoading || !(if (older) initial.threadHasOlder else initial.threadHasNewer)) return
         val anchor = (if (older) initial.messages.firstOrNull() else initial.messages.lastOrNull())?.rowId ?: return
-        update { it.copy(threadLoading = true, operationError = null) }
+        update { it.withSessionError(session, null).copy(threadLoading = true) }
         try {
             val window = checkedWindow { around(session, anchor) }
             if (current()) {
-                update { if (it.selectedSession == session) it.reconcileTranscript(window) else it }
+                update { if (it.selectedSession == session) it.withSessionError(session, null).reconcileTranscript(window) else it }
             }
         } finally {
             if (current() && currentCoroutineContext().isActive) {

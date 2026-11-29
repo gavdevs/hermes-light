@@ -152,6 +152,7 @@ internal fun AppState.clearMissingSession(id: String): AppState =
             threadHasNewer = false,
             threadLoading = false,
             operationError = null,
+            sessionErrors = sessionErrors - id,
             conversations = conversations - id,
             desktopNotices = desktopNotices - id,
             liveSessions = liveSessions - id,
