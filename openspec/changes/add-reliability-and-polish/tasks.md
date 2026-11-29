@@ -202,3 +202,8 @@ thinks a turn is live after it has ended, and keeps offering Stop.
 - [x] 20.2 Watchdog: if the app has had no turn event for 60 s while the session is focused, re-read the session's live state and clear a false running flag.
 - [x] 20.3 The stop control follows only reconciled state: never show stop for a run the gateway no longer reports (server's active list is the tiebreaker).
 - [x] 20.4 Tests: done clears, error clears, reconnect-with-idle clears, watchdog clears after silence, and a genuinely running turn keeps stop visible.
+
+## 21. Two small defects seen while verifying 0.3.5
+
+- [ ] 21.1 Reasoning row keeps saying "formulating…" after the reply has landed (seen on the AVD: hermes had already answered while the reasoning block still read `(-_-) formulating...`). The reasoning block must settle when its turn ends.
+- [ ] 21.2 A stray `Not found on the dashboard (HTTP 404)` hint renders at the top of a brand-new chat. It belongs to a stale session row, not the open thread — it must not appear in a session that loaded fine.
