@@ -5,11 +5,11 @@ ktlint, colour guard, `scripts/check-square-corners.sh`, unit tests, assembleDeb
 
 ## A. File card and viewer
 
-- [ ] A1.1 Detect a file result: tool content JSON with `resolved_path` (+`bytes_written`) or `path` (+`size`); derive name, extension and a human size. Other tool JSON must be unaffected.
-- [ ] A1.2 Render a card: filename on the first line, `ext · size` and the tool caption on the second, `open` action; square frame, one border, no emoji. Wheel-focusable like other rows.
-- [ ] A1.3 Full-screen viewer: `X` top-left closes and returns focus to the card; title = filename; body = text from `GET api/files/read?path=…` (decode `data_url`), monospace, wheel-scrollable, preserving leading whitespace; images render inline; anything else shows `binary · <mime> · <size>` and its path.
-- [ ] A1.4 Failure is named: a 404/unreadable file shows `cannot read this file` inside the viewer, with the path, and the card stays usable.
-- [ ] A1.5 Tests: card detection (write/read shapes, non-file JSON ignored), size formatting, text decode, failure state, viewer close restores focus.
+- [x] A1.1 Detect a file result: tool content JSON with `resolved_path` (+`bytes_written`) or `path` (+`size`); derive name, extension and a human size. Other tool JSON must be unaffected.
+- [x] A1.2 Render a card: filename on the first line, `ext · size` and the tool caption on the second, `open` action; square frame, one border, no emoji. Wheel-focusable like other rows.
+- [x] A1.3 Full-screen viewer: `X` top-left closes and returns focus to the card; title = filename; body = text from `GET api/files/read?path=…` (decode `data_url`), monospace, wheel-scrollable, preserving leading whitespace; images render inline; anything else shows `binary · <mime> · <size>` and its path.
+- [x] A1.4 Failure is named: a 404/unreadable file shows `cannot read this file` inside the viewer, with the path, and the card stays usable.
+- [x] A1.5 Tests: card detection (write/read shapes, non-file JSON ignored), size formatting, text decode, failure state, viewer close restores focus.
 
 ## B. Question card shapes
 

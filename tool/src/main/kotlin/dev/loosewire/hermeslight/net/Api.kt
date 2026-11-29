@@ -15,6 +15,7 @@ import dev.loosewire.hermeslight.data.SessionSummary
 import dev.loosewire.hermeslight.data.TranscriptMessage
 import dev.loosewire.hermeslight.storedReasoning
 import dev.loosewire.hermeslight.toolClarifications
+import dev.loosewire.hermeslight.ui.detectFileResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -122,6 +123,39 @@ class Api(
                 cause = exception,
             )
         }
+    }
+
+    /**
+     * Read one workspace file for the viewer. [path] is the absolute resolved path from a file tool
+     * result and travels as a single encoded query value.
+     */
+    suspend fun readFile(
+        endpoint: Endpoint,
+        path: String,
+    ): DashboardFile {
+        require(path.isNotBlank()) { "File path must not be blank" }
+        val body = getJson(endpoint, emptyList(), mapOf("path" to path), basePath = "api/files/read")
+        val wire = decode<FileReadWire>(body)
+        val dataUrl =
+            wire.data_url?.takeIf { it.isNotBlank() }
+                ?: throw ApiException(
+                    message = "Dashboard returned an unreadable file payload",
+                    kind = ApiErrorKind.INVALID_RESPONSE,
+                )
+        val size =
+            wire.size.asLongOrNull()?.takeIf { it >= 0L }
+                ?: throw ApiException(
+                    message = "Dashboard returned an unreadable file size",
+                    kind = ApiErrorKind.INVALID_RESPONSE,
+                )
+        val resolvedPath = wire.path?.takeIf { it.isNotBlank() } ?: path
+        return DashboardFile(
+            name = wire.name?.takeIf { it.isNotBlank() } ?: resolvedPath.substringAfterLast('/').ifBlank { resolvedPath },
+            path = resolvedPath,
+            size = size,
+            mimeType = wire.mime_type?.takeIf { it.isNotBlank() } ?: "application/octet-stream",
+            dataUrl = dataUrl,
+        )
     }
 
     /** Read-only menu snapshot; zero is shown only after a successful jobs response. */
@@ -807,6 +841,7 @@ class Api(
             toolOutcome = tool?.outcome,
             toolCalls = toolCallNames(message.tool_calls),
             toolClarifications = if (tool != null) toolClarifications(message.content) else emptyList(),
+            file = if (tool != null) detectFileResult(flattenText(message.content)) else null,
         )
     }
 
@@ -887,6 +922,15 @@ private data class SessionMutationSnapshotWire(
 @Serializable
 private data class AudioTranscriptWire(
     val transcript: String,
+)
+
+@Serializable
+private data class FileReadWire(
+    val name: String? = null,
+    val path: String? = null,
+    val size: JsonElement? = null,
+    val mime_type: String? = null,
+    val data_url: String? = null,
 )
 
 @Serializable

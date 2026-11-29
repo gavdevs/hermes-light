@@ -16,6 +16,7 @@ import dev.loosewire.hermeslight.net.ApiException
 import dev.loosewire.hermeslight.net.AttachmentUpload
 import dev.loosewire.hermeslight.net.Auth
 import dev.loosewire.hermeslight.net.AuthProvider
+import dev.loosewire.hermeslight.net.DashboardFile
 import dev.loosewire.hermeslight.net.Endpoint
 import dev.loosewire.hermeslight.net.Gateway
 import dev.loosewire.hermeslight.net.GatewayConnection
@@ -200,6 +201,12 @@ internal class AppController(
     private var confirmedSessionModel: ModelOption? = null
     private var confirmedSessionModelSession: String? = null
     private val api = Api(client, tokenProvider = { profile?.takeIf { it.authMode == AuthMode.TOKEN }?.token })
+
+    suspend fun readFile(path: String): DashboardFile {
+        val saved = profile ?: error("Not connected to the dashboard")
+        return api.readFile(Endpoint.parse(saved.endpoint), path)
+    }
+
     private val history =
         SessionManagement(
             state = { mutable.value },

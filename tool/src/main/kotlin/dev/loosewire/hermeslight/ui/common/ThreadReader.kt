@@ -38,6 +38,7 @@ import dev.loosewire.hermeslight.ui.ThreadMessageUi
 import dev.loosewire.hermeslight.ui.ThreadNoticeKind
 import dev.loosewire.hermeslight.ui.ThreadNoticeUi
 import dev.loosewire.hermeslight.ui.ThreadPosition
+import dev.loosewire.hermeslight.ui.toolCaption
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filter
@@ -61,6 +62,15 @@ class ThreadReader internal constructor(
     /** True once the session's saved position or blocking decision focus has been applied. */
     var restorationCompleted by mutableStateOf(false)
         private set
+
+    /** Retained with the reader, so covering the transcript never loses its card or scroll anchor. */
+    var openFile by mutableStateOf<ThreadMessageUi?>(null)
+        private set
+
+    fun closeFile() {
+        openFile?.let { focusId = it.id }
+        openFile = null
+    }
 
     internal var messages: List<ThreadMessageUi> = emptyList()
     internal var onPositionChanged: (ThreadPosition) -> Unit = {}
@@ -180,6 +190,10 @@ class ThreadReader internal constructor(
 
     fun activate(): Boolean {
         val message = focusedMessage() ?: return false
+        if (message.file != null) {
+            openFile = message
+            return true
+        }
         message.action?.let {
             onAction(it)
             return true
@@ -573,6 +587,18 @@ private fun ThreadMessageRow(
     val activate: () -> Unit = {
         reader.focusOn(message.id)
         reader.activate()
+    }
+
+    val file = message.file
+    if (file != null) {
+        FileCard(
+            file = file,
+            caption = message.toolCaption(),
+            focused = focused,
+            onOpen = activate,
+            modifier = modifier,
+        )
+        return
     }
 
     FocusRow(

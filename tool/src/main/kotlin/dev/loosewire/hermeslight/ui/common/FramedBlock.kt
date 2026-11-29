@@ -67,14 +67,20 @@ internal fun Modifier.wheelFocusMark(
 internal fun FramedBlock(
     borderColor: Color,
     modifier: Modifier = Modifier,
+    focused: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier =
             modifier
                 .fillMaxWidth()
-                .border(FRAMED_BLOCK_BORDER_WIDTH, borderColor, FRAMED_BLOCK_SHAPE)
-                .padding(
+                .then(
+                    if (focused) {
+                        Modifier.wheelFocusMark(true, FocusZone.Composer)
+                    } else {
+                        Modifier.border(FRAMED_BLOCK_BORDER_WIDTH, borderColor, FRAMED_BLOCK_SHAPE)
+                    },
+                ).padding(
                     horizontal = 0.5f.gridUnitsAsDp(),
                     vertical = 0.35f.verticalGridUnitsAsDp(),
                 ),

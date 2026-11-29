@@ -366,6 +366,7 @@ private fun SimpleLightScreen<Unit>.Surface(
             },
             onSelectModel = controller::selectModel,
             onConfirmModel = controller::confirmModel,
+            readFile = controller::readFile,
         )
     LightTheme(colors = LightThemeColors.Dark) {
         CompositionLocalProvider(LocalScreenWheel provides wheel) {

@@ -90,6 +90,14 @@ internal fun ThreadScreen(
     // A stop target that no longer exists never keeps focus: fall back to Send immediately.
     val wheelFocus = if (focus == ThreadWheelFocus.Stop && !state.running) ThreadWheelFocus.Send else focus
 
+    reader.openFile?.file?.let { file ->
+        FileViewerScreen(file, actions.readFile) {
+            reader.closeFile()
+            focus = ThreadWheelFocus.Thread
+        }
+        return
+    }
+
     WheelScroll(
         turnSensitivity =
             when {
@@ -138,7 +146,8 @@ internal fun ThreadScreen(
                     ThreadWheelFocus.Thread -> {
                         val action = reader.focusedMessage()?.action
                         when {
-                            action != null || reader.focusedMessage()?.decisionOption == true -> reader.activate()
+                            reader.focusedMessage()?.file != null ||
+                                action != null || reader.focusedMessage()?.decisionOption == true -> reader.activate()
                             reader.focusedMessage()?.kind == ThreadMessageKind.Tool ||
                                 reader.focusedMessage()?.kind == ThreadMessageKind.Reasoning -> reader.activate()
                             state.canSendDraft() -> actions.onSubmit(state.composer)

@@ -3,6 +3,7 @@ package dev.loosewire.hermeslight.ui
 import dev.loosewire.hermeslight.ComposerAttachment
 import dev.loosewire.hermeslight.ModelOption
 import dev.loosewire.hermeslight.ModelSelectorState
+import dev.loosewire.hermeslight.net.DashboardFile
 
 /*
  * The complete, immutable surface the screens need from the application layer.
@@ -169,6 +170,8 @@ data class ThreadMessageUi(
     val decisionOption: Boolean = false,
     /** First unanswered option needing attention, even when an undelivered result disables it. */
     val decisionFocusId: String? = null,
+    /** A detected file result; opening it never expands or mutates the tool result. */
+    val file: FileResult? = null,
 )
 
 /** Expand choices only at the reading surface, keeping request identity in application state. */
@@ -274,6 +277,7 @@ data class ThreadActions(
     val onDiagnostics: () -> Unit = {},
     val onPickAttachment: (Boolean) -> Unit = {},
     val onRemoveAttachment: (String) -> Unit = {},
+    val readFile: suspend (String) -> DashboardFile = { error("Not connected to the dashboard") },
 )
 
 // -- Bots -----------------------------------------------------------------------------------------

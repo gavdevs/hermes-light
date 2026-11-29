@@ -12,6 +12,7 @@ import dev.loosewire.hermeslight.ui.ThreadNoticeUi
 import dev.loosewire.hermeslight.ui.ThreadPosition
 import dev.loosewire.hermeslight.ui.ThreadUi
 import dev.loosewire.hermeslight.ui.VoicePhase
+import dev.loosewire.hermeslight.ui.detectFileResult
 import dev.loosewire.hermeslight.voice.Listener
 import java.time.Instant
 import java.time.ZoneId
@@ -190,22 +191,25 @@ internal fun AppState.threadUi(): ThreadUi {
                     )
                 }
             }
+            val kind =
+                when {
+                    message.file != null -> ThreadMessageKind.Tool
+                    message.displayKind != null -> ThreadMessageKind.System
+                    message.role == "tool" || message.type == "tool" -> ThreadMessageKind.Tool
+                    message.role == "user" -> ThreadMessageKind.User
+                    message.role == "assistant" -> ThreadMessageKind.Assistant
+                    else -> ThreadMessageKind.System
+                }
             val body =
                 ThreadMessageUi(
                     id = id,
-                    kind =
-                        when {
-                            message.displayKind != null -> ThreadMessageKind.System
-                            message.role == "tool" || message.type == "tool" -> ThreadMessageKind.Tool
-                            message.role == "user" -> ThreadMessageKind.User
-                            message.role == "assistant" -> ThreadMessageKind.Assistant
-                            else -> ThreadMessageKind.System
-                        },
+                    kind = kind,
                     body = message.text,
                     timestamp = timestamp,
                     toolName = message.toolName ?: toolNames[message.toolCallId] ?: message.toolCallId,
                     toolOutcome = message.toolOutcome,
                     expandableText = message.text,
+                    file = message.file ?: if (kind == ThreadMessageKind.Tool) detectFileResult(message.text) else null,
                 )
             val reasoning = message.reasoning?.let(::reasoningWithoutStatus)?.takeIf { it.isNotEmpty() }
             if (reasoning == null) {

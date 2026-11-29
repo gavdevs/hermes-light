@@ -4,6 +4,7 @@ import dev.loosewire.hermeslight.net.Api
 import dev.loosewire.hermeslight.net.Endpoint
 import dev.loosewire.hermeslight.net.TestHttpServer
 import dev.loosewire.hermeslight.net.newHttpClient
+import dev.loosewire.hermeslight.ui.FileResult
 import dev.loosewire.hermeslight.ui.ThreadMessageKind
 import dev.loosewire.hermeslight.ui.toolSummary
 import kotlinx.coroutines.runBlocking
@@ -51,6 +52,36 @@ class ToolTranscriptTest {
                     ),
                     ui.messages.filter { it.kind == ThreadMessageKind.Tool }.map { it.toolSummary() },
                 )
+            }
+        }
+
+    @Test
+    fun `file cards survive lossy dashboard captions and display kinds`() =
+        runBlocking {
+            TestHttpServer { exchange ->
+                exchange.respondJson(
+                    200,
+                    """
+                    {"messages":[
+                      {"id":1,"role":"tool","name":"write_file","display_kind":"tool",
+                       "display_content":"wrote SOUL.md",
+                       "content":"{\"bytes_written\":8213,\"dirs_created\":true,\"verified\":true,\"resolved_path\":\"/home/gav/…/SOUL.md\"}"},
+                      {"id":2,"role":"tool","name":"read_file","display_content":"read notes.txt",
+                       "content":{"path":"/tmp/notes.txt","size":9231}},
+                      {"id":3,"role":"tool","name":"terminal","display_content":"ok",
+                       "content":{"exit_code":0}}
+                    ],"total":3}
+                    """.trimIndent(),
+                )
+            }.use { server ->
+                val page = Api(newHttpClient()).messages(Endpoint.parse(server.baseUrl), "session")
+                val rows = AppState(messages = page.messages).threadUi().messages
+                assertEquals(ThreadMessageKind.Tool, rows[0].kind)
+                assertEquals(FileResult("/home/gav/…/SOUL.md", 8213), rows[0].file)
+                assertEquals(FileResult("/tmp/notes.txt", 9231), rows[1].file)
+                assertEquals(null, rows[2].file)
+                assertEquals("ok", rows[2].body)
+                assertEquals("· terminal — ok", rows[2].toolSummary())
             }
         }
 

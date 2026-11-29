@@ -88,6 +88,14 @@ internal fun HomeScreen(
         if (thread.canSendDraft()) actions.threadActions.onSubmit(thread.composer)
     }
 
+    reader.openFile?.file?.let { file ->
+        FileViewerScreen(file, actions.threadActions.readFile) {
+            reader.closeFile()
+            focus = HomeWheelFocus.Thread
+        }
+        return
+    }
+
     WheelScroll(
         turnSensitivity =
             when {

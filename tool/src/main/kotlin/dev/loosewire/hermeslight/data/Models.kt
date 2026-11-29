@@ -8,6 +8,7 @@
 package dev.loosewire.hermeslight.data
 
 import dev.loosewire.hermeslight.ToolClarification
+import dev.loosewire.hermeslight.ui.FileResult
 import kotlinx.serialization.Serializable
 
 /** How the stored profile authenticates against the dashboard. */
@@ -127,6 +128,8 @@ data class TranscriptMessage(
     val toolCalls: Map<String, String> = emptyMap(),
     /** Parsed from raw tool content, never from the dashboard's lossy display caption. */
     val toolClarifications: List<ToolClarification> = emptyList(),
+    /** Detected from raw tool content before a dashboard display projection can discard its path. */
+    val file: FileResult? = null,
 )
 
 /**
