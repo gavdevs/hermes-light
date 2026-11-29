@@ -207,3 +207,19 @@ thinks a turn is live after it has ended, and keeps offering Stop.
 
 - [x] 21.1 Reasoning row keeps saying "formulating…" after the reply has landed (seen on the AVD: hermes had already answered while the reasoning block still read `(-_-) formulating...`). The reasoning block must settle when its turn ends.
 - [x] 21.2 A stray `Not found on the dashboard (HTTP 404)` hint renders at the top of a brand-new chat. It belongs to a stale session row, not the open thread — it must not appear in a session that loaded fine.
+
+## 22. Latest messages missing / thread opens empty (owner, reproducibly)
+
+Reported: the newest agent messages often do not appear, and opening a session sometimes says "No
+messages yet." even though it has plenty. Checked: `GET api/sessions/{id}/messages` answers correctly
+for the parameters the app uses (limit/offset/order/include_compacted all return the transcript), so the
+fault is the **id** or the refresh path, not the query:
+- we open and fetch with the stored/selected id; a branched or compacted session's stored id can hold no
+  messages while its tip does — a 200 with an empty list, which the UI renders as "No messages yet.";
+- a thread opened before the socket settles is never re-fetched, so the tail stays stale.
+
+- [ ] 22.1 On open: fetch; if the window comes back empty (or all rows are missing), resolve the current tip via `latest-descendant`, fetch again with that id, and adopt it for the thread and for submits.
+- [ ] 22.2 Distinguish failure from emptiness: a 404/transport error must show an explicit error with retry — never "No messages yet." for a session that exists.
+- [ ] 22.3 Refresh the tail on every reconnect, on app resume, and when a thread regains focus: fetch the latest window and reconcile (replace the last window, keep loaded history).
+- [ ] 22.4 Live delta that arrives for a session whose thread is open but whose id differs (stored vs runtime) must still land in the open thread.
+- [ ] 22.5 Tests: empty-first-fetch → descendant refetch; 404 → error not empty; resume refreshes tail; alias-id delta applies.
