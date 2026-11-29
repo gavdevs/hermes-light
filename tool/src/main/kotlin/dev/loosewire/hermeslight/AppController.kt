@@ -110,6 +110,7 @@ internal data class AppState(
     val botsLoaded: Boolean = false,
     val botsLoading: Boolean = false,
     val selectedBot: String? = null,
+    val openingBot: String? = null,
     val selectedSession: String? = null,
     val createdSession: String? = null,
     val creatingSession: Boolean = false,
@@ -152,6 +153,8 @@ internal class AppController(
     private var threadJob: Job? = null
     private var creationJob: Job? = null
     private var botsJob: Job? = null
+    private var botOpenJob: Job? = null
+    private var botOpenRevision = 0
     private var menuJob: Job? = null
     private var menuVisible = false
     private var positionSaveJob: Job? = null
@@ -317,6 +320,7 @@ internal class AppController(
         threadJob?.cancel()
         creationJob?.cancel()
         botsJob?.cancel()
+        botsHidden()
         menuJob?.cancel()
         historyJob?.cancel()
         sessionsSearchJob?.cancel()
@@ -365,6 +369,7 @@ internal class AppController(
         threadJob?.cancel()
         creationJob?.cancel()
         botsJob?.cancel()
+        botsHidden()
         menuJob?.cancel()
         historyJob?.cancel()
         sessionsSearchJob?.cancel()
@@ -407,6 +412,7 @@ internal class AppController(
         persist: Boolean = false,
     ) {
         val epoch = ++connectionEpoch
+        botsHidden()
         activityWatchdog.focus(null)
         diagnosticsSender = null
         diagnosticsOwner = null
@@ -946,7 +952,67 @@ internal class AppController(
             }
     }
 
-    fun selectBot(source: String?) {
+    fun botsHidden() {
+        botOpenRevision++
+        botOpenJob?.cancel()
+        mutable.update { it.copy(openingBot = null) }
+    }
+
+    fun openBot(
+        source: String,
+        onOpened: () -> Unit,
+    ) {
+        if (creationJob?.isActive == true) return
+        val saved = profile ?: return
+        val botProfile =
+            mutable.value.bots
+                .firstOrNull { it.id == source }
+                ?.profile ?: return
+        selectBot(source)
+        val revision = botOpenRevision
+        val epoch = connectionEpoch
+        mutable.update { it.copy(openingBot = source, operationError = null) }
+        botOpenJob =
+            scope.launch {
+                try {
+                    openMainBotSession(
+                        profile = botProfile,
+                        sessions = { name, offset ->
+                            api.sessions(Endpoint.parse(saved.endpoint), profile = name, offset = offset).also {
+                                if (epoch != connectionEpoch || revision != botOpenRevision) throw CancellationException()
+                            }
+                        },
+                        open = { row ->
+                            mutable.update { it.copy(sessions = listOf(row)) }
+                            openSession(row.id)
+                            loadSessions(reset = true)
+                            onOpened()
+                        },
+                        create = {
+                            createSession {
+                                loadSessions(reset = true)
+                                if (epoch == connectionEpoch && revision == botOpenRevision) onOpened()
+                            }
+                        },
+                    )
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (epoch == connectionEpoch && revision == botOpenRevision) operationFailure(error)
+                } finally {
+                    if (revision == botOpenRevision) mutable.update { it.copy(openingBot = null) }
+                }
+            }
+    }
+
+    fun showBotSessions(source: String?) {
+        selectBot(source)
+        loadSessions(reset = true)
+    }
+
+    private fun selectBot(source: String?) {
+        botsHidden()
+        sessionsJob?.cancel()
         cancelVoice()
         threadJob?.cancel()
         historyJob?.cancel()
@@ -965,6 +1031,8 @@ internal class AppController(
                 selectedBot = source,
                 selectedSession = null,
                 sessions = emptyList(),
+                sessionsLoading = false,
+                sessionsHaveMore = true,
                 messages = emptyList(),
                 positionRow = null,
                 sessionsQuery = "",
@@ -976,7 +1044,6 @@ internal class AppController(
                 modelSelector = ModelSelectorState(),
             )
         }
-        loadSessions(reset = true)
     }
 
     /**

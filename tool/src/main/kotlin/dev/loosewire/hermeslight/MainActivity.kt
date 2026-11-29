@@ -148,6 +148,7 @@ private class DestinationScreen(
         controller.cancelVoice()
         if (route == Route.Menu) controller.menuHidden()
         if (route == Route.Thread) controller.threadHidden()
+        if (route == Route.Bots) controller.botsHidden()
     }
 
     override fun onAppPause() {
@@ -438,13 +439,13 @@ private fun SimpleLightScreen<Unit>.Surface(
                         ),
                         MenuActions(
                             onSessions = {
-                                if (state.selectedBot != null) controller.selectBot(null)
+                                if (state.selectedBot != null) controller.showBotSessions(null)
                                 open(controller, route, Route.Sessions, voice)
                             },
                             onBots = { open(controller, route, Route.Bots, voice) },
                             onSettings = setup,
                             onOpenSession = {
-                                if (state.selectedBot != null) controller.selectBot(null)
+                                if (state.selectedBot != null) controller.showBotSessions(null)
                                 controller.openSession(it)
                                 open(controller, route, Route.Thread, voice)
                             },
@@ -510,26 +511,29 @@ private fun SimpleLightScreen<Unit>.Surface(
                     BotsScreen(
                         BotsUi(
                             bots =
-                                listOf(BotRowUi("", "All sessions", "all")) +
-                                    state.bots.map {
-                                        BotRowUi(
-                                            id = it.id,
-                                            name = it.name,
-                                            source = it.source ?: "profile",
-                                            sessionCount = it.count,
-                                            profileId = it.profile,
-                                            detail = botDetail(it.model, it.gatewayRunning),
-                                        )
-                                    },
+                                state.bots.map {
+                                    BotRowUi(
+                                        id = it.id,
+                                        name = it.name,
+                                        source = it.source ?: "profile",
+                                        sessionCount = it.count,
+                                        profileId = it.profile,
+                                        detail = botDetail(it.model, it.gatewayRunning),
+                                    )
+                                },
                             selectedBotId = state.selectedBot,
                             position = position.list,
                             loading = state.botsLoading,
+                            opening = state.openingBot != null || state.creatingSession,
                             loadError = state.operationError,
                             status = state.statusUi(),
                         ),
                         BotsActions(
                             onOpenBot = {
-                                controller.selectBot(it.takeIf(String::isNotEmpty))
+                                controller.openBot(it) { open(controller, route, Route.Thread, voice) }
+                            },
+                            onShowSessions = {
+                                controller.showBotSessions(it)
                                 open(controller, route, Route.Sessions, voice)
                             },
                             onLoadBots = controller::loadBots,

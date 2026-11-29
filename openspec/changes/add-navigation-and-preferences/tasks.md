@@ -16,10 +16,10 @@ group: ktlint, colour guard, `scripts/check-square-corners.sh`, unit tests, asse
 
 ## A3. Bots as a place (web-UI parity)
 
-- [ ] A3.1 The Bots page lists every profile with its model and gateway state.
-- [ ] A3.2 Choosing a bot opens that bot's **main session**: its newest non-empty session for that profile, resolved via the session list filtered by profile; if the bot has no sessions, create one and open it.
-- [ ] A3.3 Long-press a bot opens that bot's session list (filtered to the profile).
-- [ ] A3.4 Tests: main-session resolution (newest, skips empty, creates when none), long-press route.
+- [x] A3.1 The Bots page lists every profile with its model and gateway state.
+- [x] A3.2 Choosing a bot opens that bot's **main session**: its newest non-empty session for that profile, resolved via the session list filtered by profile; if the bot has no sessions, create one and open it.
+- [x] A3.3 Long-press a bot opens that bot's session list (filtered to the profile).
+- [x] A3.4 Tests: main-session resolution (newest, skips empty, creates when none), long-press route.
 
 ## A4. Counts that don't flash
 

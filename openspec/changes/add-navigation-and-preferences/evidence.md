@@ -16,3 +16,12 @@
 - Passed: `ktlintCheck`, `checkColorLiterals`, `scripts/check-square-corners.sh`, `:tool:assembleDebug`.
 - `:tool:testDebugUnitTest`: 477 tests, 476 passed. Unrelated `ThreadRefreshTest.thread regaining focus…` failed during fixture teardown: `TestHttpServer.kt:133`, `Missing request target` on an incomplete HTTP request. No production/thread-refresh or fixture changes were made; no retry to mask the failure.
 - No device access; Group B untouched.
+
+## A3 — Bots as a place
+
+- Bots lists real profiles only, with model and gateway state. Click resolves the newest non-empty session across profile-filtered pages; a known zero message count is empty even with a stale preview. Missing counts use nonblank previews; missing timestamps preserve server recent order.
+- With no non-empty session, use the existing gateway creation flow and open the created thread. Failed/cancelled resolution never creates a replacement. Leaving Bots or changing connection/profile fences stale navigation callbacks.
+- Touch long-press and wheel hold open the bot-filtered Sessions list. Normal bot selection opens Thread directly; the SDK stack retains Sessions as its hardware-Back parent.
+- Tests cover newest across pages, wrong-profile exclusion, empty/unknown counts, absent timestamps, creation, empty terminal pages, failure/cancellation, and both navigation paths.
+- Passed after final source edit: `ktlintCheck`, `checkColorLiterals`, `scripts/check-square-corners.sh`, `:tool:testDebugUnitTest`, `:tool:assembleDebug`. The A2 fixture failure did not recur in this required A3 check.
+- No device access; Group B untouched.

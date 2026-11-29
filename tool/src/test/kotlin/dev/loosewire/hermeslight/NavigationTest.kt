@@ -50,7 +50,7 @@ class NavigationTest {
     }
 
     @Test
-    fun `bot session list has the same back chain`() {
+    fun `bot long press opens Sessions with the same back chain`() {
         val stack = mutableListOf(Route.Home)
         stack.open(Route.Bots)
         assertEquals(listOf(Route.Home, Route.Menu, Route.Bots), stack)
@@ -58,6 +58,16 @@ class NavigationTest {
         assertEquals(listOf(Route.Home, Route.Menu, Route.Sessions), stack)
         stack.open(Route.Thread)
         assertEquals(listOf(Route.Home, Route.Menu, Route.Sessions, Route.Thread), stack)
+    }
+
+    @Test
+    fun `bot main session opens a thread directly with Sessions as hardware Back parent`() {
+        val stack = mutableListOf(Route.Home)
+        stack.open(Route.Bots)
+        stack.open(Route.Thread)
+        assertEquals(listOf(Route.Home, Route.Menu, Route.Sessions, Route.Thread), stack)
+        stack.removeAt(stack.lastIndex)
+        assertEquals(Route.Sessions, stack.last())
     }
 
     @Test

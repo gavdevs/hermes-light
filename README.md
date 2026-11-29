@@ -92,6 +92,8 @@ thread long-back opens Menu. Elsewhere long-back opens Setup.
 Wheeling beyond the thread's oldest row never changes focus or navigates elsewhere.
 On Home and Thread, turning down past the newest message focuses the composer; turning up from
 the composer returns to the newest message without wrapping or reloading.
+Bots lists real profiles with model and gateway state. Click opens the profile's newest non-empty
+session, creating one only when none exists. Hold the wheel or long-press a bot for its Sessions list.
 The strip prioritizes pending approvals, then clarifications, then running sessions; idle means no
 strip and no reserved space. Setup starts with an editable loopback address, saved only after connection succeeds.
 Tool rows show names (call ids only as a fallback) and outcomes; tool/reasoning rows expand and

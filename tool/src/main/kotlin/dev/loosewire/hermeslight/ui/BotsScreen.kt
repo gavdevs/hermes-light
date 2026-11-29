@@ -27,6 +27,7 @@ import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
+import com.thelightphone.sdk.ui.lightTapAndLongPress
 import com.thelightphone.sdk.ui.verticalGridUnitsAsDp
 import dev.loosewire.hermeslight.ui.common.FocusRow
 import dev.loosewire.hermeslight.ui.common.HintLine
@@ -130,6 +131,9 @@ fun BotsScreen(
                 retry()
             }
         },
+        onHoldStart = {
+            state.bots.getOrNull(focusRow)?.let { actions.onShowSessions(it.id) }
+        },
         onBack = actions.onBack,
         onLongBack = actions.onLongBack,
     ) {
@@ -151,6 +155,7 @@ fun BotsScreen(
             StatusLine(status = state.status)
 
             when {
+                state.opening -> HintLine("opening bot…")
                 state.loading && state.bots.isEmpty() -> HintLine("scanning bots…")
                 state.loadError != null -> HintLine("scan failed: ${state.loadError}")
                 state.bots.isEmpty() -> HintLine(state.emptyText)
@@ -166,7 +171,12 @@ fun BotsScreen(
                 itemsIndexed(items = state.bots, key = { _, bot -> bot.id }) { index, bot ->
                     FocusRow(
                         focused = focusRow == index,
-                        onClick = { actions.onOpenBot(bot.id) },
+                        modifier =
+                            Modifier.lightTapAndLongPress(
+                                onTap = { actions.onOpenBot(bot.id) },
+                                onLongPress = { actions.onShowSessions(bot.id) },
+                                onLongClickLabel = "Open bot sessions",
+                            ),
                     ) {
                         LightText(
                             text = bot.name.ifBlank { bot.id },

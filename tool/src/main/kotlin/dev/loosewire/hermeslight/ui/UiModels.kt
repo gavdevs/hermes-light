@@ -294,6 +294,7 @@ data class BotsUi(
     /** Restore point. [ListPosition.index] indexes [bots]. */
     val position: ListPosition? = null,
     val loading: Boolean = false,
+    val opening: Boolean = false,
     val loadError: String? = null,
     val emptyText: String = "No bots yet.",
     val status: StatusLineModel = StatusLineModel(""),
@@ -301,6 +302,7 @@ data class BotsUi(
 
 data class BotsActions(
     val onOpenBot: (String) -> Unit = {},
+    val onShowSessions: (String) -> Unit = {},
     val onLoadBots: () -> Unit = {},
     val onPositionChanged: (ListPosition) -> Unit = {},
     val onBack: () -> Unit = {},

@@ -77,7 +77,7 @@ class VoicePanelTest {
                 stack.removeAt(stack.lastIndex)
             }
             controller.sessionsShown()
-            controller.selectBot(null)
+            controller.showBotSessions(null)
             val state = controller.state.value
             assertEquals(Route.Home, stack.last())
             assertEquals(draft, state.copy(selectedSession = "a").threadUi().composer)
