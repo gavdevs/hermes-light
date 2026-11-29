@@ -48,7 +48,7 @@ does not know answers 4001 and the catch calls `operationFailure(error, session)
 banner. Killing the app clears the conversation cache, so fewer stale ids are swept — hence "restart
 fixes it".
 
-- [ ] E1 A 4001/`session not found` from `approval.pending` is NOT a user-facing error: treat it as "no pending approval" for that session, clear the flag, and continue silently (log at debug only).
-- [ ] E2 Sweep only plausible candidates: sessions in the gateway's active list (active + idle runtime) plus the currently open thread. Do not sweep the entire cached conversation history.
-- [ ] E3 Cap a sweep at 10 sessions per pass and skip ids already answered 4001 during this connection.
-- [ ] E4 Tests: 4001 produces no banner and no repeat call in the same connection; only active+selected sessions are swept; cap respected.
+- [x] E1 A 4001/`session not found` from `approval.pending` is NOT a user-facing error: treat it as "no pending approval" for that session, clear the flag, and continue silently (log at debug only).
+- [x] E2 Sweep only plausible candidates: sessions in the gateway's active list (active + idle runtime) plus the currently open thread. Do not sweep the entire cached conversation history.
+- [x] E3 Cap a sweep at 10 sessions per pass and skip ids already answered 4001 during this connection.
+- [x] E4 Tests: 4001 produces no banner and no repeat call in the same connection; only active+selected sessions are swept; cap respected; genuine pending approvals still surface.

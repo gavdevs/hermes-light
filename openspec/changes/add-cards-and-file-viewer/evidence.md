@@ -67,3 +67,28 @@ The supplied dashboard observations report directory reads as HTTP 400 (`Path is
 - Package and version remain `dev.loosewire.hermeslight`, `0.5.0` / `121`; groups B and C are unchanged.
 - No adb, emulator, installation, live-dashboard requests or push. No new controls or frame geometry; LP3 visual/hardware acceptance remains unverified as requested. The configured Obsidian vault remains unavailable; no vault note was changed.
 - Automated rendering coverage is limited to REST refresh, thread/card UI-model mapping, reader activation and the production Compose file-read state. It does not compose the actual `ThreadScreen` / `FileCard` UI nodes; a future prefetch introduced directly in those rendering bodies would require additional UI-level coverage. The existing JVM harness is Android-free; no emulator/UI-node verification is claimed.
+
+## Group E — approval sweep — 2026-11-29
+
+### Diagnosis and correction
+
+- Owner-supplied logcat diagnosis: repeated `approval.pending` rejections with code `4001` and `session not found` while transcript loading succeeds. No failing live baseline was rerun.
+- The sweep now asks only gateway active/idle sessions and the currently open thread, prioritising the open thread. Cached conversations and desktop notices are not candidates. Runtime aliases are deduplicated; each pass makes at most ten pending-approval requests.
+- A rejected `approval.pending` with both code `4001` and `session not found` means no pending approval: stale approval attention is settled, the pass continues, and no operation/session banner is raised. Existing gateway debug logging remains; error prose is not added to Diagnostics.
+- Rejected runtime ids are skipped for the remainder of that socket connection. A new connected socket resets suppression, including automatic reconnects. Replies from an old connection cannot populate the new connection's suppression set; newer decision events still take precedence over a snapshot.
+- Other RPC rejections remain visible and retryable. Approval rendering, response payloads and user acceptance are unchanged; nothing auto-approves.
+
+### Regression coverage
+
+- `ApprovalSweepTest` exercises the real controller over loopback HTTP/WebSocket fixtures: a missing session clears stale attention without a banner, is skipped on another pass, and is queried again after reconnection; an idle session's genuine pending approval still surfaces without a response being sent.
+- Additional cases retain cached conversation/notice state while querying only active, idle and selected runtime ids; deduplicate selected/runtime aliases; enforce the ten-request cap with twenty gateway sessions; and preserve errors/retries for other code/message combinations.
+- Tests drain controller coroutine jobs rather than depending on sleeps or reflection.
+
+### Verification and limits
+
+- Passed after the final code/test edit: `ktlintCheck`, `checkColorLiterals`, unfiltered `:tool:testDebugUnitTest`, and `:tool:assembleDebug` (`BUILD SUCCESSFUL`, 47 seconds).
+- `scripts/check-square-corners.sh`: `check-square-corners: ok`.
+- Used `ANDROID_HOME=$HOME/.local/share/light-tern-toolchain/android-sdk`, `JAVA_HOME=$HOME/.local/opt/temurin21`, and `-Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21"`, with the existing local composite `../light-sdk`. Existing SDK publication/compile-SDK warnings remain; no official builder/release compatibility claim.
+- Package/version unchanged: `dev.loosewire.hermeslight`, `0.5.0` / `121`. Groups B, C and D remain untouched.
+- No adb, emulator, installation, live-dashboard requests or push. No UI/widget/frame changes; live-device acceptance remains unverified.
+- The configured Obsidian vault `/home/gav/Documents/obsidian-vault` was unavailable; no vault note was changed.

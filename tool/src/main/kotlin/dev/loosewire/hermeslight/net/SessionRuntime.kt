@@ -157,5 +157,5 @@ internal class SessionRuntime(
         )
 }
 
-private fun GatewayRpcException.isSessionNotFound(): Boolean =
+internal fun GatewayRpcException.isSessionNotFound(): Boolean =
     kind == RpcFailureKind.REJECTED && code == 4001 && message.orEmpty().contains("session not found", ignoreCase = true)

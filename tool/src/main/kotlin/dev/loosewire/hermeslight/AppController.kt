@@ -31,6 +31,7 @@ import dev.loosewire.hermeslight.net.SignInResult
 import dev.loosewire.hermeslight.net.TicketResult
 import dev.loosewire.hermeslight.net.WsAuthParam
 import dev.loosewire.hermeslight.net.defaultHttpClient
+import dev.loosewire.hermeslight.net.isSessionNotFound
 import dev.loosewire.hermeslight.ui.DEFAULT_ENDPOINT
 import dev.loosewire.hermeslight.ui.SessionActionUi
 import dev.loosewire.hermeslight.voice.Listener
@@ -181,6 +182,7 @@ internal class AppController(
     private val queuedChecks = mutableMapOf<String, Job>()
     private val refreshJobs = mutableMapOf<String, Job>()
     private var attentionJob: Job? = null
+    private var missingApprovalSessions = mutableSetOf<String>()
     private var threadVisible = false
     private val activityWatchdog =
         SessionActivityWatchdog(scope) {
@@ -253,6 +255,8 @@ internal class AppController(
                     mutable.update { it.copy(status = connectionLabel(state)) }
                     when (state) {
                         GatewayState.Connected -> {
+                            attentionJob?.cancel()
+                            missingApprovalSessions = mutableSetOf()
                             if (handshake != null) {
                                 handshake?.complete(Unit)
                             } else {
@@ -2399,47 +2403,59 @@ internal class AppController(
     private fun refreshAttention() {
         attentionJob?.cancel()
         val epoch = connectionEpoch
+        val missing = missingApprovalSessions
         attentionJob =
             scope.launch {
                 try {
                     val revisions = activityRevisions.toMap()
                     val result = gateway.request("session.active_list", buildJsonObject {})
-                    check(epoch == connectionEpoch) { "Dashboard connection changed before approvals were checked" }
+                    if (epoch != connectionEpoch || missing !== missingApprovalSessions) return@launch
                     val active = activeSessionIds(result, ::storedId)
                     val changed = activityRevisions.keys.filter { activityRevisions[it] != revisions[it] }.toSet()
                     mutable.update { it.reconcileActivity(active, changed) }
                     // Include idle runtime sessions too: a waiting decision is not transcript activity.
                     val known = activeSessionIds(result, ::storedId, includeIdle = true)
                     val sessions =
-                        (
-                            mutable.value.desktopNotices.keys + mutable.value.conversations.keys + known +
-                                listOfNotNull(mutable.value.selectedSession)
-                        ) - GLOBAL_NOTICE
-                    for (session in sessions) {
+                        (sequenceOf(mutable.value.selectedSession).filterNotNull() + known.asSequence())
+                            .filter { it != GLOBAL_NOTICE }
+                            .map { it to runtimeId(it) }
+                            .distinctBy { it.second }
+                            .filter { it.second !in missing }
+                            .take(10)
+                    for ((session, runtimeSession) in sessions) {
+                        val revision = eventRevisions[session] ?: 0L
                         try {
-                            val revision = eventRevisions[session] ?: 0L
                             val snapshot =
                                 gateway.request(
                                     "approval.pending",
                                     buildJsonObject {
-                                        put("session_id", runtimeId(session))
+                                        put("session_id", runtimeSession)
                                         sessionProfile(session)?.let { put("profile", it) }
                                     },
                                 )
-                            if (epoch != connectionEpoch || revision != (eventRevisions[session] ?: 0L)) continue
+                            if (epoch != connectionEpoch || missing !== missingApprovalSessions) return@launch
+                            if (revision != (eventRevisions[session] ?: 0L)) continue
                             val events = pendingApprovals(session, snapshot)
                             mutable.update { it.reconcileApprovals(session, events) }
                         } catch (error: CancellationException) {
                             throw error
                         } catch (error: Exception) {
-                            if (epoch != connectionEpoch) return@launch
-                            operationFailure(error, session)
+                            if (epoch != connectionEpoch || missing !== missingApprovalSessions) return@launch
+                            if (error is GatewayRpcException && error.isSessionNotFound()) {
+                                // Gateway already debug-logs RPC failures; absence is not a banner.
+                                missing.add(runtimeSession)
+                                if (revision == (eventRevisions[session] ?: 0L)) {
+                                    mutable.update { it.reconcileApprovals(session, emptyList()) }
+                                }
+                            } else {
+                                operationFailure(error, session)
+                            }
                         }
                     }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    if (epoch == connectionEpoch) operationFailure(error)
+                    if (epoch == connectionEpoch && missing === missingApprovalSessions) operationFailure(error)
                 }
             }
     }
