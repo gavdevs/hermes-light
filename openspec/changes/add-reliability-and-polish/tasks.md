@@ -181,3 +181,13 @@ state.
 - [ ] 18.1 Replace the model text in the composer with a small list icon in the left group (next to `+`); tapping it opens the model list as it does today, with the current model marked.
 - [ ] 18.2 The chosen model still shows somewhere ambient — the thread status line or the top bar — one truncated line, never inside the composer.
 - [ ] 18.3 Tests: icon presence, selection updates the ambient label, composer width recovers.
+
+## 19. Stop appears only while something is running (owner)
+
+Today both controls are always drawn, so the composer permanently shows a stop square against an idle
+session. It must be conditional.
+
+- [ ] 19.1 Idle: only the send control (arrow). No stop square, no reserved space where it would be.
+- [ ] 19.2 Running: stop square AND send arrow (send queues). Queued-only state: arrow with the queued marker, no stop.
+- [ ] 19.3 The control group must not shift the field with it appears: the arrow keeps its position and the stop appears beside it.
+- [ ] 19.4 Tests: idle/running/queued → visible controls, and no layout shift (same field width in all three).
