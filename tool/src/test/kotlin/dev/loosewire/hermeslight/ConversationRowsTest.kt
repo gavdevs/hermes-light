@@ -2,6 +2,7 @@ package dev.loosewire.hermeslight
 
 import androidx.compose.foundation.lazy.LazyListState
 import dev.loosewire.hermeslight.net.ApprovalKind
+import dev.loosewire.hermeslight.net.ClarifyQuestion
 import dev.loosewire.hermeslight.net.GatewayEvent
 import dev.loosewire.hermeslight.net.GatewayEventParser
 import dev.loosewire.hermeslight.net.ParsedFrame
@@ -157,7 +158,7 @@ class ConversationRowsTest {
         val selected = conversation.clarifications.single().toggleChoice("q1", reader.focusedMessage()!!.body)
         val call = selected.responseCalls().single()
         assertEquals("clarify.respond", call.method)
-        assertEquals("c1", call.params["request_id"]?.toString()?.trim('"'))
+        assertEquals("p1", call.params["prompt_id"]?.toString()?.trim('"'))
         assertEquals("Alpha", call.params["answer"]?.toString()?.trim('"'))
         val sending = conversation.copy(clarifications = listOf(selected)).markClarifySending("c1")
         reader.messages = sending.liveRows().readerRows()
@@ -167,6 +168,144 @@ class ConversationRowsTest {
         val settled = sending.reduce(GatewayEvent.ClarifyExpired("c1", true, "a")).liveRows().single()
         assertEquals("clarification settled — Alpha", settled.body)
         assertTrue(settled.actions.isEmpty())
+    }
+
+    @Test
+    fun `legacy clarify without canonical fences is read only and offers no focus`() {
+        val request =
+            GatewayEvent.ClarifyRequested(
+                clarifyId = "q",
+                questionId = "q1",
+                text = "Which?",
+                options = listOf("A", "B"),
+                multiSelect = false,
+                questions = emptyList(),
+                sessionId = "a",
+            )
+        val rows = Conversation().reduce(request).liveRows()
+        assertTrue(rows.single().actions.isEmpty())
+        assertTrue(rows.single().body.contains("answer on desktop"))
+        assertNull(rows.blockingDecisionFocusId())
+    }
+
+    @Test
+    fun `clarify renders every question in order with chosen labels and one done action`() {
+        val request =
+            GatewayEvent.ClarifyRequested(
+                clarifyId = "c1",
+                questionId = "q1",
+                text = "Three",
+                options = emptyList(),
+                multiSelect = false,
+                questions =
+                    listOf(
+                        ClarifyQuestion("q1", "First?", listOf("A", "B"), multiSelect = false),
+                        ClarifyQuestion("q2", "Second?", listOf("C", "D"), multiSelect = true),
+                        ClarifyQuestion("q3", "Third?", emptyList(), multiSelect = false),
+                    ),
+                sessionId = "a",
+                promptId = "p1",
+                executionGeneration = 1,
+            )
+        val decision =
+            ClarifyDecision(request = request)
+                .toggleChoice("q1", "B")
+                .toggleChoice("q2", "C")
+        val message = Conversation(clarifications = listOf(decision)).liveRows().single()
+        assertTrue(message.body.startsWith("First?"))
+        assertTrue(message.body.contains("B"))
+        assertEquals(
+            listOf("A", "selected — B", "Second? — C", "selected — C", "D", "Third?", "type answer", "done"),
+            message.actions.map { it.label },
+        )
+        assertEquals(
+            listOf("clarify:c1:q1:0", "clarify:c1:q1:1", null, "clarify:c1:q2:0", "clarify:c1:q2:1", null, "clarify:c1:q3:type", null),
+            message.actions.map { it.action },
+        )
+
+        val ready =
+            Conversation(clarifications = listOf(decision.withAnswer("q3", "custom")))
+                .liveRows()
+                .single()
+        assertEquals("clarify:c1:send", ready.actions.last().action)
+        assertEquals("done", ready.actions.last().label)
+    }
+
+    @Test
+    fun `secure clarify offers enter and cancel without rendering the value`() {
+        val request =
+            GatewayEvent.ClarifyRequested(
+                clarifyId = "c1",
+                questionId = "q1",
+                text = "Password?",
+                options = emptyList(),
+                multiSelect = false,
+                questions = listOf(ClarifyQuestion("q1", "Password?", emptyList(), multiSelect = false, secure = true)),
+                sessionId = "a",
+                promptId = "p1",
+                executionGeneration = 1,
+                secure = true,
+            )
+        val pending = Conversation().reduce(request)
+        val message = pending.liveRows().single()
+        assertEquals(listOf("enter", "cancel"), message.actions.map { it.label })
+        assertEquals(
+            listOf("clarify:c1:q1:enter", "clarify:c1:q1:cancel"),
+            message.actions.map { it.action },
+        )
+        assertTrue(message.origin.orEmpty().contains("secure entry"))
+        assertFalse(message.body.contains("hunter2"))
+
+        val typed = pending.clarifications.single().withAnswer("q1", "hunter2")
+        assertTrue(typed.freeText.isEmpty())
+        assertFalse(
+            Conversation(clarifications = listOf(typed))
+                .liveRows()
+                .single()
+                .body
+                .contains("hunter2"),
+        )
+    }
+
+    @Test
+    fun `settled secure clarify shows only the mask`() {
+        val request =
+            GatewayEvent.ClarifyRequested(
+                clarifyId = "c1",
+                questionId = "q1",
+                text = "Token?",
+                options = emptyList(),
+                multiSelect = false,
+                questions = listOf(ClarifyQuestion("q1", "Token?", emptyList(), multiSelect = false, secure = true)),
+                sessionId = "a",
+                promptId = "p1",
+                executionGeneration = 1,
+                secure = true,
+            )
+        val settled =
+            ClarifyDecision(request = request).copy(
+                status = DecisionStatus.SETTLED,
+                settledAnswers = mapOf("q1" to "hunter2"),
+            )
+        val message = Conversation(clarifications = listOf(settled)).liveRows().single()
+        assertTrue(message.body.contains("•••• sent"))
+        assertFalse(message.body.contains("hunter2"))
+        assertTrue(message.actions.isEmpty())
+        assertNull(Conversation(clarifications = listOf(settled)).liveRows().blockingDecisionFocusId())
+    }
+
+    @Test
+    fun `settled clarify displays parent answers after clearing the selection`() {
+        val request = clarifyRequest()
+        val settled =
+            ClarifyDecision(request = request).copy(
+                status = DecisionStatus.SETTLED,
+                settledAnswers = mapOf("q1" to "Alpha"),
+            )
+        assertEquals(
+            "clarification settled — Alpha",
+            Conversation(clarifications = listOf(settled)).liveRows().single().body,
+        )
     }
 
     @Test
@@ -187,7 +326,8 @@ class ConversationRowsTest {
 
     private fun clarifyRequest(): GatewayEvent.ClarifyRequested {
         val raw =
-            """{"method":"clarify.request","params":{"session_id":"a","request_id":"c1","qid":"q1",
+            """{"method":"clarify.request","params":{"session_id":"a","request_id":"c1",
+                "prompt_id":"p1","execution_generation":1,"qid":"q1",
                 "question":"Which?","options":["Alpha","Beta","Gamma"],"tool_name":"clarify","host":"example.com"}}"""
         return (GatewayEventParser.parse(raw) as ParsedFrame.Event).event as GatewayEvent.ClarifyRequested
     }
@@ -196,8 +336,9 @@ class ConversationRowsTest {
     fun `cold resume recovers each supported clarify snapshot without duplicate messages`() {
         val payloads =
             listOf(
-                """{"pending_clarify":{"request_id":"c1","question":"Which?","options":["Alpha","Beta"]}}""",
+                """{"pending_clarify":{"request_id":"c1","prompt_id":"c1","execution_generation":1,"question":"Which?","options":["Alpha","Beta"]}}""",
                 """{"open_requests":[{"id":"c1","method":"clarify","params":{"session_id":"runtime",
+                    "prompt_id":"c1","execution_generation":1,
                     "questions":[{"qid":"q1","question":"Which?","choices":["Alpha","Beta"]}]}}]}""",
                 """{"prompts":[{"kind":"clarify","prompt_id":"c1","execution_generation":7,
                     "question":"Which?","choices":["Alpha","Beta"]}]}""",
@@ -223,6 +364,7 @@ class ConversationRowsTest {
         fun replay(answers: String): GatewayEvent.ClarifyRequested {
             val raw =
                 """{"method":"clarify.request","params":{"session_id":"a","request_id":"c1",
+                    "prompt_id":"p1","execution_generation":1,
                     "questions":[{"qid":"q1","question":"First?","choices":["Alpha"]},
                     {"qid":"q2","question":"Second?","choices":["Beta"]}],"answers":$answers}}"""
             return (GatewayEventParser.parse(raw) as ParsedFrame.Event).event as GatewayEvent.ClarifyRequested
@@ -230,7 +372,7 @@ class ConversationRowsTest {
         val pending = reduceGatewayEvent(AppState(selectedSession = "a"), replay("""{"q1":null}"""))
         val message = pending.threadUi().messages.single()
         assertEquals(listOf("Beta"), message.actions.filter { it.action != null }.map { it.label })
-        assertTrue(message.actions.any { it.label == "skipped" })
+        assertTrue(message.body.contains("skipped"))
         val answered = reduceGatewayEvent(pending, replay("""{"q1":null,"q2":"Beta"}"""))
         val settled =
             answered.conversations
@@ -247,7 +389,7 @@ class ConversationRowsTest {
     fun `session info carries a waiting clarify through the recovery projection`() {
         val raw =
             """{"method":"event","params":{"type":"session.info","session_id":"a","payload":{
-                "pending_clarify":{"request_id":"c1","question":"Which?","choices":["Alpha","Beta"]}}}}"""
+                "pending_clarify":{"request_id":"c1","prompt_id":"c1","execution_generation":1,"question":"Which?","choices":["Alpha","Beta"]}}}}"""
         val info = (GatewayEventParser.parse(raw) as ParsedFrame.Event).event as GatewayEvent.SessionInfo
         val state = reduceGatewayEvent(AppState(selectedSession = "a"), info.clarifications.single())
         val message = state.threadUi().messages.single()
@@ -378,13 +520,25 @@ class ConversationRowsTest {
 
     @Test
     fun `expired clarify has no remaining selectable options`() {
-        val request = GatewayEvent.ClarifyRequested("q", "q1", "Which?", listOf("A", "B"), false, emptyList(), "a")
+        val request =
+            GatewayEvent.ClarifyRequested(
+                clarifyId = "q",
+                questionId = "q1",
+                text = "Which?",
+                options = listOf("A", "B"),
+                multiSelect = false,
+                questions = emptyList(),
+                sessionId = "a",
+                promptId = "p1",
+                executionGeneration = 1,
+            )
         val pending = Conversation().reduce(request)
         val message = pending.liveRows().single()
         assertEquals(listOf("A", "B"), message.actions.map { it.label })
         val expired = pending.reduce(GatewayEvent.ClarifyExpired("q", false, "a"))
         val expiredMessage = expired.liveRows().single()
         assertTrue(expiredMessage.actions.isEmpty())
+        assertNull(expired.liveRows().blockingDecisionFocusId())
         assertTrue(expired.liveRows().any { it.body == "expired — answer on desktop" })
     }
 }

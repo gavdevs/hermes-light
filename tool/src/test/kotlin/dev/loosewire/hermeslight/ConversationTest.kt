@@ -755,22 +755,13 @@ class ConversationTest {
     // ── Clarify ──────────────────────────────────────────────────────────
 
     @Test
-    fun `legacy single clarify builds one exact respond`() {
+    fun `legacy single clarify without canonical fences is read only`() {
         val decision = ClarifyDecision(legacyClarify())
-        val call = decision.responseCalls(answers = mapOf("q1" to "A")).single()
-        assertEquals("clarify.respond", call.method)
-        assertEquals(
-            setOf("session_id", "response", "answer", "clarify_id", "request_id", "question_id"),
-            call.params.keys,
-        )
-        assertEquals("s1", call.params["session_id"]?.jsonPrimitive?.content)
-        assertEquals("A", call.params["answer"]?.jsonPrimitive?.content)
-        assertEquals("c1", call.params["clarify_id"]?.jsonPrimitive?.content)
-        assertEquals("q1", call.params["question_id"]?.jsonPrimitive?.content)
+        assertTrue(decision.responseCalls(answers = mapOf("q1" to "A")).isEmpty())
     }
 
     @Test
-    fun `legacy batch clarify emits one respond per answered question`() {
+    fun `legacy batch clarify without canonical fences is read only`() {
         val request =
             ClarifyRequested(
                 clarifyId = "c1",
@@ -785,15 +776,15 @@ class ConversationTest {
                     ),
                 sessionId = "s1",
             )
-        val decision = ClarifyDecision(request = request)
-        val calls = decision.responseCalls(answers = mapOf("q1" to "A", "q2" to "C, D"))
-        assertEquals(2, calls.size)
-        assertTrue(calls.all { it.method == "clarify.respond" })
-        assertEquals(listOf("q1", "q2"), calls.map { it.params["question_id"]?.jsonPrimitive?.content })
+        assertTrue(
+            ClarifyDecision(request = request)
+                .responseCalls(answers = mapOf("q1" to "A", "q2" to "C, D"))
+                .isEmpty(),
+        )
     }
 
     @Test
-    fun `canonical single clarify carries its fences and the distinct requested id`() {
+    fun `canonical single clarify carries its fences without a request id`() {
         val request =
             legacyClarify().copy(
                 promptId = "prompt-1",
@@ -802,36 +793,43 @@ class ConversationTest {
         val decision = ClarifyDecision(request = request)
         val call = decision.responseCalls(answers = mapOf("q1" to "A")).single()
         assertEquals("clarify.respond", call.method)
-        assertEquals(
-            setOf("session_id", "execution_generation", "prompt_id", "request_id", "answer"),
-            call.params.keys,
-        )
-        assertEquals("7", call.params["execution_generation"]?.jsonPrimitive?.content)
-        assertEquals("prompt-1", call.params["prompt_id"]?.jsonPrimitive?.content)
-        assertEquals("c1", call.params["request_id"]?.jsonPrimitive?.content)
-        assertEquals("A", call.params["answer"]?.jsonPrimitive?.content)
-    }
-
-    @Test
-    fun `canonical single clarify does not duplicate the prompt id as a request id`() {
-        val request =
-            legacyClarify().copy(
-                clarifyId = "prompt-1",
-                promptId = "prompt-1",
-                executionGeneration = 7,
-            )
-        val call =
-            ClarifyDecision(request = request)
-                .responseCalls(answers = mapOf("q1" to "A"))
-                .single()
         assertEquals(
             setOf("session_id", "execution_generation", "prompt_id", "answer"),
             call.params.keys,
         )
+        assertEquals("7", call.params["execution_generation"]?.jsonPrimitive?.content)
+        assertEquals("prompt-1", call.params["prompt_id"]?.jsonPrimitive?.content)
+        assertNull(call.params["request_id"])
+        assertEquals("A", call.params["answer"]?.jsonPrimitive?.content)
     }
 
     @Test
-    fun `canonical batch clarify locks each answered question`() {
+    fun `canonical single clarify never falls back to the clarify id`() {
+        val request =
+            legacyClarify().copy(
+                clarifyId = "request-id",
+                promptId = null,
+                executionGeneration = 7,
+            )
+        assertTrue(
+            ClarifyDecision(request = request)
+                .responseCalls(answers = mapOf("q1" to "A"))
+                .isEmpty(),
+        )
+    }
+
+    @Test
+    fun `canonical clarify without an execution generation is read only`() {
+        val request = legacyClarify().copy(promptId = "prompt-1", executionGeneration = null)
+        assertTrue(
+            ClarifyDecision(request = request)
+                .responseCalls(answers = mapOf("q1" to "A"))
+                .isEmpty(),
+        )
+    }
+
+    @Test
+    fun `canonical batch clarify sends one respond joining unanswered answers in order`() {
         val request =
             ClarifyRequested(
                 clarifyId = "c1",
@@ -843,23 +841,24 @@ class ConversationTest {
                     listOf(
                         ClarifyQuestion("q1", "First?", listOf("A", "B"), multiSelect = false),
                         ClarifyQuestion("q2", "Second?", listOf("C", "D"), multiSelect = true),
+                        ClarifyQuestion("q3", "Third?", emptyList(), multiSelect = false),
                     ),
                 sessionId = "s1",
                 promptId = "prompt-1",
                 executionGeneration = 7,
+                lockedAnswers = mapOf("q1" to "A"),
             )
-        val calls = ClarifyDecision(request = request).responseCalls(answers = mapOf("q1" to "A", "q2" to "C"))
-        assertEquals(2, calls.size)
-        assertTrue(calls.all { it.method == "clarify.lock" })
-        assertEquals(setOf("request_id", "question_id", "answer"), calls.first().params.keys)
+        val calls =
+            ClarifyDecision(request = request)
+                .responseCalls(answers = mapOf("q1" to "A", "q2" to "C, D", "q3" to "typed"))
+        assertEquals(1, calls.size)
+        val call = calls.single()
+        assertEquals("clarify.respond", call.method)
         assertEquals(
-            "prompt-1",
-            calls
-                .first()
-                .params["request_id"]
-                ?.jsonPrimitive
-                ?.content,
+            setOf("session_id", "execution_generation", "prompt_id", "answer"),
+            call.params.keys,
         )
+        assertEquals("C, D; typed", call.params["answer"]?.jsonPrimitive?.content)
     }
 
     @Test
@@ -882,8 +881,8 @@ class ConversationTest {
             ClarifyDecision(request = request)
                 .toggleChoice("q1", "A")
                 .toggleChoice("q1", "B")
-                .toggleChoice("q2", "C")
                 .toggleChoice("q2", "D")
+                .toggleChoice("q2", "C")
                 .withAnswer("q2", "custom")
         assertEquals("B", decision.answerFor("q1"))
         assertEquals("C, D, custom", decision.answerFor("q2"))
@@ -894,13 +893,50 @@ class ConversationTest {
     fun `clarify never resends locked or settled answers`() {
         val locked =
             ClarifyDecision(
-                request = legacyClarify().copy(lockedAnswers = mapOf("q1" to "A")),
+                request =
+                    legacyClarify().copy(
+                        promptId = "prompt-1",
+                        executionGeneration = 7,
+                        lockedAnswers = mapOf("q1" to "A"),
+                    ),
             )
         assertNull(locked.answerFor("q1"))
         assertTrue(locked.responseCalls(answers = mapOf("q1" to "A")).isEmpty())
 
         val settled = ClarifyDecision(request = legacyClarify()).copy(status = DecisionStatus.SETTLED)
         assertTrue(settled.responseCalls(answers = mapOf("q1" to "A")).isEmpty())
+    }
+
+    @Test
+    fun `secure clarify never stores a typed answer and excludes it from the model`() {
+        val request =
+            legacyClarify().copy(
+                promptId = "prompt-1",
+                executionGeneration = 7,
+                secure = true,
+                text = "Password?",
+            )
+        val decision = ClarifyDecision(request = request).withAnswer("q1", "hunter2")
+        assertTrue(decision.freeText.isEmpty())
+        assertNull(decision.answerFor("q1"))
+        assertTrue(decision.answerMap().isEmpty())
+        val call = decision.responseCalls(answers = mapOf("q1" to "hunter2")).single()
+        assertEquals("hunter2", call.params["answer"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `secure locked answers are masked in reduced state`() {
+        val request =
+            legacyClarify().copy(
+                promptId = "prompt-1",
+                executionGeneration = 7,
+                secure = true,
+                lockedAnswers = mapOf("q1" to "hunter2"),
+            )
+        val decision = Conversation().reduce(request).clarifications.single()
+        assertEquals(mapOf("q1" to "•••• sent"), decision.lockedAnswers)
+        assertEquals(mapOf("q1" to "•••• sent"), decision.request.lockedAnswers)
+        assertEquals(DecisionStatus.SETTLED, decision.status)
     }
 
     @Test
@@ -1037,12 +1073,12 @@ class ConversationTest {
                 .single()
         assertEquals("clarify.respond", call.method)
         assertEquals(
-            setOf("session_id", "execution_generation", "prompt_id", "request_id", "answer"),
+            setOf("session_id", "execution_generation", "prompt_id", "answer"),
             call.params.keys,
         )
         assertEquals("3", call.params["execution_generation"]?.jsonPrimitive?.content)
         assertEquals("prompt-2", call.params["prompt_id"]?.jsonPrimitive?.content)
-        assertEquals("c1", call.params["request_id"]?.jsonPrimitive?.content)
+        assertNull(call.params["request_id"])
     }
 
     @Test

@@ -144,7 +144,8 @@ internal fun rpcFailureLogLine(
     credential: String? = null,
 ): String {
     val code = failure.code?.toString() ?: "none"
-    val message = redactGatewayText(failure.message.orEmpty(), params, credential)
+    // A batch answer can contain several secrets; a server may echo just one fragment.
+    val message = if (method == "clarify.respond") "answer rejected" else redactGatewayText(failure.message.orEmpty(), params, credential)
     return "rpc $method failed: code=$code kind=${failure.kind} message=$message"
 }
 

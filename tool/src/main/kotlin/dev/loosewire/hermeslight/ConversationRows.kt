@@ -1,5 +1,6 @@
 package dev.loosewire.hermeslight
 
+import dev.loosewire.hermeslight.net.ClarifyQuestion
 import dev.loosewire.hermeslight.net.GatewayEvent
 import dev.loosewire.hermeslight.ui.ThreadActionUi
 import dev.loosewire.hermeslight.ui.ThreadMessageKind
@@ -174,29 +175,53 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
             val key = clarify.rowKey()
             val questions = clarify.questions()
             val pending = clarify.status == DecisionStatus.PENDING
+            val first = questions.firstOrNull()
+            val firstAnswer = first?.let { clarify.answerLabel(it) }
             val body =
                 when (clarify.status) {
-                    DecisionStatus.PENDING -> questions.firstOrNull()?.question?.takeIf { it.isNotBlank() } ?: "Clarification"
+                    DecisionStatus.PENDING ->
+                        buildString {
+                            if (clarify.hasCanonicalFences()) {
+                                append(first?.question?.takeIf { it.isNotBlank() } ?: "Clarification")
+                                firstAnswer?.let { append(" — ").append(it) }
+                            } else {
+                                append(
+                                    questions.joinToString("\n\n") { question ->
+                                        question.question + (clarify.answerLabel(question)?.let { " — $it" } ?: "")
+                                    },
+                                )
+                                append("\nanswer on desktop")
+                            }
+                        }
                     DecisionStatus.SENDING -> "sending…"
                     DecisionStatus.SETTLED -> {
-                        val answers = clarify.answerMap().values.joinToString("; ")
-                        if (answers.isEmpty()) "clarification settled" else "clarification settled — $answers"
+                        val answers = clarify.settledAnswerText()
+                        if (answers == null) "clarification settled" else "clarification settled — $answers"
                     }
                     DecisionStatus.EXPIRED -> "expired — answer on desktop"
                 }
             val options =
                 buildList {
-                    if (!pending) return@buildList
+                    if (!pending || !clarify.hasCanonicalFences()) return@buildList
                     for ((questionIndex, question) in questions.withIndex()) {
                         val prefix = "clarify:$key:${question.id}"
-                        if (questionIndex > 0) add(ThreadActionUi(prefix, question.question, null))
-                        if (question.id in clarify.lockedAnswers) {
-                            val answer = clarify.lockedAnswers.getValue(question.id)
-                            add(ThreadActionUi("$prefix:locked", if (answer.isEmpty()) "skipped" else "answered — $answer", null))
+                        val chosen = clarify.answerLabel(question)
+                        if (questionIndex > 0) {
+                            val label = if (chosen == null) question.question else "${question.question} — $chosen"
+                            add(ThreadActionUi(prefix, label, null))
+                        }
+                        if (question.id in clarify.lockedAnswers || question.id in clarify.settledAnswers) continue
+                        if (question.secure) {
+                            val enter = "$prefix:enter"
+                            val cancel = "$prefix:cancel"
+                            add(ThreadActionUi(enter, "enter", enter))
+                            add(ThreadActionUi(cancel, "cancel", cancel))
                             continue
                         }
                         if (question.choices.isEmpty()) {
-                            add(ThreadActionUi("$prefix:desktop", "No options supplied — answer on desktop", null))
+                            val type = "$prefix:type"
+                            add(ThreadActionUi(type, "type answer", type))
+                            continue
                         }
                         for ((index, choice) in question.choices.withIndex()) {
                             val action = "$prefix:$index"
@@ -207,17 +232,18 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
                     if (questions.size > 1 || questions.any { it.multiSelect }) {
                         val ready =
                             questions.any { it.id !in clarify.lockedAnswers } &&
-                                questions.all { it.id in clarify.lockedAnswers || !clarify.answerFor(it.id).isNullOrBlank() }
+                                questions.all { it.id in clarify.lockedAnswers || clarify.answerLabel(it) != null }
                         val action = "clarify:$key:send"
-                        add(ThreadActionUi(action, "Send answers", if (ready) action else null))
+                        add(ThreadActionUi(action, "done", if (ready) action else null))
                     }
                 }
             val request = clarify.request
             val context =
-                listOfNotNull(
-                    request.toolName?.takeIf { it.isNotBlank() }?.let { "tool: $it" },
-                    request.host?.takeIf { it.isNotBlank() }?.let { "site: $it" },
-                ).joinToString(" · ").takeIf { it.isNotBlank() }
+                buildList {
+                    if (request.secure || questions.any { it.secure }) add("secure entry")
+                    request.toolName?.takeIf { it.isNotBlank() }?.let { add("tool: $it") }
+                    request.host?.takeIf { it.isNotBlank() }?.let { add("site: $it") }
+                }.joinToString(" · ").takeIf { it.isNotBlank() }
             add(
                 ThreadMessageUi(
                     id = "clarify:$key",
@@ -229,3 +255,37 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
             )
         }
     }
+
+/** Canonical clarify responses require both owner fences; a missing one is read-only. */
+private fun ClarifyDecision.hasCanonicalFences(): Boolean =
+    !request.promptId.isNullOrBlank() && (executionGeneration ?: request.executionGeneration) != null
+
+/** Chosen label for display, or null when this question still needs an answer. */
+private fun ClarifyDecision.answerLabel(question: ClarifyQuestion): String? {
+    val recorded =
+        when {
+            question.id in settledAnswers -> settledAnswers.getValue(question.id)
+            question.id in lockedAnswers -> lockedAnswers.getValue(question.id)
+            else -> answerFor(question.id) ?: return null
+        }
+    val value = if (question.secure && recorded.isNotEmpty()) SECURE_ANSWER_MASK else recorded
+    return value.ifEmpty { "skipped" }
+}
+
+/** Settled rows prefer the parent's displayed answers, then any retained choice/locked answer. */
+private fun ClarifyDecision.settledAnswerText(): String? {
+    val recorded =
+        buildMap {
+            questions().forEach { question ->
+                answerFor(question.id)?.let { put(question.id, it) }
+                lockedAnswers[question.id]?.let { put(question.id, it) }
+            }
+            putAll(settledAnswers)
+        }
+    val parts =
+        questions().mapNotNull { question ->
+            val answer = recorded[question.id] ?: return@mapNotNull null
+            if (question.secure && answer.isNotEmpty()) SECURE_ANSWER_MASK else answer.ifEmpty { "skipped" }
+        }
+    return parts.takeIf { it.isNotEmpty() }?.joinToString("; ")
+}

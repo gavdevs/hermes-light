@@ -1831,7 +1831,7 @@ internal class AppController(
                 voiceTelemetry =
                     scope.launch {
                         launch { listener.level.collect { mutableVoiceLevel.value = it } }
-                        launch { listener.partial.collect { mutableVoicePartial.value = it } }
+                        if (onTranscript == null) launch { listener.partial.collect { mutableVoicePartial.value = it } }
                     }
                 listener.start()
             }
@@ -2228,7 +2228,7 @@ internal class AppController(
                 submitPrompt(session, prompt.text, prompt.attachments)
             }
             action.startsWith("cancel:") -> cancelQueued(session, action.removePrefix("cancel:"))
-            action.startsWith("clarify:tool:") -> respondToolClarify(session, action)
+            action.startsWith("clarify:tool:") -> activateToolClarify(session, action)
             else -> {
                 for (approval in conversation.approvals) {
                     for (choice in approval.allowedChoices()) {
@@ -2246,6 +2246,26 @@ internal class AppController(
                         return
                     }
                     for (question in clarify.questions()) {
+                        if (question.secure && action == "clarify:$key:${question.id}:cancel") {
+                            updateConversation(session) {
+                                it.copy(
+                                    clarifications =
+                                        it.clarifications.map { row ->
+                                            if (row.rowKey() != key) {
+                                                row
+                                            } else {
+                                                row.copy(
+                                                    error = null,
+                                                    freeText = row.freeText - question.id,
+                                                    selectedChoices = row.selectedChoices - question.id,
+                                                )
+                                            }
+                                        },
+                                )
+                            }
+                            return
+                        }
+                        if (question.secure) continue
                         for ((index, choice) in question.choices.withIndex()) {
                             if (action != "clarify:$key:${question.id}:$index") continue
                             val selected = clarify.toggleChoice(question.id, choice)
@@ -2349,54 +2369,303 @@ internal class AppController(
         }
     }
 
-    private fun respondToolClarify(
+    private fun activateToolClarify(
         session: String,
         action: String,
     ) {
         val snapshot = mutable.value
         if (snapshot.selectedSession != session) return
-        val choiceIndex = action.substringAfterLast(':').toIntOrNull() ?: return
         for (message in snapshot.messages) {
-            for (request in message.toolClarifications) {
+            val requests = message.toolClarifications
+            for (request in requests) {
                 val key = request.key(message.rowId)
-                if (action != "$key:$choiceIndex") continue
-                val label = request.choices.getOrNull(choiceIndex) ?: return
-                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    answerToolClarification(
-                        request = request,
-                        label = label,
-                        session = runtimeId(session),
-                        current = {
-                            mutable.value.conversations[session]
-                                ?.toolClarifyAnswers
-                                ?.get(key)
-                        },
-                        update = { answer ->
-                            updateConversation(session) { it.copy(toolClarifyAnswers = it.toolClarifyAnswers + (key to answer)) }
-                        },
-                        send = { sessionRequest("clarify.respond", it) },
-                    )
+                if (!action.startsWith("$key:")) continue
+                val local = snapshot.conversations[session]?.toolClarifyAnswers.orEmpty()
+                if (request.effectiveStatus(local[key]) != DecisionStatus.PENDING ||
+                    request.promptId == null || request.executionGeneration == null
+                ) {
+                    return
+                }
+                val command = action.removePrefix("$key:")
+                val choice = command.toIntOrNull()?.let { request.choices.getOrNull(it) }
+                if (choice != null && !request.secure) {
+                    val previous = local[key]
+                    val selected =
+                        if (request.multiSelect) {
+                            val current = previous?.selected.orEmpty()
+                            if (choice in current) current - choice else current + choice
+                        } else {
+                            listOf(choice)
+                        }
+                    updateConversation(session) {
+                        it.copy(
+                            toolClarifyAnswers =
+                                it.toolClarifyAnswers +
+                                    (
+                                        key to
+                                            ToolClarifyAnswer(
+                                                DecisionStatus.PENDING,
+                                                request.selectedAnswer(selected),
+                                                selected = selected,
+                                            )
+                                    ),
+                        )
+                    }
+                    if (requests.count { it.status == DecisionStatus.PENDING } == 1 && !request.multiSelect) {
+                        sendToolCard(session, message.rowId)
+                    }
+                } else if (command == "done" || command == "send") {
+                    sendToolCard(session, message.rowId)
+                } else if (command == "cancel" && request.secure) {
+                    updateConversation(session) { it.copy(toolClarifyAnswers = it.toolClarifyAnswers - key) }
                 }
                 return
             }
         }
     }
 
+    /** Only canonical, currently answerable entries may open an editor. */
+    internal fun questionEntries(
+        session: String,
+        action: String,
+    ): List<QuestionEntry> {
+        val snapshot = mutable.value
+        if (snapshot.selectedSession != session) return emptyList()
+        val conversation = snapshot.conversations[session] ?: Conversation()
+        for (message in snapshot.messages) {
+            val pending =
+                message.toolClarifications.filter {
+                    it.effectiveStatus(conversation.toolClarifyAnswers[it.key(message.rowId)]) == DecisionStatus.PENDING &&
+                        it.promptId != null && it.executionGeneration != null
+                }
+            val target = pending.firstOrNull { action == "${it.key(message.rowId)}:${if (it.secure) "enter" else "type"}" }
+            if (target != null) {
+                val entries =
+                    if (target.secure) {
+                        pending.filter {
+                            it == target || it.secure ||
+                                conversation.toolClarifyAnswers[it.key(message.rowId)]?.label.isNullOrBlank()
+                        }
+                    } else {
+                        listOf(target)
+                    }
+                return entries.map { QuestionEntry("${it.key(message.rowId)}:type", it.question, it.secure) }
+            }
+        }
+        for (decision in conversation.clarifications) {
+            if (decision.status != DecisionStatus.PENDING || decision.request.promptId == null ||
+                (decision.executionGeneration ?: decision.request.executionGeneration) == null
+            ) {
+                continue
+            }
+            val prefix = "clarify:${decision.rowKey()}"
+            val questions = decision.questions().filter { it.id !in decision.lockedAnswers }
+            val target = questions.firstOrNull { action == "$prefix:${it.id}:${if (it.secure) "enter" else "type"}" } ?: continue
+            val entries =
+                if (target.secure) {
+                    questions.filter { it == target || it.secure || decision.answerFor(it.id).isNullOrBlank() }
+                } else {
+                    listOf(target)
+                }
+            return entries.map { QuestionEntry("$prefix:${it.id}:type", it.question, it.secure) }
+        }
+        return emptyList()
+    }
+
+    /** Editor values bypass composer, pending prompts, drafts, and transcript state. */
+    internal fun answerQuestionEntries(
+        session: String,
+        answers: Map<String, String>,
+    ) {
+        val snapshot = mutable.value
+        if (snapshot.selectedSession != session || answers.isEmpty()) return
+        for (message in snapshot.messages) {
+            val entries = message.toolClarifications
+            val supplied = entries.mapNotNull { entry -> answers["${entry.key(message.rowId)}:type"]?.let { entry.index to it } }.toMap()
+            if (supplied.isEmpty()) continue
+            val local = snapshot.conversations[session]?.toolClarifyAnswers.orEmpty()
+            if (entries.filter { it.index in supplied }.any {
+                    it.effectiveStatus(local[it.key(message.rowId)]) != DecisionStatus.PENDING ||
+                        it.promptId == null || it.executionGeneration == null
+                }
+            ) {
+                return
+            }
+            for (entry in entries) {
+                val value = supplied[entry.index] ?: continue
+                if (entry.secure) continue
+                val key = entry.key(message.rowId)
+                updateConversation(session) {
+                    it.copy(toolClarifyAnswers = it.toolClarifyAnswers + (key to ToolClarifyAnswer(DecisionStatus.PENDING, value)))
+                }
+            }
+            if (entries.any { it.secure && it.index in supplied } || entries.count { it.status == DecisionStatus.PENDING } == 1) {
+                sendToolCard(session, message.rowId, supplied)
+            }
+            return
+        }
+        val conversation = snapshot.conversations[session] ?: return
+        for (decision in conversation.clarifications) {
+            if (decision.status != DecisionStatus.PENDING || decision.request.promptId == null ||
+                (decision.executionGeneration ?: decision.request.executionGeneration) == null
+            ) {
+                continue
+            }
+            val prefix = "clarify:${decision.rowKey()}"
+            val supplied =
+                decision
+                    .questions()
+                    .mapNotNull { question ->
+                        answers["$prefix:${question.id}:type"]?.let { question.id to it }
+                    }.toMap()
+            if (supplied.isEmpty()) continue
+            var updated = decision
+            for ((id, value) in supplied) updated = updated.withAnswer(id, value)
+            updateConversation(session) {
+                it.copy(clarifications = it.clarifications.map { row -> if (row.rowKey() == decision.rowKey()) updated else row })
+            }
+            if (decision.questions().any { it.secure && it.id in supplied } || decision.questions().size == 1) {
+                respondClarify(session, updated, supplied)
+            }
+            return
+        }
+    }
+
+    private fun sendToolCard(
+        session: String,
+        rowId: Int,
+        supplied: Map<Int, String> = emptyMap(),
+    ) {
+        val requests =
+            mutable.value.messages
+                .firstOrNull { it.rowId == rowId }
+                ?.toolClarifications ?: return
+        val epoch = connectionEpoch
+        val answers =
+            requests
+                .mapNotNull { request ->
+                    val value =
+                        supplied[request.index] ?: mutable.value.conversations[session]
+                            ?.toolClarifyAnswers
+                            ?.get(request.key(rowId))
+                            ?.label
+                    value?.takeIf { !request.secure || request.index in supplied }?.let { request.index to it }
+                }.toMap()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            answerToolCard(
+                requests = requests,
+                answers = answers,
+                session = runtimeId(session),
+                current = { index ->
+                    mutable.value.conversations[session]
+                        ?.toolClarifyAnswers
+                        ?.get("clarify:tool:$rowId:$index")
+                },
+                update = { index, answer ->
+                    if (epoch == connectionEpoch) {
+                        updateConversation(session) {
+                            it.copy(toolClarifyAnswers = it.toolClarifyAnswers + ("clarify:tool:$rowId:$index" to answer))
+                        }
+                    }
+                },
+                send = { gateway.request("clarify.respond", it) },
+            )
+        }
+    }
+
     private fun respondClarify(
         session: String,
         clarify: ClarifyDecision,
+        supplied: Map<String, String> = emptyMap(),
     ) {
-        if (clarify.questions().any { it.id !in clarify.lockedAnswers && clarify.answerFor(it.id).isNullOrBlank() }) return
-        val calls = clarify.responseCalls(runtimeId(clarify.request.sessionId ?: session))
-        if (calls.isEmpty()) return
-        updateConversation(session) { it.markClarifySending(clarify.request.clarifyId) }
-        scope.launch {
+        val answers = clarify.answerMap() + supplied
+        val calls = clarify.responseCalls(runtimeId(clarify.request.sessionId ?: session), answers)
+        val call = calls.singleOrNull() ?: return
+        val epoch = connectionEpoch
+        val key = clarify.rowKey()
+        val shown =
+            clarify
+                .questions()
+                .mapNotNull { question ->
+                    answers[question.id]?.let { question.id to if (question.secure) "•••• sent" else it }
+                }.toMap()
+        updateConversation(session) {
+            it.copy(
+                clarifications =
+                    it.clarifications.map { row ->
+                        if (row.rowKey() ==
+                            key
+                        ) {
+                            row.copy(status = DecisionStatus.SENDING, settledAnswers = shown)
+                        } else {
+                            row
+                        }
+                    },
+            )
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                for (call in calls) sessionRequest(call.method, call.params)
-            } catch (error: CancellationException) {
-                throw error
+                val result = gateway.request(call.method, call.params) as? JsonObject
+                val status = (result?.get("status") as? JsonPrimitive)?.content?.lowercase()
+                if (status in setOf("error", "failed", "rejected")) error("Answer was not accepted")
+                if (epoch != connectionEpoch) return@launch
+                updateConversation(session) {
+                    it.copy(
+                        clarifications =
+                            it.clarifications.map { row ->
+                                if (row.rowKey() != key || row.status != DecisionStatus.SENDING ||
+                                    row.request.promptId != clarify.request.promptId ||
+                                    row.executionGeneration != clarify.executionGeneration
+                                ) {
+                                    row
+                                } else {
+                                    row.copy(
+                                        status =
+                                            if (status in
+                                                setOf("timed_out", "expired", "undelivered")
+                                            ) {
+                                                DecisionStatus.EXPIRED
+                                            } else {
+                                                DecisionStatus.SETTLED
+                                            },
+                                        settledAnswers = shown,
+                                        selectedChoices = emptyMap(),
+                                        freeText = emptyMap(),
+                                        error = null,
+                                    )
+                                }
+                            },
+                    )
+                }
             } catch (error: Exception) {
-                updateConversation(session) { it.markClarifyError(clarify.request.clarifyId, error.message ?: "Answer failed") }
+                if (epoch == connectionEpoch) {
+                    updateConversation(session) {
+                        it.copy(
+                            clarifications =
+                                it.clarifications.map { row ->
+                                    if (row.rowKey() != key || row.status != DecisionStatus.SENDING ||
+                                        row.request.promptId != clarify.request.promptId ||
+                                        row.executionGeneration != clarify.executionGeneration
+                                    ) {
+                                        row
+                                    } else {
+                                        row.copy(
+                                            status = DecisionStatus.PENDING,
+                                            settledAnswers = emptyMap(),
+                                            error =
+                                                if (clarify.questions().any { question -> question.secure }) {
+                                                    "Secure answer failed — try again"
+                                                } else {
+                                                    error.message
+                                                        ?: "Answer failed"
+                                                },
+                                        )
+                                    }
+                                },
+                        )
+                    }
+                }
+                if (error is CancellationException) throw error
             }
         }
     }

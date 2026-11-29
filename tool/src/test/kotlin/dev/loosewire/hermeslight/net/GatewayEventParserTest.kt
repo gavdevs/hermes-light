@@ -439,6 +439,56 @@ class GatewayEventParserTest {
     }
 
     @Test
+    fun `clarify parses choices offered and detects secret questions`() {
+        val batch =
+            event(
+                "clarify.request",
+                """
+                {
+                  "prompt_id":"p-1",
+                  "execution_generation":2,
+                  "questions":[
+                    {"qid":"q1","question":"Which?","choices_offered":["A","B"],"multi_select":true},
+                    {"qid":"q2","question":"Paste password","type":"password"},
+                    {"qid":"q3","question":"API token?","sensitive":true}
+                  ],
+                  "answers":{"q1":"A","q2":"hunter2","q3":"tok"}
+                }
+                """.trimIndent(),
+            ) as GatewayEvent.ClarifyRequested
+        assertEquals(listOf("A", "B"), batch.questions[0].choices)
+        assertTrue(batch.questions[0].multiSelect)
+        assertTrue(!batch.questions[0].secure)
+        assertTrue(batch.questions[1].secure)
+        assertTrue(batch.questions[2].secure)
+        assertTrue(batch.secure)
+        assertEquals(mapOf("q1" to "A", "q2" to "•••• sent", "q3" to "•••• sent"), batch.lockedAnswers)
+
+        val legacy =
+            event(
+                "clarify.request",
+                """{"qid":"q1","question":"Pick","choices_offered":["X","Y"]}""",
+            ) as GatewayEvent.ClarifyRequested
+        assertEquals(listOf("X", "Y"), legacy.options)
+        assertTrue(!legacy.secure)
+
+        val secret =
+            event(
+                "clarify.request",
+                """{"qid":"q1","question":"Credential","secure":true,"answers":{"q1":"hunter2"}}""",
+            ) as GatewayEvent.ClarifyRequested
+        assertTrue(secret.secure)
+        assertEquals(mapOf("q1" to "•••• sent"), secret.lockedAnswers)
+
+        val inputType =
+            event(
+                "clarify.request",
+                """{"questions":[{"qid":"q1","question":"Credential","input_type":"token"}]}""",
+            ) as GatewayEvent.ClarifyRequested
+        assertTrue(inputType.questions.single().secure)
+    }
+
+    @Test
     fun `process, done, error, status, notice, and change are recognized`() {
         val process =
             event("process.stdout", """{"pid":7,"line":"working"}""") as? GatewayEvent.Process

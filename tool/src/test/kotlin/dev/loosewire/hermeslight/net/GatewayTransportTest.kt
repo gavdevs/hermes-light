@@ -220,15 +220,9 @@ class GatewayTransportTest {
                         )
                     assertEquals("runtime", withTimeout(TEST_TIMEOUT) { runtime.resume("stored/root") })
                     assertEquals(setOf("stored/root"), state.conversations.keys)
-                    assertEquals(
-                        listOf("Alpha", "Beta"),
-                        state
-                            .threadUi()
-                            .messages
-                            .single()
-                            .actions
-                            .map { it.label },
-                    )
+                    val message = state.threadUi().messages.single()
+                    assertTrue(message.actions.isEmpty())
+                    assertTrue(message.body.contains("answer on desktop"))
                     assertEquals("runtime", runtime.runtimeId("stored/root"))
                 }
             } finally {

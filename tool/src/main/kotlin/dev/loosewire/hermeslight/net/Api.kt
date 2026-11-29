@@ -960,11 +960,24 @@ class Api(
             } else {
                 null
             }
+        val clarifications = if (tool != null) toolClarifications(message.content) else emptyList()
+        val secure = clarifications.any { it.secure }
         return TranscriptMessage(
             rowId = rowId,
             role = message.role.orEmpty(),
-            text = displayText(message.display_content, message.content),
-            reasoning = reasoning,
+            text =
+                if (secure) {
+                    clarifications.joinToString("\n") {
+                        it.question + (
+                            it.answer?.let { answer ->
+                                "\n$answer"
+                            } ?: ""
+                        )
+                    }
+                } else {
+                    displayText(message.display_content, message.content)
+                },
+            reasoning = if (secure) null else reasoning,
             type = message.type,
             toolCallId = message.tool_call_id,
             timestampEpochMs = message.timestamp.asEpochMillisOrNull(),
@@ -972,8 +985,8 @@ class Api(
             toolName = tool?.name,
             toolOutcome = tool?.outcome,
             toolCalls = toolCallNames(message.tool_calls),
-            toolClarifications = if (tool != null) toolClarifications(message.content) else emptyList(),
-            file = if (tool != null) detectFileResult(flattenText(message.content)) else null,
+            toolClarifications = clarifications,
+            file = if (tool != null && !secure) detectFileResult(flattenText(message.content)) else null,
         )
     }
 

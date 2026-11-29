@@ -118,3 +118,79 @@ The supplied dashboard observations report directory reads as HTTP 400 (`Path is
 - Used `ANDROID_HOME=$HOME/.local/share/light-tern-toolchain/android-sdk`, `JAVA_HOME=$HOME/.local/opt/temurin21`, and `-Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21"`.
 - Local composite SDK remains `../light-sdk`, `main` at `e7efa62bd29d001a29a261c4b5f188ebfb12eca3`; its existing modifications were left untouched. Existing SDK publication/compile-SDK warnings remain. Local debug integration only, not official builder/release compatibility.
 - No adb, emulator, installation, live-dashboard requests or push. LP3 visual and physical-wheel acceptance remain unverified as requested. The configured Obsidian vault `/home/gav/Documents/obsidian-vault` remains unavailable; no vault note was changed.
+
+## Groups B and C — 2026-11-29
+
+### Authoritative dashboard evidence supplied by the owner
+
+Pending questions arrive as a `tool` message whose content is JSON (verbatim supplied capture):
+
+```json
+{"responses": [
+   {"question": "Which copyleft license for mealforge and the health tracker?",
+    "choices_offered": ["AGPL-3.0 (Recommended)", "GPL-3.0 (simpler, friendlier; hosted copies can stay closed)", "Keep MIT for now, decide later"],
+    "status": "unanswered", "user_response": null}
+ ], "outcome": "timed_out"}
+```
+
+The owner observed multiple entries in `responses`, `unanswered` and `answered` statuses, and
+`submitted` and `timed_out` outcomes. New server entries may carry `qid` and `multi_select`.
+No failing live baseline was rerun.
+
+Answering is one `clarify.respond` per card, with exactly
+`{session_id, prompt_id, execution_generation, answer}`. The canonical fences belong to the live
+prompt payload. A tool-only card without those fences is read-only: `answer on desktop`.
+No guessed identifiers, chat-message answers, legacy response fields, or per-question lock RPCs.
+Multiple selected labels join with `, ` in offered order; multiple unanswered questions join with
+`; ` in card order.
+
+### Acceptance limits
+
+- Package/version: `dev.loosewire.hermeslight`, `0.5.1` / `122`.
+- Local composite SDK: `../light-sdk`, `main` at
+  `e7efa62bd29d001a29a261c4b5f188ebfb12eca3`; its pre-existing edits remain untouched.
+  Local debug integration, not an official builder/release compatibility claim.
+- No adb, emulator, installation, live-dashboard requests, or push. SDK editor layout, LP3-sized
+  visual behavior and physical-wheel acceptance remain unverified, as requested.
+- The configured Obsidian vault `/home/gav/Documents/obsidian-vault` is unavailable; no vault note
+  was changed.
+
+### Implemented behavior and regression coverage
+
+- Tool cards retain all response entries, absent/optional question ids, verbatim offered labels,
+  scalar or array answers, typed answers and offered-order multi-select. Expired cards hide their
+  controls and do not take decision focus. Unfenced cards remain read-only.
+- Live prompts use the same canonical response contract: no `clarify.lock` and no legacy response
+  shape. Selecting an option in a multi-question card does not submit a partial answer; `done`
+  submits the whole unanswered card once. Pending choices stay available for further toggles.
+- Credential entry uses the SDK editor's custom-keyboard overload. Only bullet masks enter its
+  non-saveable text state; private character buffers hold unfinished values and are cleared on
+  submit, cancel, disposal, screen hiding or app pause. Multi-secret cards collect unfinished
+  answers privately and send one RPC. Neither composer nor draft callbacks receive those values.
+- Secure REST answers and replayed locked answers are masked before entering transcript or
+  conversation models. Submitted values travel only in the answer RPC. Secure response failures
+  use generic UI errors; logcat omits all `clarify.respond` error prose because a server can reflect
+  one fragment of a joined answer. Diagnostics remains metadata-only. The card labels secure
+  entry and displays `•••• sent` only after RPC success or authoritative settlement.
+- `ToolClarificationTest`, `ConversationTest`, `ConversationRowsTest` and
+  `net.GatewayEventParserTest` cover the wire shapes, canonical fences, expiry/read-only focus,
+  offered-order joins, one-card RPC, duplicate suppression, cancellation and usable failure state.
+- `QuestionDeliveryTest` exercises the real controller with loopback HTTP/WebSocket fixtures:
+  multiple questions, reverse-order toggles, no partial or duplicate send, typed editor routing,
+  secret cancellation, reflected-error retry and multi-secret submission. It scans conversation,
+  transcript UI, persisted profile/drafts and the diagnostics report for secret values.
+- `SecureEntryBufferTest` covers masks, cursor offsets, whole-codepoint deletion, buffer erasure,
+  cancellation and consumption even when the submit callback throws. Tool-card tests also scan
+  secure REST models, the diagnostics buffer/report and the log-line formatter for leaked values.
+
+### Verification
+
+- Passed after the final code/test formatting: `scripts/check-square-corners.sh`
+  (`check-square-corners: ok`), `ktlintCheck`, `checkColorLiterals`, unfiltered
+  `:tool:testDebugUnitTest`, and `:tool:assembleDebug` (`BUILD SUCCESSFUL`, 1 minute 1 second).
+- Command used the requested `ANDROID_HOME`, JVM 21 `JAVA_HOME`, and
+  `-Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21"`.
+- SDK publication/compile-SDK warnings remain. The custom keyboard callback also emits a Kotlin
+  parameter-name warning; compilation and all requested gates pass.
+- Unit tests do not compose the actual SDK editor or prove LP3 visual/physical-wheel behavior.
+  No device, emulator, signing/release, live-dashboard or official builder acceptance is claimed.

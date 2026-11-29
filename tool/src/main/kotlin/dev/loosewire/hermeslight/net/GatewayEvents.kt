@@ -7,6 +7,9 @@
  */
 package dev.loosewire.hermeslight.net
 
+import dev.loosewire.hermeslight.SECURE_ANSWER_MASK
+import dev.loosewire.hermeslight.redactSecureAnswers
+import dev.loosewire.hermeslight.secureQuestion
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -32,6 +35,8 @@ data class ClarifyQuestion(
     val question: String,
     val choices: List<String>,
     val multiSelect: Boolean,
+    /** Never offer or echo [choices] as a visible answer; the editor masks typed input. */
+    val secure: Boolean = false,
 )
 
 /**
@@ -178,6 +183,8 @@ sealed interface GatewayEvent {
         val toolName: String? = null,
         /** Requesting site/host when the dashboard sends it; never inferred from the question. */
         val host: String? = null,
+        /** Request carries a secret question; its answers must never enter visible state. */
+        val secure: Boolean = false,
     ) : GatewayEvent
 
     data class ClarifyExpired(
@@ -750,6 +757,9 @@ object GatewayEventParser {
         sessionId: String?,
         outerRequestId: String? = null,
     ): GatewayEvent.ClarifyRequested {
+        val legacyText =
+            payload.stringOrNull("question") ?: payload.stringOrNull("text")
+        val payloadSecure = secureQuestion(legacyText, payload)
         val rawQuestions = payload["questions"] as? JsonArray
         val questions =
             rawQuestions
@@ -759,14 +769,13 @@ object GatewayEventParser {
                     ClarifyQuestion(
                         id = question.stringOrNull("qid") ?: "q$index",
                         question = text,
-                        choices = stringList(question["choices"]),
+                        choices = stringList(question["choices_offered"] ?: question["choices"]),
                         multiSelect = question.booleanOrNull("multi_select") ?: false,
+                        secure = payloadSecure || secureQuestion(text, question),
                     )
                 }.orEmpty()
         val primary = questions.firstOrNull()
-        val legacyText =
-            payload.stringOrNull("question") ?: payload.stringOrNull("text")
-        val legacyOptions = stringList(payload["choices"] ?: payload["options"])
+        val legacyOptions = stringList(payload["choices_offered"] ?: payload["choices"] ?: payload["options"])
         val text =
             when {
                 questions.size > 1 ->
@@ -775,6 +784,17 @@ object GatewayEventParser {
                         .joinToString("\n\n")
                 primary != null -> primary.question
                 else -> legacyText
+            }
+        val secure = payloadSecure || questions.any { it.secure }
+        val lockedAnswers =
+            stringMap(payload["answers"] ?: payload["locked_answers"]).let { answers ->
+                if (questions.any { it.secure }) {
+                    redactSecureAnswers(questions, answers)
+                } else if (secure) {
+                    answers.mapValues { (_, answer) -> if (answer.isEmpty()) answer else SECURE_ANSWER_MASK }
+                } else {
+                    answers
+                }
             }
         return GatewayEvent.ClarifyRequested(
             clarifyId = clarifyId(payload, outerRequestId),
@@ -789,9 +809,10 @@ object GatewayEventParser {
             sessionId = sessionId,
             promptId = payload.stringOrNull("prompt_id")?.takeIf { it.isNotBlank() },
             executionGeneration = payload.intOrNull("execution_generation"),
-            lockedAnswers = stringMap(payload["answers"] ?: payload["locked_answers"]),
+            lockedAnswers = lockedAnswers,
             toolName = payload.stringOrNull("tool_name"),
             host = payload.stringOrNull("host"),
+            secure = secure,
         )
     }
 

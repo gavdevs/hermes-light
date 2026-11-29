@@ -1,20 +1,16 @@
 package dev.loosewire.hermeslight
 
-import androidx.compose.foundation.lazy.LazyListState
 import dev.loosewire.hermeslight.data.TranscriptMessage
 import dev.loosewire.hermeslight.net.Api
 import dev.loosewire.hermeslight.net.Endpoint
+import dev.loosewire.hermeslight.net.GatewayRpcException
+import dev.loosewire.hermeslight.net.RpcFailureKind
 import dev.loosewire.hermeslight.net.TestHttpServer
 import dev.loosewire.hermeslight.net.hermesJson
 import dev.loosewire.hermeslight.net.newHttpClient
-import dev.loosewire.hermeslight.ui.StatusStripUi
-import dev.loosewire.hermeslight.ui.ThreadMessageKind
-import dev.loosewire.hermeslight.ui.ThreadPosition
-import dev.loosewire.hermeslight.ui.common.ThreadReader
-import dev.loosewire.hermeslight.ui.common.threadRestoreTarget
-import dev.loosewire.hermeslight.ui.readerRows
+import dev.loosewire.hermeslight.net.rpcFailureLogLine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -23,34 +19,25 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ToolClarificationTest {
-    private val question = "You asked for three choices — here they are. Which should I pick up now?"
-    private val labels =
-        listOf(
-            "Hermes Light — next step on the phone app (dev.loosewire.hermeslight)",
-            "Hermes Mobile LP3 — audit loop or next release on hermes-mobile",
-            "Something outside the Light projects (research, planning, Isengard, admin)",
-        )
-    private val fixture =
-        """{"responses":[{"question":"You asked for three choices — here they are. Which should I pick up now?",
-          "choices_offered":["Hermes Light — next step on the phone app (dev.loosewire.hermeslight)",
-          "Hermes Mobile LP3 — audit loop or next release on hermes-mobile",
-          "Something outside the Light projects (research, planning, Isengard, admin)"],
-          "status":"unanswered","user_response":null}],"outcome":"undelivered"}"""
+    private fun requests(raw: String): List<ToolClarification> = toolClarifications(hermesJson.parseToJsonElement(raw))
 
-    private fun payload(outcome: String? = null): JsonObject {
-        val parsed = hermesJson.parseToJsonElement(fixture) as JsonObject
-        return JsonObject(parsed - "outcome" + outcome?.let { mapOf("outcome" to JsonPrimitive(it)) }.orEmpty())
-    }
+    private fun request(raw: String): ToolClarification = requests(raw).single()
 
-    private suspend fun load(content: JsonObject): TranscriptMessage {
+    private fun JsonObject.text(key: String): String = (this[key] as JsonPrimitive).content
+
+    private suspend fun load(
+        content: JsonObject,
+        display: String = "clarify",
+        reasoning: String? = null,
+    ): TranscriptMessage {
         val response =
             buildJsonObject {
                 put(
@@ -61,7 +48,8 @@ class ToolClarificationTest {
                                 put("id", 42)
                                 put("role", "tool")
                                 put("name", "clarify")
-                                put("display_content", "clarify")
+                                put("display_content", display)
+                                reasoning?.let { put("reasoning", it) }
                                 put("content", content.toString())
                             },
                         )
@@ -73,239 +61,452 @@ class ToolClarificationTest {
         }
     }
 
-    private fun state(
-        message: TranscriptMessage,
-        local: ToolClarifyAnswer? = null,
-    ): AppState =
-        AppState(
-            selectedSession = "stored",
-            messages = listOf(message),
-            conversations =
-                mapOf(
-                    "stored" to
-                        Conversation(
-                            toolClarifyAnswers = local?.let { mapOf("clarify:tool:42:0" to it) }.orEmpty(),
-                        ),
-                ),
+    @Test
+    fun `renders every question in response order with its qid and verbatim choices`() {
+        val card =
+            requests(
+                """{"prompt_id":"p-1","execution_generation":2,"responses":[
+                {"qid":"q1","question":"Pick a target","choices_offered":["Ship (Recommended)","Hold"],"status":"unanswered"},
+                {"qid":"q2","question":"Why?","status":"unanswered"},
+                {"qid":"q3","question":"When?","choices_offered":["Now","Later"],"multi_select":true,"status":"unanswered"}]}""",
+            )
+        assertEquals(listOf("q1", "q2", "q3"), card.map { it.questionId })
+        assertTrue(card.all { it.promptId == "p-1" && it.executionGeneration == 2 })
+
+        val first = card[0].rows(7, null, "clarify", null)
+        assertEquals("q1: Pick a target", first.body)
+        assertEquals(listOf("Ship (Recommended)", "Hold"), first.actions.map { it.label })
+        assertEquals(listOf("clarify:tool:7:0:0", "clarify:tool:7:0:1"), first.actions.map { it.id })
+        assertEquals("clarify:tool:7:0:0", first.decisionFocusId)
+
+        val typed = card[1].rows(7, null, null, null)
+        assertEquals("q2: Why?", typed.body)
+        assertEquals(listOf("clarify:tool:7:1:type"), typed.actions.map { it.id })
+
+        val last = card[2].rows(7, null, null, null)
+        assertEquals(
+            listOf(
+                "clarify:tool:7:2:0",
+                "clarify:tool:7:2:1",
+                "clarify:tool:7:2:done",
+            ),
+            last.actions.map { it.id },
         )
-
-    @Test
-    fun `captured REST JSON overrides lossy caption and exposes every expired choice verbatim`() =
-        runBlocking {
-            val message = load(hermesJson.parseToJsonElement(fixture) as JsonObject)
-            val rows = state(message).threadUi().messages
-            val block = rows.single()
-            assertEquals(ThreadMessageKind.Clarify, block.kind)
-            assertEquals("$question\nexpired — answer on desktop", block.body)
-            assertEquals("tool: clarify", block.origin)
-            assertEquals(labels, block.actions.map { it.label })
-            assertTrue(block.actions.all { it.action == null })
-            assertNull(block.expandableText)
-            assertFalse(rows.readerRows().any { it.body.contains("choices_offered") })
-            assertEquals(labels, rows.readerRows().filter { it.decisionOption }.map { it.body })
-            assertEquals("clarify:tool:42:0:0", rows.blockingDecisionFocusId())
-        }
-
-    @Test
-    fun `literal short owner fixture retains its question and all three disabled labels`() {
-        val exact =
-            """{"responses":[{"question":"…","choices_offered":["A","B","C"],"status":"unanswered","user_response":null}],"outcome":"undelivered"}"""
-        val request = toolClarifications(JsonPrimitive(exact)).single()
-        val block = request.rows(1, null, null, null)
-        assertEquals("…\nexpired — answer on desktop", block.body)
-        assertEquals(listOf("A", "B", "C"), block.actions.map { it.label })
-        assertTrue(block.actions.all { it.action == null })
     }
 
     @Test
-    fun `pending tool options take wheel focus without answering until explicit activation`() =
-        runBlocking {
-            val rows = state(load(payload())).threadUi().messages
-            val reader = ThreadReader(LazyListState(), CoroutineScope(EmptyCoroutineContext), mutableMapOf())
-            reader.messages = rows.readerRows()
-            var action: String? = null
-            reader.onAction = { action = it }
-            assertEquals(0, reader.focusDecision(rows.blockingDecisionFocusId()!!))
-            assertEquals(labels.first(), reader.focusedMessage()?.body)
-            assertNull(action)
-            reader.activate()
-            assertEquals("clarify:tool:42:0:0", action)
-        }
+    fun `answered results keep scalar and array user responses without rows`() {
+        val card =
+            requests(
+                """{"prompt_id":"p","execution_generation":1,"outcome":"undelivered","responses":[
+                {"qid":"q1","question":"Pick","choices_offered":["A","B"],"status":"answered","user_response":"B"},
+                {"qid":"q2","question":"Multi","choices_offered":["A","B","C"],"status":"answered","user_response":["C","A"]}]}""",
+            )
+        assertEquals("B", card[0].answer)
+        assertEquals("C, A", card[1].answer)
+        assertTrue(card.all { it.status == DecisionStatus.SETTLED })
+        val row = card[0].rows(7, null, null, null)
+        assertEquals("q1: Pick\nanswered — B", row.body)
+        assertTrue(row.actions.isEmpty())
+        assertNull(row.decisionFocusId)
+    }
 
     @Test
-    fun `opening a prose-ended transcript leads with its earlier unanswered decision`() =
+    fun `secure answered results mask the value without retaining it`() {
+        val tagged =
+            request(
+                """{"prompt_id":"p","execution_generation":1,"responses":[
+                {"qid":"q1","question":"Enter the deploy token","status":"answered","user_response":"hunter2","secret":true}]}""",
+            )
+        val named =
+            request(
+                """{"prompt_id":"p","execution_generation":1,"responses":[
+                {"qid":"q1","question":"What password should I use?","status":"answered","user_response":"hunter2"}]}""",
+            )
+        assertTrue(tagged.secure)
+        assertTrue(named.secure)
+        for (clarify in listOf(tagged, named)) {
+            assertEquals(SECURE_ANSWER_MASK, clarify.answer)
+            val row = clarify.rows(7, null, null, null)
+            assertFalse(row.body.contains("hunter2"))
+            assertTrue(row.body.contains(SECURE_ANSWER_MASK))
+            assertTrue(row.actions.isEmpty())
+        }
+    }
+
+    @Test
+    fun `expired and missing fences render read-only without actions or focus`() {
+        val expired =
+            request(
+                """{"prompt_id":"p","execution_generation":1,"outcome":"timed_out","responses":[
+                {"qid":"q1","question":"Pick","choices_offered":["A","B"],"status":"unanswered"}]}""",
+            )
+        assertEquals(DecisionStatus.EXPIRED, expired.status)
+        val expiredRow = expired.rows(7, null, null, null)
+        assertEquals("q1: Pick\nexpired — answer on desktop", expiredRow.body)
+        assertTrue(expiredRow.actions.isEmpty())
+        assertNull(expiredRow.decisionFocusId)
+
+        val missing =
+            request(
+                """{"responses":[
+                {"qid":"q1","question":"Pick","choices_offered":["A","B"],"status":"unanswered"}]}""",
+            )
+        assertEquals(DecisionStatus.PENDING, missing.status)
+        assertFalse(missing.hasCanonicalFences)
+        assertNull(missing.responseParams("session", "A"))
+        val missingRow = missing.rows(7, null, null, null)
+        assertEquals("q1: Pick\nanswer on desktop", missingRow.body)
+        assertTrue(missingRow.actions.isEmpty())
+        assertNull(missingRow.decisionFocusId)
+    }
+
+    @Test
+    fun `a question without choices offers a typed answer`() {
+        val typed =
+            request(
+                """{"prompt_id":"p","execution_generation":1,"responses":[
+                {"qid":"q1","question":"Describe the issue","status":"unanswered"}]}""",
+            )
+        assertTrue(typed.choices.isEmpty())
+        val row = typed.rows(7, null, null, null)
+        assertEquals("q1: Describe the issue", row.body)
+        assertEquals(listOf("clarify:tool:7:0:type"), row.actions.map { it.id })
+        assertEquals("type answer", row.actions.single().label)
+
+        val edited = typed.rows(7, null, null, ToolClarifyAnswer(DecisionStatus.PENDING, "the printer is offline"))
+        assertEquals("q1: Describe the issue — the printer is offline", edited.body)
+        assertEquals(listOf("clarify:tool:7:0:type"), edited.actions.map { it.id })
+        assertEquals("clarify:tool:7:0:type", edited.decisionFocusId)
+    }
+
+    @Test
+    fun `secure pending entry offers only enter and cancel`() {
+        val secure =
+            request(
+                """{"prompt_id":"p","execution_generation":1,"responses":[
+                {"qid":"q1","question":"Enter your password","status":"unanswered"}]}""",
+            )
+        assertTrue(secure.secure)
+        val row = secure.rows(7, null, null, null)
+        assertEquals(
+            listOf("clarify:tool:7:0:enter", "clarify:tool:7:0:cancel"),
+            row.actions.map { it.id },
+        )
+        assertEquals(listOf("enter", "cancel"), row.actions.map { it.label })
+        assertEquals("clarify:tool:7:0:enter", row.decisionFocusId)
+    }
+
+    @Test
+    fun `multi select answers join offered labels in offered order`() {
+        val multi =
+            request(
+                """{"prompt_id":"p","execution_generation":1,"responses":[
+                {"qid":"q1","question":"Choose","choices_offered":["A","B","C"],"multi_select":true,"status":"unanswered"}]}""",
+            )
+        assertEquals("A, C", multi.selectedAnswer(listOf("C", "A")))
+        val row =
+            multi.rows(
+                7,
+                null,
+                null,
+                ToolClarifyAnswer(DecisionStatus.PENDING, multi.selectedAnswer(listOf("C")), selected = listOf("C")),
+            )
+        assertEquals(listOf("A", "B", "selected — C"), row.actions.dropLast(1).map { it.label })
+        assertEquals(
+            listOf(
+                "clarify:tool:7:0:0",
+                "clarify:tool:7:0:1",
+                "clarify:tool:7:0:2",
+                "clarify:tool:7:0:done",
+            ),
+            row.actions.map { it.id },
+        )
+    }
+
+    @Test
+    fun `a pending single choice keeps its selected label visible`() {
+        val single =
+            request(
+                """{"prompt_id":"p","execution_generation":1,"responses":[
+                {"qid":"q1","question":"Pick","choices_offered":["A","B"],"status":"unanswered"}]}""",
+            )
+        val row =
+            single.rows(
+                7,
+                null,
+                null,
+                ToolClarifyAnswer(DecisionStatus.PENDING, "B", selected = listOf("B")),
+            )
+        assertEquals("q1: Pick — B", row.body)
+        assertEquals(listOf("A", "selected — B"), row.actions.map { it.label })
+        assertEquals(listOf("clarify:tool:7:0:0", "clarify:tool:7:0:1"), row.actions.map { it.id })
+    }
+
+    @Test
+    fun `canonical response params contain exactly the session prompt generation and answer`() {
+        val canonical =
+            request(
+                """{"prompt_id":"p-9","execution_generation":4,"responses":[
+                {"qid":"q1","question":"Pick","choices_offered":["A"],"status":"unanswered"}]}""",
+            )
+        val params = assertNotNull(canonical.responseParams("session-1", "A"))
+        assertEquals(
+            listOf("session_id", "prompt_id", "execution_generation", "answer"),
+            params.keys.toList(),
+        )
+        assertEquals("session-1", params.text("session_id"))
+        assertEquals("p-9", params.text("prompt_id"))
+        assertEquals("4", params.text("execution_generation"))
+        assertEquals("A", params.text("answer"))
+        assertFalse(params.containsKey("response"))
+        assertFalse(params.containsKey("clarify_id"))
+        assertFalse(params.containsKey("request_id"))
+        assertFalse(params.containsKey("question_id"))
+
+        assertNull(canonical.copy(status = DecisionStatus.SETTLED).responseParams("session-1", "A"))
+        assertNull(canonical.copy(executionGeneration = null).responseParams("session-1", "A"))
+        assertNull(canonical.copy(promptId = "").responseParams("session-1", "A"))
+    }
+
+    @Test
+    fun `one RPC answers the whole card and a duplicate tap is suppressed`() =
         runBlocking {
-            // Include the exact undelivered fixture: attention must not require a live action.
-            for (content in listOf(payload(), payload("undelivered"))) {
-                val message = load(content)
-                val prose = message.copy(rowId = 43, role = "assistant", text = "Which should I pick up?", toolClarifications = emptyList())
-                val opened = state(message).copy(messages = listOf(message, prose), positionRow = 43, positionOffset = 80)
-                val thread = opened.threadUi()
-                val rows = thread.messages.readerRows()
-                val option = thread.messages.blockingDecisionFocusId()!!
-                for (saved in listOf(null, ThreadPosition("43", 80))) {
-                    val target = threadRestoreTarget(rows, saved, option)!!
-                    assertEquals("clarify:tool:42:0", rows[target.index].id)
-                    assertEquals(option, target.id)
-                    assertEquals(0, target.offsetPx)
-                    assertFalse(target.alignBottom)
+            val card =
+                requests(
+                    """{"prompt_id":"p","execution_generation":5,"responses":[
+                {"qid":"q1","question":"First","choices_offered":["A","B"],"status":"unanswered"},
+                {"qid":"q2","question":"Second","choices_offered":["C","D"],"status":"unanswered"}]}""",
+                )
+            val states = mutableMapOf<Int, ToolClarifyAnswer>()
+            val gate = CompletableDeferred<Unit>()
+            var calls = 0
+            var sent: JsonObject? = null
+            val job =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    answerToolCard(
+                        card,
+                        mapOf(1 to "D", 0 to "A"),
+                        "session-1",
+                        { states[it] },
+                        { index, answer -> states[index] = answer },
+                    ) {
+                        calls++
+                        sent = it
+                        gate.await()
+                        buildJsonObject { put("status", "submitted") }
+                    }
                 }
-                val reader = ThreadReader(LazyListState(), CoroutineScope(EmptyCoroutineContext), mutableMapOf())
-                reader.messages = rows
-                reader.focusOn("43")
-                var sent = false
-                var navigated = false
-                reader.onAction = { sent = true }
-                reader.onActivate = { navigated = true }
-                assertEquals(0, reader.focusDecision(option))
-                assertEquals(labels.first(), reader.focusedMessage()?.body)
-                assertFalse(sent)
-                assertEquals(StatusStripUi("1 decision", "stored"), opened.statusStripUi())
-                if (content["outcome"] != null) {
-                    reader.activate()
-                    assertFalse(sent)
-                    assertFalse(navigated)
-                }
+            assertEquals(1, calls)
+            assertEquals(DecisionStatus.SENDING, states[0]?.status)
+            assertEquals(DecisionStatus.SENDING, states[1]?.status)
+
+            answerToolCard(card, mapOf(0 to "B", 1 to "C"), "session-1", { states[it] }, { index, answer -> states[index] = answer }) {
+                calls++
+                buildJsonObject {}
             }
+            assertEquals(1, calls)
+
+            gate.complete(Unit)
+            job.join()
+            assertEquals(DecisionStatus.SETTLED, states[0]?.status)
+            assertEquals(DecisionStatus.SETTLED, states[1]?.status)
+            assertEquals("A", states[0]?.label)
+            assertEquals("D", states[1]?.label)
+            val params = assertNotNull(sent)
+            assertEquals("A; D", params.text("answer"))
+            assertEquals(
+                setOf("session_id", "prompt_id", "execution_generation", "answer"),
+                params.keys,
+            )
         }
 
     @Test
-    fun `acknowledged tool answer clears attention and stale decision target`() =
+    fun `partially settled cards answer only their pending entries`() =
         runBlocking {
-            val message = load(payload())
-            val answered = state(message, ToolClarifyAnswer(DecisionStatus.SETTLED, labels[0]))
-            val rows = answered.threadUi().messages
-            assertNull(rows.blockingDecisionFocusId())
-            assertNull(answered.statusStripUi())
-            val reader = ThreadReader(LazyListState(), CoroutineScope(EmptyCoroutineContext), mutableMapOf())
-            reader.messages = rows.readerRows()
-            assertNull(reader.focusDecision("clarify:tool:42:0:0"))
-            val sending = state(message, ToolClarifyAnswer(DecisionStatus.SENDING, labels[0]))
-            assertNull(sending.threadUi().messages.blockingDecisionFocusId())
-            assertNull(sending.statusStripUi())
+            val card =
+                requests(
+                    """{"prompt_id":"p","execution_generation":5,"responses":[
+                {"qid":"q1","question":"First","choices_offered":["A","B"],"status":"answered","user_response":"A"},
+                {"qid":"q2","question":"Second","choices_offered":["C","D"],"status":"unanswered"}]}""",
+                )
+            val states = mutableMapOf<Int, ToolClarifyAnswer>()
+            var sent: JsonObject? = null
+            answerToolCard(card, mapOf(0 to "A", 1 to "D"), "session-1", { states[it] }, { index, answer -> states[index] = answer }) {
+                sent = it
+                buildJsonObject { put("status", "submitted") }
+            }
+            assertNull(states[0])
+            assertEquals(DecisionStatus.SETTLED, states[1]?.status)
+            assertEquals("D", states[1]?.label)
+            assertEquals("D", assertNotNull(sent).text("answer"))
         }
 
     @Test
-    fun `answered result keeps chosen label without rows even when outcome is undelivered`() =
+    fun `secure REST transcript never retains a submitted secret in text or toString`() =
         runBlocking {
-            val root = payload("undelivered")
-            val request = toolClarifications(root).single().copy(status = DecisionStatus.SETTLED, answer = labels[1])
-            val message = load(root).copy(toolClarifications = listOf(request))
-            val block = state(message, ToolClarifyAnswer(DecisionStatus.SENDING, labels[0])).threadUi().messages.single()
-            assertEquals("$question\nanswered — ${labels[1]}", block.body)
-            assertTrue(block.actions.isEmpty())
-            val answeredJson =
+            val secret = "hunter2-rest-secret"
+            val content =
                 buildJsonObject {
-                    put("outcome", "undelivered")
+                    put("prompt_id", "p")
+                    put("execution_generation", 1)
                     put(
                         "responses",
                         buildJsonArray {
                             add(
                                 buildJsonObject {
-                                    put("question", question)
-                                    put("choices_offered", buildJsonArray { labels.forEach { add(JsonPrimitive(it)) } })
+                                    put("qid", "q1")
+                                    put("question", "Enter the API token")
                                     put("status", "answered")
-                                    put("user_response", labels[1])
+                                    put("user_response", secret)
+                                    put("secret", true)
                                 },
                             )
                         },
                     )
                 }
-            assertEquals(DecisionStatus.SETTLED, toolClarifications(answeredJson).single().status)
-            assertEquals(labels[1], toolClarifications(answeredJson).single().answer)
+            val message = load(content, display = "clarify answer: $secret", reasoning = "raw reasoning $secret")
+            val clarify = message.toolClarifications.single()
+            assertTrue(clarify.secure)
+            assertEquals(SECURE_ANSWER_MASK, clarify.answer)
+            assertNull(message.reasoning)
+            assertFalse(message.text.contains(secret))
+            assertFalse(message.toString().contains(secret))
+            assertTrue(message.toString().contains(SECURE_ANSWER_MASK))
         }
 
     @Test
-    fun `response sends verbatim label twice and optional ids then disables other choices`() =
+    fun `diagnostics and the rpc log drop a fragment of the joined secure answer`() =
         runBlocking {
-            val message = load(payload())
-            val request = message.toolClarifications.single().copy(clarifyId = "c", requestId = "r", questionId = "q")
-            var local: ToolClarifyAnswer? = null
-            var sent: JsonObject? = null
-            answerToolClarification(request, labels[1], "runtime", { local }, { local = it }) {
-                sent = it
-                assertEquals(DecisionStatus.SENDING, local?.status)
-                buildJsonObject { put("status", "answered") }
+            val card =
+                requests(
+                    """{"prompt_id":"p","execution_generation":1,"responses":[
+                {"qid":"q1","question":"Pick a colour","choices_offered":["red"],"status":"unanswered"},
+                {"qid":"q2","question":"Enter the deploy token","status":"unanswered"}]}""",
+                )
+            val fragment = "fragment-hunter2"
+            var params: JsonObject? = null
+            answerToolCard(card, mapOf(0 to "red", 1 to fragment), "session-1", { null }, { _, _ -> }) {
+                params = it
+                buildJsonObject { put("status", "submitted") }
             }
-            assertEquals(
-                buildJsonObject {
-                    put("session_id", "runtime")
-                    put("response", labels[1])
-                    put("answer", labels[1])
-                    put("clarify_id", "c")
-                    put("request_id", "r")
-                    put("question_id", "q")
-                },
-                sent,
-            )
-            val block = state(message, local).threadUi().messages.single()
-            assertEquals("$question\nanswered — ${labels[1]}", block.body)
-            assertTrue(block.actions.isEmpty())
-            val withoutIds = request.copy(clarifyId = null, requestId = null, questionId = null)
-            assertEquals(
-                setOf("session_id", "response", "answer"),
-                withoutIds.responseParams("runtime", labels[1]).keys,
-            )
+            val sent = assertNotNull(params)
+            assertEquals("red; $fragment", sent.text("answer"))
+            val failure =
+                GatewayRpcException(
+                    "dashboard rejected answer $fragment",
+                    RpcFailureKind.REJECTED,
+                    code = 4001,
+                )
+            val buffer = DiagnosticsBuffer()
+            buffer.rpc("clarify.respond", failure, sent)
+            val report = buffer.report("1.0", "http://127.0.0.1:8787")
+            assertTrue(report.contains("method=clarify.respond"))
+            assertFalse(report.contains(fragment))
+
+            val line = rpcFailureLogLine("clarify.respond", failure, sent)
+            assertFalse(line.contains(fragment))
+            assertEquals("rpc clarify.respond failed: code=4001 kind=REJECTED message=answer rejected", line)
         }
 
     @Test
-    fun `duplicate tap cannot send another response during or after acknowledgement`() =
+    fun `a failed RPC restores pending for an explicit retry`() =
         runBlocking {
-            val request = toolClarifications(payload()).single()
-            var local: ToolClarifyAnswer? = null
+            val card =
+                requests(
+                    """{"prompt_id":"p","execution_generation":1,"responses":[
+                {"qid":"q1","question":"Pick","choices_offered":["A"],"status":"unanswered"}]}""",
+                ).single()
+            val states = mutableMapOf<Int, ToolClarifyAnswer>()
             var calls = 0
-            val ack = CompletableDeferred<Unit>()
 
-            suspend fun answer(label: String) =
-                answerToolClarification(request, label, "runtime", { local }, { local = it }) {
+            suspend fun answer() =
+                answerToolCard(listOf(card), mapOf(0 to "A"), "session-1", { states[it] }, { index, value -> states[index] = value }) {
                     calls++
-                    ack.await()
-                    buildJsonObject { put("status", "answered") }
+                    if (calls == 1) throw IllegalStateException("network down")
+                    buildJsonObject { put("status", "submitted") }
                 }
-            val first = launch(start = CoroutineStart.UNDISPATCHED) { answer(labels[0]) }
-            answer(labels[1])
-            assertEquals(1, calls)
-            ack.complete(Unit)
-            first.join()
-            answer(labels[2])
-            assertEquals(1, calls)
-            assertEquals(labels[0], local?.label)
+
+            answer()
+            assertEquals(DecisionStatus.PENDING, states[0]?.status)
+            assertEquals("A", states[0]?.label)
+            assertEquals("network down", states[0]?.error)
+
+            answer()
+            assertEquals(DecisionStatus.SETTLED, states[0]?.status)
+            assertNull(states[0]?.error)
+            assertEquals(2, calls)
         }
 
     @Test
-    fun `expired choices cannot activate navigation or send a response`() =
+    fun `secure entry sends the value once but only ever updates with the mask`() =
         runBlocking {
-            for (outcome in listOf("undelivered", "expired")) {
-                val message = load(payload(outcome))
-                val rows = state(message).threadUi().messages.readerRows()
-                val reader = ThreadReader(LazyListState(), CoroutineScope(EmptyCoroutineContext), mutableMapOf())
-                reader.messages = rows
-                var navigated = false
-                var sent = false
-                reader.onActivate = { navigated = true }
-                reader.onAction = { sent = true }
-                reader.focusOn(rows[1].id)
-                reader.activate()
-                answerToolClarification(message.toolClarifications.single(), labels[0], "runtime", { null }, {}) {
-                    sent = true
-                    buildJsonObject {}
-                }
-                assertFalse(navigated)
-                assertFalse(sent)
+            val secure =
+                request(
+                    """{"prompt_id":"p","execution_generation":3,"responses":[
+                {"qid":"q1","question":"Enter the deploy token","status":"unanswered"}]}""",
+                )
+            assertTrue(secure.secure)
+            val updates = mutableListOf<ToolClarifyAnswer>()
+            var sent: JsonObject? = null
+            answerToolCard(listOf(secure), mapOf(0 to "hunter2"), "session-1", { null }, { _, answer -> updates += answer }) {
+                sent = it
+                buildJsonObject { put("status", "submitted") }
             }
+            val payload = assertNotNull(sent)
+            assertEquals("hunter2", payload.text("answer"))
+            assertEquals(
+                setOf("session_id", "prompt_id", "execution_generation", "answer"),
+                payload.keys,
+            )
+            assertEquals(DecisionStatus.SENDING, updates.first().status)
+            assertEquals(DecisionStatus.SETTLED, updates.last().status)
+            assertTrue(updates.none { it.label.contains("hunter2") })
+            assertTrue(updates.none { answer -> answer.selected.any { it.contains("hunter2") } })
+            assertEquals(SECURE_ANSWER_MASK, updates.last().label)
         }
 
     @Test
-    fun `multiple questions retain per-question ids and independent answer state`() {
-        val raw =
-            """{"clarify_id":"c","request_id":"r","responses":[
-                {"question_id":"q1","question":"First?","choices_offered":[" A ","B"]},
-                {"question_id":"q2","question":"Second?","choices_offered":["C","D"]}]}"""
-        val requests = toolClarifications(JsonPrimitive(raw))
-        assertEquals(listOf("q1", "q2"), requests.map { it.questionId })
-        assertEquals(listOf("clarify:tool:42:0", "clarify:tool:42:1"), requests.map { it.key(42) })
-        assertEquals(" A ", requests.first().responseParams("s", " A ")["answer"]?.let { (it as JsonPrimitive).content })
-        assertEquals("c", requests.last().clarifyId)
-        assertEquals("r", requests.last().requestId)
+    fun `secure failure never reflects the value in an error`() =
+        runBlocking {
+            val secure =
+                request(
+                    """{"prompt_id":"p","execution_generation":1,"responses":[
+                {"qid":"q1","question":"Password?","status":"unanswered"}]}""",
+                )
+            var state: ToolClarifyAnswer? = null
+            answerToolCard(listOf(secure), mapOf(0 to "hunter2"), "session-1", { state }, { _, answer -> state = answer }) {
+                throw IllegalStateException("token hunter2 rejected")
+            }
+            assertEquals(DecisionStatus.PENDING, state?.status)
+            assertEquals(SECURE_ANSWER_MASK, state?.label)
+            assertEquals("Answer failed", state?.error)
+            assertFalse(state?.error.orEmpty().contains("hunter2"))
+            assertTrue(state?.selected.orEmpty().isEmpty())
+        }
+
+    @Test
+    fun `cancellation restores pending with the mask and rethrows`() {
+        val secure =
+            request(
+                """{"prompt_id":"p","execution_generation":1,"responses":[
+                {"qid":"q1","question":"Password?","status":"unanswered"}]}""",
+            )
+        var state: ToolClarifyAnswer? = null
+        var caught: CancellationException? = null
+        try {
+            runBlocking {
+                answerToolCard(listOf(secure), mapOf(0 to "hunter2"), "session-1", { state }, { _, answer -> state = answer }) {
+                    throw CancellationException("cancelled")
+                }
+            }
+        } catch (error: CancellationException) {
+            caught = error
+        }
+        assertNotNull(caught)
+        assertEquals(DecisionStatus.PENDING, state?.status)
+        assertEquals(SECURE_ANSWER_MASK, state?.label)
+        assertNull(state?.error)
+        assertTrue(state?.selected.orEmpty().isEmpty())
     }
 }

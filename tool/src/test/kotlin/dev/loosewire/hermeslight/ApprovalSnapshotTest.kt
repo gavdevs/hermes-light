@@ -91,7 +91,7 @@ class ApprovalSnapshotTest {
     }
 
     @Test
-    fun `direct clarify params body is idempotent and exposes every option`() {
+    fun `direct clarify without canonical fences is idempotent and read only`() {
         val raw =
             """
             {"jsonrpc":"2.0","method":"event","params":{
@@ -120,21 +120,15 @@ class ApprovalSnapshotTest {
         assertEquals("c-direct", decision.request.clarifyId)
         assertEquals(1, decisions.size)
         val message = twice.threadUi().messages.single()
-        assertEquals("Which environment?", message.body)
-        assertEquals(listOf("staging", "production"), message.actions.map { it.label })
-        assertEquals(
-            listOf("clarify:c-direct:q1:0", "clarify:c-direct:q1:1"),
-            message.actions.mapNotNull { it.action },
-        )
+        assertEquals("Which environment?\nanswer on desktop", message.body)
+        assertTrue(message.actions.isEmpty())
         assertEquals("tool: clarify · site: deploy.example", message.origin)
-        assertEquals(
-            listOf("staging", "production"),
+        assertTrue(
             twice
                 .threadUi()
                 .messages
                 .readerRows()
-                .filter { it.action != null }
-                .map { it.body },
+                .none { it.action != null },
         )
     }
 

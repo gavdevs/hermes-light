@@ -102,6 +102,8 @@ data class ClarifyDecision(
     val freeText: Map<String, String> = emptyMap(),
     /** Answers already locked server-side; never echo these back. */
     val lockedAnswers: Map<String, String> = request.lockedAnswers,
+    /** Display-safe answers retained while sending and through gateway settlement. */
+    val settledAnswers: Map<String, String> = emptyMap(),
 )
 
 /** Per-session live state: composer, local sends, one reply, and blocking decisions. */
@@ -552,16 +554,19 @@ fun ClarifyDecision.questions(): List<ClarifyQuestion> =
                 question = request.text.orEmpty(),
                 choices = request.options,
                 multiSelect = request.multiSelect,
+                secure = request.secure || secureQuestion(request.text, null),
             ),
         )
     }
 
-/** Final answer text for one question: selected tokens plus free text, joined like desktop. */
+/** Final answer text for one question: offered-order selections plus free text, joined like desktop. */
 fun ClarifyDecision.answerFor(questionId: String): String? {
     if (questionId in lockedAnswers) return null
-    val selected = selectedChoices[questionId].orEmpty().filter { it.isNotBlank() }
-    val free = freeText[questionId]?.trim().orEmpty()
-    val parts = (selected + if (free.isNotEmpty()) listOf(free) else emptyList()).distinct()
+    val question = questions().firstOrNull { it.id == questionId }
+    val selected = selectedChoices[questionId].orEmpty()
+    val ordered = question?.choices.orEmpty().filter { it in selected }
+    val free = if (question?.secure == true) "" else freeText[questionId]?.trim().orEmpty()
+    val parts = (ordered + if (free.isNotEmpty()) listOf(free) else emptyList()).distinct()
     return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
 }
 
@@ -579,10 +584,11 @@ fun ClarifyDecision.toggleChoice(
     questionId: String,
     choice: String,
 ): ClarifyDecision {
-    val question = questions().firstOrNull { it.id == questionId }
+    val question = questions().firstOrNull { it.id == questionId } ?: return this
+    if (question.secure || choice !in question.choices) return this
     val current = selectedChoices[questionId].orEmpty()
     val next =
-        if (question?.multiSelect == true) {
+        if (question.multiSelect) {
             if (choice in current) current - choice else current + choice
         } else {
             listOf(choice)
@@ -590,11 +596,15 @@ fun ClarifyDecision.toggleChoice(
     return copy(selectedChoices = selectedChoices + (questionId to next))
 }
 
-/** Records a free-text answer without sending anything. */
+/** Records a non-secure free-text answer without sending anything. Secure values never enter state. */
 fun ClarifyDecision.withAnswer(
     questionId: String,
     answer: String,
-): ClarifyDecision = copy(freeText = freeText + (questionId to answer))
+): ClarifyDecision {
+    val question = questions().firstOrNull { it.id == questionId }
+    if (question?.secure == true || (question == null && request.secure)) return this
+    return copy(freeText = freeText + (questionId to answer))
+}
 
 data class ClarifyResponseCall(
     val method: String,
@@ -602,108 +612,35 @@ data class ClarifyResponseCall(
 )
 
 /**
- * Builds the exact clarify response calls for this request. Canonical single questions use
- * `clarify.respond {session_id, execution_generation, prompt_id, answer}` and echo a distinct
- * requested `request_id` when the request carries one; canonical batches lock each answered
- * question via `clarify.lock {request_id, question_id, answer}`. Legacy requests use one
- * `clarify.respond` per answer with the legacy response/answer shape. Nothing is sent here, and
- * no answer means no call.
+ * Builds the exact clarify response call for this request. Canonical requests carry both
+ * `prompt_id` and `execution_generation`; without both fences the request is read-only. One
+ * `clarify.respond` joins every unanswered answer in question order with `"; "`. Locked
+ * questions are never resent, and no legacy/request-id/lock fallback is emitted.
  */
 fun ClarifyDecision.responseCalls(
     sessionId: String? = request.sessionId,
     answers: Map<String, String> = emptyMap(),
 ): List<ClarifyResponseCall> {
     if (status != DecisionStatus.PENDING) return emptyList()
-    val resolvedAnswers = answers.ifEmpty { answerMap() }
-    val questions = questions()
-    val canonicalPromptId = request.promptId ?: request.clarifyId
-    val generation = executionGeneration ?: request.executionGeneration
-
-    if (generation != null && canonicalPromptId != null) {
-        val session = sessionId?.takeIf { it.isNotBlank() } ?: return emptyList()
-        if (questions.size <= 1) {
-            val questionId = questions.firstOrNull()?.id
-            val answer =
-                questionId?.let { resolvedAnswers[it] } ?: resolvedAnswers.values.firstOrNull()
-            if (answer.isNullOrBlank() || questionId != null && questionId in lockedAnswers) {
-                return emptyList()
-            }
-            // Echo a separate requested id without weakening the canonical fences; when the
-            // request id is the prompt id, prompt_id already carries it.
-            val requestId = request.clarifyId?.takeIf { it != canonicalPromptId }
-            return listOf(
-                ClarifyResponseCall(
-                    method = "clarify.respond",
-                    params =
-                        buildJsonObject {
-                            put("session_id", session)
-                            put("execution_generation", generation)
-                            put("prompt_id", canonicalPromptId)
-                            requestId?.let { put("request_id", it) }
-                            put("answer", answer)
-                        },
-                ),
-            )
-        }
-        return questions.mapNotNull { question ->
-            val answer = resolvedAnswers[question.id]
-            if (answer.isNullOrBlank() || question.id in lockedAnswers) return@mapNotNull null
-            ClarifyResponseCall(
-                method = "clarify.lock",
-                params =
-                    buildJsonObject {
-                        put("request_id", canonicalPromptId)
-                        put("question_id", question.id)
-                        put("answer", answer)
-                    },
-            )
-        }
-    }
-
+    val promptId = request.promptId?.takeIf { it.isNotBlank() } ?: return emptyList()
+    val generation = executionGeneration ?: request.executionGeneration ?: return emptyList()
     val session = sessionId?.takeIf { it.isNotBlank() } ?: return emptyList()
-    if (questions.size <= 1) {
-        val question = questions.firstOrNull()
-        val answer =
-            question?.let { resolvedAnswers[it.id] } ?: resolvedAnswers.values.firstOrNull()
-        if (answer.isNullOrBlank() || question != null && question.id in lockedAnswers) {
-            return emptyList()
-        }
-        val explicitQuestionId = request.questionId
-        return listOf(
-            ClarifyResponseCall(
-                method = "clarify.respond",
-                params =
-                    buildJsonObject {
-                        put("session_id", session)
-                        put("response", answer)
-                        put("answer", answer)
-                        request.clarifyId?.let {
-                            put("clarify_id", it)
-                            put("request_id", it)
-                        }
-                        if (explicitQuestionId != null) put("question_id", explicitQuestionId)
-                    },
-            ),
-        )
-    }
-    return questions.mapNotNull { question ->
-        val answer = resolvedAnswers[question.id]
-        if (answer.isNullOrBlank() || question.id in lockedAnswers) return@mapNotNull null
+    val resolved = answerMap() + answers
+    val unanswered = questions().filter { it.id !in lockedAnswers }
+    if (unanswered.isEmpty() || unanswered.any { resolved[it.id].isNullOrBlank() }) return emptyList()
+    val answer = unanswered.joinToString("; ") { resolved.getValue(it.id) }
+    return listOf(
         ClarifyResponseCall(
             method = "clarify.respond",
             params =
                 buildJsonObject {
                     put("session_id", session)
-                    put("response", answer)
+                    put("execution_generation", generation)
+                    put("prompt_id", promptId)
                     put("answer", answer)
-                    request.clarifyId?.let {
-                        put("clarify_id", it)
-                        put("request_id", it)
-                    }
-                    put("question_id", question.id)
                 },
-        )
-    }
+        ),
+    )
 }
 
 private fun Conversation.messageStart(event: GatewayEvent.MessageStart): Conversation {
@@ -994,7 +931,7 @@ private fun Conversation.addClarify(request: GatewayEvent.ClarifyRequested): Con
                         request = request,
                         executionGeneration = request.executionGeneration,
                         lockedAnswers = request.lockedAnswers,
-                    ).settleLockedAnswers(),
+                    ).redactSecureState().settleLockedAnswers(),
         )
     }
     val existing = clarifications[index]
@@ -1014,11 +951,22 @@ private fun Conversation.addClarify(request: GatewayEvent.ClarifyRequested): Con
     val merged =
         if (sameGeneration) {
             // Keep canonical fences a sparse replay omits; only an explicit newer fence resets.
+            val refreshedQuestions =
+                if (request.questions.isEmpty()) {
+                    existing.request.questions
+                } else {
+                    request.questions.map { question ->
+                        val previous = existing.request.questions.firstOrNull { it.id == question.id }
+                        if (previous?.secure == true) question.copy(secure = true) else question
+                    }
+                }
             val refreshed =
                 request.copy(
                     promptId = request.promptId ?: existing.request.promptId,
                     executionGeneration =
                         request.executionGeneration ?: existing.request.executionGeneration,
+                    secure = request.secure || existing.request.secure,
+                    questions = refreshedQuestions,
                 )
             existing.copy(
                 request = refreshed,
@@ -1035,8 +983,31 @@ private fun Conversation.addClarify(request: GatewayEvent.ClarifyRequested): Con
     return copy(
         clarifications =
             clarifications.mapIndexed { position, decision ->
-                if (position == index) merged.settleLockedAnswers() else decision
+                if (position == index) merged.redactSecureState().settleLockedAnswers() else decision
             },
+    )
+}
+
+/** Plaintext secure values never survive a replay, a refresh, or a programmatic request. */
+private fun ClarifyDecision.redactSecureState(): ClarifyDecision {
+    val questions = questions()
+    val secureIds = questions.filter { it.secure }.map { it.id }.toSet()
+    if (secureIds.isEmpty()) return this
+    // A bare secure prompt has one question; any recorded answer belongs to it regardless of key.
+    val maskAll = request.questions.isEmpty() && questions.all { it.secure }
+
+    fun redacted(answers: Map<String, String>): Map<String, String> =
+        if (maskAll) {
+            answers.mapValues { (_, answer) -> if (answer.isEmpty()) answer else SECURE_ANSWER_MASK }
+        } else {
+            redactSecureAnswers(questions, answers)
+        }
+    return copy(
+        request = request.copy(lockedAnswers = redacted(request.lockedAnswers)),
+        lockedAnswers = redacted(lockedAnswers),
+        freeText = freeText - secureIds,
+        selectedChoices = selectedChoices - secureIds,
+        settledAnswers = redacted(settledAnswers),
     )
 }
 

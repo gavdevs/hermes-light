@@ -14,16 +14,19 @@ ktlint, colour guard, `scripts/check-square-corners.sh`, unit tests, assembleDeb
 
 ## B. Question card shapes
 
-- [ ] B1.1 Render every question in `responses[]` in order, each labelled by its `qid`, with `choices_offered` as rows (verbatim labels, `(Recommended)` kept as shown), honouring `multi_select` (toggles + `done`).
-- [ ] B1.2 A question with no choices opens the SDK editor for a typed answer; the answer is submitted as that question's `answer`.
-- [ ] B1.3 `status: answered` renders the chosen labels, no rows; `outcome` undelivered/expired disables the card with `expired — answer on desktop`.
-- [ ] B1.4 Tests: multi-question, multi-select, free-text, answered/expired states.
+- [x] B1.1 Render every question in `responses[]` in order, tolerating absent `qid`; preserve `choices_offered` labels and `(Recommended)`, with offered-order multi-select toggles and `done`.
+- [x] B1.2 A question with no choices opens the SDK editor for a typed answer; the answer is submitted as that question's answer.
+- [x] B1.3 `status: answered` renders the chosen labels with no rows; `outcome` timed_out/undelivered/expired hides rows and skips focus with `expired — answer on desktop`.
+- [x] B1.4 Tests: multi-question, multi-select, free-text, answered/expired states.
+- [x] B1.5 Send one fenced `clarify.respond` per card, joining multiple answers in question order; missing `prompt_id` or `execution_generation` is read-only `answer on desktop`. No chat-message, legacy-id or lock fallback.
+- [x] B1.6 Show accepted labels after success; errors leave the card answerable. Test duplicate suppression, one RPC per card and failure/retry.
 
 ## C. Secure entry
 
-- [ ] C1.1 A credential request renders a masked card: `password`/`token` question text, one `enter` action opening the SDK editor with masked display, `cancel` beside it.
-- [ ] C1.2 The value is submitted via `clarify.respond` and never rendered, logged, or included in Diagnostics; the transcript shows `•••• sent`.
-- [ ] C1.3 Tests: masking, no-leak assertion over the diagnostics buffer, submit payload, cancel discards.
+- [x] C1.1 A credential request renders a masked card: verbatim question text, one `enter` action opening the SDK editor with masked display, and `cancel`.
+- [x] C1.2 The value is submitted only via `clarify.respond`, never retained in the transcript, draft store, Diagnostics or logcat; the card shows `•••• sent` labelled `secure entry`.
+- [x] C1.3 Cancel discards editor values without sending and leaves the card answerable.
+- [x] C1.4 Tests: masking, diagnostics-buffer exclusion, exact submit payload, cancelled flow sends nothing, failure/retry and multi-secret card submission.
 
 ## D. Phone-created chats get a dead id (blocking device verification, seen while testing file cards)
 

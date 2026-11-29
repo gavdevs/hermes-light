@@ -52,7 +52,7 @@ internal fun AppState.statusStripUi(): StatusStripUi? {
     for (message in messages) {
         for (request in message.toolClarifications) {
             val state = request.effectiveStatus(localAnswers[request.key(message.rowId)])
-            if (request.choices.isNotEmpty() && (state == DecisionStatus.PENDING || state == DecisionStatus.EXPIRED)) decisions++
+            if (state == DecisionStatus.PENDING && request.promptId != null && request.executionGeneration != null) decisions++
         }
     }
     if (approvals == 0 && clarifications == 0 && decisions == 0 && liveSessions.isEmpty()) return null
@@ -169,13 +169,40 @@ internal fun AppState.threadUi(): ThreadUi {
                     timeFormat.format(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()))
                 }
             if (message.toolClarifications.isNotEmpty()) {
-                return@flatMap message.toolClarifications.map { request ->
-                    request.rows(
-                        message.rowId,
-                        timestamp,
-                        message.toolName ?: toolNames[message.toolCallId],
-                        conversation.toolClarifyAnswers[request.key(message.rowId)],
-                    )
+                val card = message.toolClarifications
+                val rendered =
+                    card.map { request ->
+                        request.rows(
+                            message.rowId,
+                            timestamp,
+                            message.toolName ?: toolNames[message.toolCallId],
+                            conversation.toolClarifyAnswers[request.key(message.rowId)],
+                        )
+                    }
+                val pending =
+                    card.filter {
+                        it.effectiveStatus(conversation.toolClarifyAnswers[it.key(message.rowId)]) ==
+                            DecisionStatus.PENDING
+                    }
+                return@flatMap if (pending.size > 1 && pending.all { it.promptId != null && it.executionGeneration != null }) {
+                    val index = card.indexOfLast { it in pending }
+                    val last = rendered[index]
+                    val action = "${card[index].key(message.rowId)}:send"
+                    val ready = pending.all { !it.secure && !conversation.toolClarifyAnswers[it.key(message.rowId)]?.label.isNullOrBlank() }
+                    rendered.mapIndexed { rowIndex, row ->
+                        if (rowIndex != index) {
+                            row
+                        } else {
+                            last.copy(
+                                actions =
+                                    last.actions +
+                                        dev.loosewire.hermeslight.ui
+                                            .ThreadActionUi(action, "done", action.takeIf { ready }),
+                            )
+                        }
+                    }
+                } else {
+                    rendered
                 }
             }
             if (message.displayKind == null && message.type == "reasoning") {

@@ -45,6 +45,7 @@ import dev.loosewire.hermeslight.ui.MenuScreen
 import dev.loosewire.hermeslight.ui.MenuUi
 import dev.loosewire.hermeslight.ui.ModelSelectorSheet
 import dev.loosewire.hermeslight.ui.ProviderUi
+import dev.loosewire.hermeslight.ui.QuestionEditor
 import dev.loosewire.hermeslight.ui.SessionsActions
 import dev.loosewire.hermeslight.ui.SessionsScreen
 import dev.loosewire.hermeslight.ui.SessionsUi
@@ -94,12 +95,14 @@ class MainActivity(
     }
 
     override fun willHide() {
+        voice.cancelQuestionEntry?.invoke()
         voice.gesture++
         controller.cancelVoice()
         controller.threadHidden()
     }
 
     override fun onAppPause() {
+        voice.cancelQuestionEntry?.invoke()
         voice.gesture++
         controller.pause()
     }
@@ -121,6 +124,7 @@ private class PositionCapture(
 private class VoiceAccessState {
     var requested = false
     var gesture = 0
+    var cancelQuestionEntry: (() -> Unit)? = null
 
     /** Wheel counters plus microphone and BrightControl state, filled when Diagnostics opens. */
     var diagnosticsDetails by mutableStateOf<String?>(null)
@@ -148,6 +152,7 @@ private class DestinationScreen(
 
     override fun willHide() {
         voice.gesture++
+        voice.cancelQuestionEntry?.invoke()
         controller.cancelVoice()
         if (route == Route.Menu) controller.menuHidden()
         if (route == Route.Thread) controller.threadHidden()
@@ -156,6 +161,7 @@ private class DestinationScreen(
 
     override fun onAppPause() {
         voice.gesture++
+        voice.cancelQuestionEntry?.invoke()
         controller.pause()
     }
 
@@ -211,6 +217,20 @@ private fun SimpleLightScreen<Unit>.Surface(
     var composing by remember(state.selectedSession, state.profileVersion) { mutableStateOf(false) }
     var attaching by remember(state.selectedSession, state.profileVersion) { mutableStateOf(false) }
     var choosingModel by remember(state.selectedSession, state.profileVersion) { mutableStateOf(false) }
+    var questionFlow by remember(state.selectedSession, state.profileVersion) { mutableStateOf<QuestionEntryFlow?>(null) }
+    var questionIndex by remember(state.selectedSession, state.profileVersion) { mutableIntStateOf(0) }
+    DisposableEffect(questionFlow) {
+        val held = questionFlow
+        val cancel = {
+            held?.clear()
+            questionFlow = null
+        }
+        voice.cancelQuestionEntry = cancel
+        onDispose {
+            held?.clear()
+            if (voice.cancelQuestionEntry === cancel) voice.cancelQuestionEntry = null
+        }
+    }
     var pickerOwner by remember { mutableStateOf<Triple<String, Boolean, Int>?>(null) }
     val picker =
         rememberContentPickerLauncher { result ->
@@ -326,6 +346,14 @@ private fun SimpleLightScreen<Unit>.Surface(
                     composing = true
                 } else if (action == "attach") {
                     attaching = true
+                } else if (action.startsWith("clarify:") && (action.endsWith(":type") || action.endsWith(":enter"))) {
+                    state.selectedSession?.let { session ->
+                        val entries = controller.questionEntries(session, action)
+                        if (entries.isNotEmpty()) {
+                            questionFlow = QuestionEntryFlow(entries)
+                            questionIndex = 0
+                        }
+                    }
                 } else if (route == Route.Home && (action.startsWith("approval:") || action.startsWith("clarify:"))) {
                     open(controller, route, Route.Thread, voice)
                 } else {
@@ -386,6 +414,35 @@ private fun SimpleLightScreen<Unit>.Surface(
                         onClose = { diagnosticsOpen = false },
                     )
                 !state.initialized -> LightText("connecting…", LightTextVariant.Detail)
+                questionFlow != null -> {
+                    val flow = requireNotNull(questionFlow)
+                    val entry = flow.entries[questionIndex]
+                    androidx.compose.runtime.key(flow, questionIndex) {
+                        QuestionEditor(
+                            title = entry.question,
+                            secure = entry.secure,
+                            onSubmit = { value ->
+                                flow.record(entry, value)
+                                if (questionIndex + 1 < flow.entries.size) {
+                                    questionIndex++
+                                } else {
+                                    state.selectedSession?.let { session ->
+                                        flow.submit { controller.answerQuestionEntries(session, it) }
+                                    }
+                                    questionFlow = null
+                                }
+                            },
+                            onCancel = {
+                                flow.clear()
+                                questionFlow = null
+                            },
+                            onHoldStart = { receive -> requestVoice(receive) },
+                            onHoldEnd = threadActions.onHoldEnd,
+                            onHoldCancel = threadActions.onHoldCancel,
+                            voiceBusy = thread.voicePhase != dev.loosewire.hermeslight.ui.VoicePhase.Idle,
+                        )
+                    }
+                }
                 attaching -> AttachmentSheet(threadActions.onPickAttachment) { attaching = false }
                 choosingModel ->
                     ModelSelectorSheet(
