@@ -85,23 +85,23 @@ class ThreadReader internal constructor(
         val current = messages
         if (current.isEmpty()) return null
         val id = focusId
-        return current.firstOrNull { it.id == id } ?: current.last()
+        return current.firstOrNull { it.id == id && it.wheelFocusable } ?: current.lastOrNull { it.wheelFocusable }
     }
 
     fun ensureFocus() {
         val current = messages
-        if (current.isEmpty()) return
-        if (current.none { it.id == focusId }) focusId = current.last().id
+        if (current.none { it.id == focusId && it.wheelFocusable }) {
+            focusId = current.lastOrNull { it.wheelFocusable }?.id
+        }
     }
 
     fun focusOn(id: String) {
-        focusId = id
+        if (messages.any { it.id == id && it.wheelFocusable }) focusId = id
     }
 
     /** Explicit composer exit; never restore a stale earlier selection or page history. */
     fun focusLast() {
-        val last = messages.lastOrNull() ?: return
-        focusId = last.id
+        focusId = messages.lastOrNull { it.wheelFocusable }?.id
         scrollToBottom()
     }
 
@@ -156,11 +156,7 @@ class ThreadReader internal constructor(
             scope.launch { listState.scrollBy(-distance.toFloat()) }
             return true
         }
-        if (index == 0) return false
-        val previous = index - 1
-        focusId = current[previous].id
-        scope.launch { scrollToAligned(current, previous, alignBottom = true) }
-        return true
+        return moveFocus(forward = false)
     }
 
     fun moveDown(): Boolean {
@@ -181,10 +177,20 @@ class ThreadReader internal constructor(
             scope.launch { listState.scrollBy(distance.toFloat()) }
             return true
         }
-        if (index >= current.lastIndex) return false
-        val next = index + 1
+        return moveFocus(forward = true)
+    }
+
+    /** Wheel selection step, after paging within the current row has finished. */
+    internal fun moveFocus(forward: Boolean): Boolean {
+        val current = messages
+        val index = current.indexOfFirst { it.id == focusId }
+        if (index < 0) return false
+        val step = if (forward) 1 else -1
+        var next = index + step
+        while (next in current.indices && !current[next].wheelFocusable) next += step
+        if (next !in current.indices) return false
         focusId = current[next].id
-        scope.launch { scrollToAligned(current, next, alignBottom = false) }
+        scope.launch { scrollToAligned(current, next, alignBottom = !forward) }
         return true
     }
 
@@ -297,7 +303,7 @@ internal data class ThreadRestoreTarget(
     /** Scroll anchor; a decision starts at its caption/question, not its first option. */
     val index: Int,
     /** Wheel selection, independent of the scroll anchor. */
-    val id: String,
+    val id: String?,
     val offsetPx: Int = 0,
     val alignBottom: Boolean = false,
 )
@@ -322,7 +328,7 @@ internal fun threadRestoreTarget(
     initialFocusId: String? = null,
 ): ThreadRestoreTarget? {
     if (messages.isEmpty()) return null
-    val initial = initialFocusId?.let { id -> messages.indexOfFirst { it.id == id } } ?: -1
+    val initial = initialFocusId?.let { id -> messages.indexOfFirst { it.id == id && it.wheelFocusable } } ?: -1
     if (initial >= 0) {
         return decisionRestoreTarget(messages, messages[initial].id) ?: ThreadRestoreTarget(initial, messages[initial].id)
     }
@@ -331,10 +337,12 @@ internal fun threadRestoreTarget(
             messages.indexOfFirst { it.id == saved.messageId }.takeIf { it >= 0 }
                 ?: messages.indexOfFirst { sameRow(it.id, saved.messageId) }
         } ?: -1
+    val lastFocusable = messages.lastOrNull { it.wheelFocusable }?.id
     if (index >= 0 && position != null) {
-        return ThreadRestoreTarget(index, messages[index].id, position.offsetPx.coerceAtLeast(0))
+        val focus = messages[index].takeIf { it.wheelFocusable }?.id ?: lastFocusable
+        return ThreadRestoreTarget(index, focus, position.offsetPx.coerceAtLeast(0))
     }
-    return ThreadRestoreTarget(messages.lastIndex, messages.last().id, alignBottom = true)
+    return ThreadRestoreTarget(messages.lastIndex, lastFocusable, alignBottom = true)
 }
 
 @Composable
@@ -367,6 +375,7 @@ fun rememberThreadReader(
 
     SideEffect {
         reader.messages = currentMessages.value
+        reader.ensureFocus()
         reader.onPositionChanged = currentPositionCallback.value
         reader.onActivate = currentActivate.value
         reader.onAction = currentAction.value
@@ -562,7 +571,7 @@ fun ThreadView(
                 message = message,
                 reader = reader,
                 agentLabel = agentLabel,
-                focused = showFocus && reader.focusId == message.id,
+                focused = showFocus && message.wheelFocusable && reader.focusId == message.id,
                 modifier =
                     Modifier.onGloballyPositioned {
                         reader.recordHeight(message.id, it.size.height)
@@ -602,9 +611,9 @@ private fun ThreadMessageRow(
     }
 
     FocusRow(
-        focused = focused,
+        focused = focused && message.kind != ThreadMessageKind.Clarify,
         onClick = activate,
-        enabled = !message.decisionOption || message.action != null,
+        enabled = message.wheelFocusable && (!message.decisionOption || message.action != null),
         modifier = modifier,
     ) {
         when (message.kind) {
@@ -626,11 +635,19 @@ private fun ThreadMessageRow(
                 if (expanded) ExpandedTimestamp(message)
             }
 
-            ThreadMessageKind.Approval,
-            ThreadMessageKind.Clarify,
-            -> {
-                val label = if (message.kind == ThreadMessageKind.Approval) "APPROVAL" else "CLARIFY"
-                LightText(text = label, variant = LightTextVariant.Superfine)
+            ThreadMessageKind.Clarify -> {
+                FramedBlock(borderColor = colors.content, focused = focused) {
+                    LightText(text = message.title ?: "CLARIFY", variant = LightTextVariant.Superfine)
+                    LightText(text = message.body, variant = LightTextVariant.Detail)
+                    message.origin?.let { LightText(text = it, variant = LightTextVariant.Superfine) }
+                    if (message.toolName != null && message.origin?.startsWith("tool:") != true) {
+                        LightText(text = "· tool: ${message.toolName}", variant = LightTextVariant.Superfine)
+                    }
+                }
+            }
+
+            ThreadMessageKind.Approval -> {
+                LightText(text = "APPROVAL", variant = LightTextVariant.Superfine)
                 LightText(
                     text = message.body,
                     variant = LightTextVariant.Detail,

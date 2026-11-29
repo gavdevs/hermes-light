@@ -5,13 +5,16 @@ import androidx.compose.runtime.AbstractApplier
 import androidx.compose.runtime.Composition
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Recomposer
+import dev.loosewire.hermeslight.net.hermesJson
 import dev.loosewire.hermeslight.ui.ConversationWheelFocus
 import dev.loosewire.hermeslight.ui.HomeWheelFocus
 import dev.loosewire.hermeslight.ui.ThreadMessageKind
 import dev.loosewire.hermeslight.ui.ThreadMessageUi
+import dev.loosewire.hermeslight.ui.ThreadPosition
 import dev.loosewire.hermeslight.ui.ThreadUi
 import dev.loosewire.hermeslight.ui.ThreadWheelFocus
 import dev.loosewire.hermeslight.ui.common.ThreadReader
+import dev.loosewire.hermeslight.ui.common.threadRestoreTarget
 import dev.loosewire.hermeslight.ui.readerRows
 import dev.loosewire.hermeslight.ui.rememberConversationWheelFocus
 import kotlinx.coroutines.CoroutineScope
@@ -20,8 +23,11 @@ import kotlinx.coroutines.cancel
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
+import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class ConversationWheelFocusTest {
     @Test
@@ -55,6 +61,50 @@ class ConversationWheelFocusTest {
                 assertEquals("new", reader.focusId)
                 assertSame(rows, reader.messages)
             }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `wheel selection skips visible expired cards in both directions and on restore`() {
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        try {
+            val expired =
+                toolClarifications(
+                    hermesJson.parseToJsonElement(
+                        """{"responses":[{"question":"Which?","choices_offered":["A","B"],
+                        "status":"unanswered","user_response":null}],"outcome":"timed_out"}""",
+                    ),
+                ).single().rows(42, null, "clarify", null)
+            val before = ThreadMessageUi("before", ThreadMessageKind.User, body = "question")
+            val after = ThreadMessageUi("after", ThreadMessageKind.Assistant, body = "answer")
+            val rows = listOf(before, expired, after, expired.copy(id = "trailing")).readerRows()
+            val reader = ThreadReader(LazyListState(), scope, mutableMapOf())
+            reader.messages = rows
+            reader.focusOn(before.id)
+            assertTrue(reader.moveFocus(forward = true))
+            assertEquals(after.id, reader.focusId)
+            assertFalse(reader.moveFocus(forward = true))
+            assertTrue(reader.moveFocus(forward = false))
+            assertEquals(before.id, reader.focusId)
+            assertFalse(reader.moveFocus(forward = false))
+            reader.focusLast()
+            assertEquals(after.id, reader.focusId)
+            reader.focusOn(expired.id)
+            assertEquals(after.id, reader.focusId)
+            assertEquals("Which?\nexpired — answer on desktop", reader.messages[1].body)
+            val saved = threadRestoreTarget(rows, ThreadPosition(expired.id))
+            assertEquals(1, saved?.index)
+            assertEquals(after.id, saved?.id)
+            assertEquals(after.id, threadRestoreTarget(rows, null)?.id)
+
+            reader.messages = listOf(expired)
+            reader.ensureFocus()
+            assertNull(reader.focusId)
+            assertNull(reader.focusedMessage())
+            assertFalse(reader.activate())
+            assertNull(threadRestoreTarget(reader.messages, null)?.id)
         } finally {
             scope.cancel()
         }

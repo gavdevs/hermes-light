@@ -172,6 +172,8 @@ data class ThreadMessageUi(
     val decisionFocusId: String? = null,
     /** A detected file result; opening it never expands or mutates the tool result. */
     val file: FileResult? = null,
+    /** Expired decisions remain visible but never receive wheel selection or activation. */
+    val wheelFocusable: Boolean = true,
 )
 
 /** Expand choices only at the reading surface, keeping request identity in application state. */

@@ -194,3 +194,45 @@ Multiple selected labels join with `, ` in offered order; multiple unanswered qu
   parameter-name warning; compilation and all requested gates pass.
 - Unit tests do not compose the actual SDK editor or prove LP3 visual/physical-wheel behavior.
   No device, emulator, signing/release, live-dashboard or official builder acceptance is claimed.
+
+## Group B rendering completion — 2026-11-29
+
+- Owner-observed `0.5.1` / `122` device behavior: a two-entry `responses` payload with
+  `outcome: timed_out` showed only `CLARIFY` / `tool: clarify`. No live failing baseline was rerun.
+- This checkout already projects `message.toolClarifications` before generic tool/display-kind
+  mapping in `UiMapping.threadUi()`. Clarification rows now have explicit numbered labels and
+  square decision frames in the transcript renderer, with question/state text always visible.
+- Pending fenced entries retain wheel-selectable verbatim choices, offered-order multi-select
+  toggles and `done`; unfenced entries remain read-only `answer on desktop`. Settled entries show
+  accepted labels without options; expired entries show `expired — answer on desktop` without
+  options or blocking decision focus.
+- Secure entries retain `enter` / `cancel`, `secure entry` and the tool caption together; accepted
+  values display only `•••• sent`. The answer RPC and secure-entry retention rules are unchanged.
+- `ToolClarificationTest` adds REST-to-thread-to-reader coverage for the supplied two-entry
+  expired shape, fenced wheel activation, each missing fence, settled scalar/array labels,
+  multi-select settlement and secure entry. Lossy display text/kinds cannot select the generic
+  tool renderer when parsed clarifications exist.
+- Package/version remain `dev.loosewire.hermeslight`, `0.5.1` / `122`. No adb, emulator,
+  installation, live-dashboard requests or push. JVM coverage verifies UI models and reader
+  activation, not composed SDK nodes or LP3 visual/physical-wheel acceptance.
+- The configured Obsidian vault `/home/gav/Documents/obsidian-vault` is unavailable; no vault
+  note was changed.
+
+### Rendering verification
+
+- Passed after the final code/test edit: `scripts/check-square-corners.sh`
+  (`check-square-corners: ok`), `ktlintCheck`, `checkColorLiterals`, unfiltered
+  `:tool:testDebugUnitTest`, and `:tool:assembleDebug` (`BUILD SUCCESSFUL`, 49 seconds).
+- The first gate attempt found formatting issues in the new tests; corrected before the
+  successful run. Used the requested Android SDK, JVM 21 and explicit JDK 17 / JVM 21 paths.
+- Existing local composite SDK integration only; no official builder/release or device
+  acceptance is claimed.
+
+- Expired tool decisions also opt out of ordinary wheel selection, touch activation and saved
+  focus restoration, not only blocking-decision attention. Their question and expiry text stay
+  in the visible transcript. `ConversationWheelFocusTest` exercises the reader's post-paging
+  selection step in both directions, trailing expired cards, saved expired anchors and an
+  all-expired transcript; no SDK-node or device-layout coverage is claimed.
+- Re-ran every requested gate after the wheel-focus edits: square-corners, `ktlintCheck`,
+  `checkColorLiterals`, unfiltered `:tool:testDebugUnitTest` and `:tool:assembleDebug` all passed
+  (`BUILD SUCCESSFUL`, 48 seconds), using the same requested build environment.

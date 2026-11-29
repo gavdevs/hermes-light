@@ -177,9 +177,12 @@ internal fun ToolClarification.rows(
         kind = ThreadMessageKind.Clarify,
         body = body,
         timestamp = timestamp,
+        toolName = toolName ?: "clarify",
+        title = "CLARIFY ${index + 1}",
         origin = if (secure) "secure entry" else "tool: ${toolName ?: "clarify"}",
         decisionFocusId = actions.firstOrNull { it.action != null }?.id,
         actions = actions,
+        wheelFocusable = state != DecisionStatus.EXPIRED,
     )
 }
 

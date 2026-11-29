@@ -1,5 +1,6 @@
 package dev.loosewire.hermeslight
 
+import androidx.compose.foundation.lazy.LazyListState
 import dev.loosewire.hermeslight.data.TranscriptMessage
 import dev.loosewire.hermeslight.net.Api
 import dev.loosewire.hermeslight.net.Endpoint
@@ -9,8 +10,12 @@ import dev.loosewire.hermeslight.net.TestHttpServer
 import dev.loosewire.hermeslight.net.hermesJson
 import dev.loosewire.hermeslight.net.newHttpClient
 import dev.loosewire.hermeslight.net.rpcFailureLogLine
+import dev.loosewire.hermeslight.ui.ThreadMessageKind
+import dev.loosewire.hermeslight.ui.common.ThreadReader
+import dev.loosewire.hermeslight.ui.readerRows
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -19,6 +24,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -60,6 +66,167 @@ class ToolClarificationTest {
             Api(newHttpClient()).messages(Endpoint.parse(server.baseUrl), "stored").messages.single()
         }
     }
+
+    @Test
+    fun `two expired REST entries render labelled decisions instead of a generic tool block`() =
+        runBlocking {
+            val content =
+                hermesJson.parseToJsonElement(
+                    """{"responses":[
+                    {"question":"Which license?","choices_offered":["AGPL-3.0 (Recommended)","MIT"],"status":"unanswered","user_response":null},
+                    {"question":"Which target?","choices_offered":["Phone","Desktop"],"status":"unanswered","user_response":null}
+                    ],"outcome":"timed_out"}""",
+                ) as JsonObject
+            val message = load(content)
+            val rows =
+                AppState(messages = listOf(message))
+                    .threadUi()
+                    .messages
+                    .readerRows()
+            assertEquals(listOf(ThreadMessageKind.Clarify, ThreadMessageKind.Clarify), rows.map { it.kind })
+            assertEquals(listOf("CLARIFY 1", "CLARIFY 2"), rows.map { it.title })
+            assertEquals(
+                listOf("Which license?\nexpired — answer on desktop", "Which target?\nexpired — answer on desktop"),
+                rows.map { it.body },
+            )
+            assertTrue(rows.all { it.origin == "tool: clarify" && it.actions.isEmpty() && it.action == null })
+            assertNull(rows.blockingDecisionFocusId())
+        }
+
+    @Test
+    fun `pending REST entry with canonical ids exposes verbatim wheel actions`() =
+        runBlocking {
+            val content =
+                hermesJson.parseToJsonElement(
+                    """{"prompt_id":"p","execution_generation":2,"responses":[
+                    {"question":"Which license?","choices_offered":["AGPL-3.0 (Recommended)","MIT"],"status":"unanswered","user_response":null}]}""",
+                ) as JsonObject
+            val message = load(content).copy(displayKind = "tool", text = "tool: clarify")
+            val messages = AppState(messages = listOf(message)).threadUi().messages
+            val reader = ThreadReader(LazyListState(), CoroutineScope(EmptyCoroutineContext), mutableMapOf())
+            reader.messages = messages.readerRows()
+            val actions = mutableListOf<String>()
+            reader.onAction = { actions += it }
+            val target = assertNotNull(messages.blockingDecisionFocusId())
+            assertEquals(0, reader.focusDecision(target))
+            assertEquals("AGPL-3.0 (Recommended)", reader.focusedMessage()?.body)
+            assertTrue(actions.isEmpty())
+            assertTrue(reader.activate())
+            assertEquals(listOf("clarify:tool:42:0:0"), actions)
+            assertEquals(listOf("AGPL-3.0 (Recommended)", "MIT"), reader.messages.filter { it.decisionOption }.map { it.body })
+            assertEquals(ThreadMessageKind.Clarify, reader.messages.first().kind)
+        }
+
+    @Test
+    fun `pending REST entry without either canonical id is read-only`() =
+        runBlocking {
+            for (fences in listOf("", "\"prompt_id\":\"p\",", "\"execution_generation\":2,")) {
+                val content =
+                    hermesJson.parseToJsonElement(
+                        """{$fences"responses":[
+                        {"question":"Which?","choices_offered":["A","B"],"status":"unanswered","user_response":null}]}""",
+                    ) as JsonObject
+                val message = load(content)
+                val messages = AppState(messages = listOf(message)).threadUi().messages
+                val row = messages.readerRows().single()
+                assertEquals(ThreadMessageKind.Clarify, row.kind)
+                assertEquals("Which?\nanswer on desktop", row.body)
+                assertTrue(row.actions.isEmpty())
+                assertNull(row.action)
+                assertNull(messages.blockingDecisionFocusId())
+            }
+        }
+
+    @Test
+    fun `settled REST entries show chosen scalar and multiple labels without options`() =
+        runBlocking {
+            val content =
+                hermesJson.parseToJsonElement(
+                    """{"responses":[
+                    {"question":"License?","choices_offered":["AGPL-3.0 (Recommended)","MIT"],
+                    "status":"answered","user_response":"AGPL-3.0 (Recommended)"},
+                    {"question":"Targets?","choices_offered":["Phone","Desktop"],"multi_select":true,
+                    "status":"answered","user_response":["Phone","Desktop"]}],"outcome":"submitted"}""",
+                ) as JsonObject
+            val message = load(content)
+            val messages = AppState(messages = listOf(message)).threadUi().messages
+            val rows = messages.readerRows()
+            assertEquals(
+                listOf("License?\nanswered — AGPL-3.0 (Recommended)", "Targets?\nanswered — Phone, Desktop"),
+                rows.map { it.body },
+            )
+            assertTrue(rows.all { it.kind == ThreadMessageKind.Clarify && it.actions.isEmpty() && it.action == null })
+            assertNull(messages.blockingDecisionFocusId())
+        }
+
+    @Test
+    fun `multi select transcript keeps toggles and done then shows the accepted ordered labels`() =
+        runBlocking {
+            val content =
+                hermesJson.parseToJsonElement(
+                    """{"prompt_id":"p","execution_generation":2,"responses":[
+                    {"question":"Targets?","choices_offered":["Phone","Desktop"],"multi_select":true,"status":"unanswered"}]}""",
+                ) as JsonObject
+            val message = load(content)
+            val request = message.toolClarifications.single()
+            val label = request.selectedAnswer(listOf("Desktop", "Phone"))
+            val key = request.key(message.rowId)
+            val conversation =
+                Conversation(
+                    toolClarifyAnswers = mapOf(key to ToolClarifyAnswer(DecisionStatus.PENDING, label, selected = request.choices)),
+                )
+            val state = AppState(selectedSession = "stored", messages = listOf(message), conversations = mapOf("stored" to conversation))
+            val pending = state.threadUi().messages.readerRows()
+            assertEquals(
+                listOf("selected — Phone", "selected — Desktop", "done"),
+                pending.filter { it.decisionOption }.map { it.body },
+            )
+            assertEquals("clarify:tool:42:0:done", pending.last().action)
+            val settled = conversation.copy(toolClarifyAnswers = mapOf(key to ToolClarifyAnswer(DecisionStatus.SETTLED, label)))
+            val row =
+                state
+                    .copy(conversations = mapOf("stored" to settled))
+                    .threadUi()
+                    .messages
+                    .readerRows()
+                    .single()
+            assertEquals("Targets?\nanswered — Phone, Desktop", row.body)
+            assertEquals(ThreadMessageKind.Clarify, row.kind)
+            assertNull(row.decisionFocusId)
+        }
+
+    @Test
+    fun `secure transcript retains the tool caption with enter cancel and masked settlement`() =
+        runBlocking {
+            val content =
+                hermesJson.parseToJsonElement(
+                    """{"prompt_id":"p","execution_generation":2,"responses":[
+                    {"question":"Enter API token","status":"unanswered","secret":true}]}""",
+                ) as JsonObject
+            val message = load(content)
+            val state = AppState(selectedSession = "stored", messages = listOf(message))
+            val pending = state.threadUi().messages.readerRows()
+            assertEquals(listOf("enter", "cancel"), pending.filter { it.decisionOption }.map { it.body })
+            assertEquals("secure entry", pending.first().origin)
+            assertEquals("clarify", pending.first().toolName)
+            val key = message.toolClarifications.single().key(message.rowId)
+            val accepted =
+                Conversation(
+                    toolClarifyAnswers = mapOf(key to ToolClarifyAnswer(DecisionStatus.SETTLED, SECURE_ANSWER_MASK)),
+                )
+            val row =
+                state
+                    .copy(conversations = mapOf("stored" to accepted))
+                    .threadUi()
+                    .messages
+                    .readerRows()
+                    .single()
+            assertEquals("Enter API token\nanswered — •••• sent", row.body)
+            assertEquals(ThreadMessageKind.Clarify, row.kind)
+            assertEquals("clarify", row.toolName)
+            assertEquals("secure entry", row.origin)
+            assertNull(row.decisionFocusId)
+        }
 
     @Test
     fun `renders every question in response order with its qid and verbatim choices`() {
