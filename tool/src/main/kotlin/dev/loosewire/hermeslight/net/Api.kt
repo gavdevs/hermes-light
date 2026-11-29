@@ -282,8 +282,6 @@ class Api(
         excludeSources: String? = "cron",
         archived: String? = null,
         profile: String? = null,
-        title: String? = null,
-        includeHidden: Boolean? = null,
     ): SessionPage {
         require(limit in 1..MAX_PAGE_SIZE) { "limit must be between 1 and $MAX_PAGE_SIZE" }
         require(offset >= 0) { "offset must not be negative" }
@@ -299,8 +297,6 @@ class Api(
                     "exclude_sources" to excludeSources,
                     "archived" to archived,
                     "profile" to profile,
-                    "title" to title,
-                    "include_hidden" to includeHidden?.toString(),
                 ),
             )
         val wire = decode<SessionListWire>(body)

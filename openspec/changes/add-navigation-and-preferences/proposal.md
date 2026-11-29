@@ -14,7 +14,10 @@ menu's counts visibly flash "unavailable → 4 bots → unavailable → 825 sess
 - **Menu rows are Sessions and Bots** (Sessions replaces "History"), then Cron / Settings / About.
 - **Bots is a place, not a filter.** The Bots page lists profiles with model and description.
   Choosing one resolves its canonical **Bot Chat** every time, including hidden rows; no session-id
-  pin or recency selection. Missing chats are created titled exactly `Bot Chat`, born hidden.
+  pin or recency selection. Resolve by WS `session.list` with the exact title, profile and hidden rows
+  (limit 200), never REST filtering or a registry id shortcut. Missing chats use `session.create`,
+  `session.title`, then `session.set_hidden` unless already hidden, before opening the stored id.
+  Per-bot resolution is single-flight; failures name the failed RPC on the bot row with retry.
   There is no per-bot session browser; long-press does nothing.
 - **Counts are cached and quiet.** The menu renders last-known counts immediately, refreshes in the
   background on open and at most every few minutes, and never shows placeholders that flip to numbers.

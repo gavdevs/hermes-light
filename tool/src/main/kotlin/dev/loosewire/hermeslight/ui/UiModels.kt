@@ -290,6 +290,7 @@ data class BotRowUi(
     val source: String,
     val profileId: String? = null,
     val detail: String? = null,
+    val error: String? = null,
 )
 
 data class BotsUi(

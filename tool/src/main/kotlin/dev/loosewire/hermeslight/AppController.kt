@@ -122,6 +122,7 @@ internal data class AppState(
     val botsLoading: Boolean = false,
     val selectedBot: String? = null,
     val openingBot: String? = null,
+    val botErrors: Map<String, String> = emptyMap(),
     val selectedSession: String? = null,
     val createdSession: String? = null,
     val creatingSession: Boolean = false,
@@ -294,6 +295,7 @@ internal class AppController(
             client,
             diagnostics = diagnostics,
         )
+    private val botSessions = BotSessions(scope) { method, params -> gateway.request(method, params) }
 
     fun resume() {
         if (foreground) return
@@ -465,6 +467,7 @@ internal class AppController(
         persist: Boolean = false,
     ) {
         val epoch = ++connectionEpoch
+        botSessions.clear()
         menuJob?.cancel()
         mutable.update { it.copy(menuRefreshing = false) }
         botsHidden()
@@ -496,6 +499,7 @@ internal class AppController(
                 status = "connecting…",
                 operationError = null,
                 sessionErrors = emptyMap(),
+                botErrors = emptyMap(),
                 sessionsSearch = null,
                 sessionsSearchLoading = false,
                 modelSelector = ModelSelectorState(),
@@ -727,20 +731,11 @@ internal class AppController(
                         return
                     }
                     selectBot("profile:$name")
-                    openCanonicalBotSession(
-                        profile = name,
-                        canonicalSession = profiles.first { it.name == name }.canonicalSession,
-                        sessions = { profile, title, offset ->
-                            api.sessions(endpoint, profile = profile, title = title, includeHidden = true, limit = 100, offset = offset)
-                        },
-                        open = { id ->
-                            sessionProfiles[id] = name
-                            sessionResolver.registerBotChat(id)
-                            openSession(id)
-                            finishStartup(Route.Thread)
-                        },
-                        create = { launchSessionCreation(title = BOT_CHAT_TITLE, hidden = true, startup = true, onOpened = {}) },
-                    )
+                    val id = botSessions.resolve(name)
+                    sessionProfiles[id] = name
+                    sessionResolver.registerBotChat(id)
+                    openSession(id)
+                    finishStartup(Route.Thread)
                 }
                 StartupMode.LastUsedSession -> {
                     val id = saved.prefs.lastSessionId ?: saved.selectedSessionId
@@ -941,7 +936,6 @@ internal class AppController(
         promptId: String? = null,
         onOpened: (String) -> Unit,
         startup: Boolean = false,
-        hidden: Boolean = false,
     ) {
         if (creationJob?.isActive == true) return
         val runtime = sessionRuntime
@@ -960,14 +954,14 @@ internal class AppController(
                         update = { transform -> mutable.update(transform) },
                         runtime = runtime,
                         create = {
-                            createVerifiedSession(title, saved, epoch, hidden)
+                            createVerifiedSession(title, saved, epoch)
                         },
                         opened = { id ->
                             sessionProfiles[id] = selectedProfile(saved)
                             cancelVoice()
                             threadJob?.cancel()
                             sessionListRevision++
-                            if (!hidden) updateMenuCounts { it.copy(sessions = it.sessions?.plus(1)) }
+                            updateMenuCounts { it.copy(sessions = it.sessions?.plus(1)) }
                             rememberLastSession(id)
                             loadSessions(reset = true, clearError = false)
                             if (startup) finishStartup(Route.Thread)
@@ -1166,7 +1160,7 @@ internal class AppController(
         source: String,
         onOpened: () -> Unit,
     ) {
-        if (creationJob?.isActive == true) return
+        if (creationJob?.isActive == true || (mutable.value.openingBot == source && botOpenJob?.isActive == true)) return
         val saved = profile ?: return
         val botProfile =
             mutable.value.bots
@@ -1175,53 +1169,28 @@ internal class AppController(
         selectBot(source)
         val revision = botOpenRevision
         val epoch = connectionEpoch
-        mutable.update { it.copy(openingBot = source, operationError = null) }
+        mutable.update { it.copy(openingBot = source, operationError = null, botErrors = it.botErrors - source) }
         botOpenJob =
             scope.launch {
                 try {
                     val endpoint = Endpoint.parse(saved.endpoint)
                     val profiles = api.profiles(endpoint)
                     if (epoch != connectionEpoch || revision != botOpenRevision) throw CancellationException()
-                    val bot =
-                        profiles.firstOrNull { it.name == botProfile }
-                            ?: error("Bot is no longer available — refresh Bots")
+                    check(profiles.any { it.name == botProfile }) { "Bot is no longer available — refresh Bots" }
                     mutable.update { it.copy(bots = profileBots(profiles)) }
-                    openCanonicalBotSession(
-                        profile = botProfile,
-                        canonicalSession = bot.canonicalSession,
-                        sessions = { name, title, offset ->
-                            api
-                                .sessions(
-                                    endpoint,
-                                    profile = name,
-                                    title = title,
-                                    includeHidden = true,
-                                    limit = 100,
-                                    offset = offset,
-                                ).also {
-                                    if (epoch != connectionEpoch || revision != botOpenRevision) throw CancellationException()
-                                }
-                        },
-                        open = { id ->
-                            sessionProfiles[id] = botProfile
-                            sessionResolver.registerBotChat(id)
-                            openSession(id)
-                            onOpened()
-                        },
-                        create = {
-                            launchSessionCreation(
-                                title = BOT_CHAT_TITLE,
-                                hidden = true,
-                                onOpened = {
-                                    if (epoch == connectionEpoch && revision == botOpenRevision) onOpened()
-                                },
-                            )
-                        },
-                    )
+                    val id = botSessions.resolve(botProfile)
+                    if (epoch != connectionEpoch || revision != botOpenRevision) throw CancellationException()
+                    sessionProfiles[id] = botProfile
+                    sessionResolver.registerBotChat(id)
+                    openSession(id)
+                    onOpened()
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    if (epoch == connectionEpoch && revision == botOpenRevision) operationFailure(error)
+                    if (epoch == connectionEpoch && revision == botOpenRevision) {
+                        operationFailure(error)
+                        mutable.update { it.copy(botErrors = it.botErrors + (source to (error.message ?: "Bot Chat request failed"))) }
+                    }
                 } finally {
                     if (revision == botOpenRevision) mutable.update { it.copy(openingBot = null) }
                 }
@@ -2781,16 +2750,14 @@ internal class AppController(
         title: String?,
         saved: Profile,
         epoch: Int,
-        hidden: Boolean = false,
     ): String {
         check(epoch == connectionEpoch && foreground) { "Connection changed — session was not created" }
         val createdAt = clock()
         var storedHint: String? = null
-        val provisionalId = gateway.createSession(title, selectedProfile(saved), hidden) { _, stored -> storedHint = stored }
+        val provisionalId = gateway.createSession(title, selectedProfile(saved)) { _, stored -> storedHint = stored }
         check(epoch == connectionEpoch && foreground) { "Connection changed — session creation outcome unknown" }
         sessionProfiles[provisionalId] = selectedProfile(saved)
         sessionResolver.register(provisionalId, createdAt, selectedProfile(saved), storedHint)
-        if (hidden && title == BOT_CHAT_TITLE) sessionResolver.registerBotChat(provisionalId)
         val id = sessionResolver.create(Endpoint.parse(saved.endpoint), provisionalId, selectedProfile(saved))
         check(epoch == connectionEpoch && foreground) { "Connection changed — session creation outcome unknown" }
         check(sessionResolver.verifiedMessages(id) != null) {

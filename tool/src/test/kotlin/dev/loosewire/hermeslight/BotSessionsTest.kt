@@ -1,259 +1,529 @@
 package dev.loosewire.hermeslight
 
-import dev.loosewire.hermeslight.data.SessionPage
-import dev.loosewire.hermeslight.data.SessionSummary
+import dev.loosewire.hermeslight.net.GatewayRpcException
+import dev.loosewire.hermeslight.net.RpcFailureKind
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+
+private const val TITLE = "Bot Chat"
+private const val LIST_LIMIT = 200
 
 class BotSessionsTest {
     @Test
-    fun `canonical session opens directly without listing or creating`() =
-        runBlocking {
-            val fixture = Fixture()
-            fixture.canonicalSession = "canonical-bot"
-            fixture.filtered = listOf(row("registry-bot"))
-            fixture.open()
-            assertEquals(listOf("canonical-bot"), fixture.opened)
-            assertTrue(fixture.requests.isEmpty())
-            assertEquals(0, fixture.created)
-        }
-
-    @Test
-    fun `blank canonical session falls back to the registry`() =
-        runBlocking {
-            val fixture = Fixture()
-            fixture.canonicalSession = "   "
-            fixture.filtered = listOf(row("bot"))
-            fixture.open()
-            assertEquals(listOf("bot"), fixture.opened)
-            assertEquals(0, fixture.created)
-        }
-
-    @Test
-    fun `filtered title resolves trimmed titles empty chats and trimmed profiles`() =
-        runBlocking {
-            val fixture = Fixture()
-            fixture.filtered =
-                listOf(
-                    row("wrong-profile", title = BOT_CHAT_TITLE, profile = "other"),
-                    row("display-name-only").copy(rawTitle = null),
-                    row("blank-id", title = BOT_CHAT_TITLE, profile = null).copy(id = " "),
-                    row("bot", title = "  $BOT_CHAT_TITLE  ", profile = " chef ", count = 0, archived = true),
-                )
-            fixture.open()
-            assertEquals(listOf("bot"), fixture.opened)
-            assertEquals(listOf<Triple<String, String?, Int>>(Triple("chef", BOT_CHAT_TITLE, 0)), fixture.requests)
-            assertEquals(0, fixture.created)
-        }
-
-    @Test
-    fun `paged fallback finds the canonical chat`() =
-        runBlocking {
-            val fixture = Fixture()
-            fixture.filtered = emptyList()
-            fixture.pages =
-                listOf(
-                    listOf(row("side", title = "Another chat")),
-                    listOf(row("bot")),
-                )
-            fixture.open()
-            assertEquals(listOf("bot"), fixture.opened)
-            assertEquals(
-                listOf(
-                    Triple("chef", BOT_CHAT_TITLE, 0),
-                    Triple("chef", null, 0),
-                    Triple("chef", null, 1),
-                ),
-                fixture.requests,
-            )
-            assertEquals(0, fixture.created)
-        }
-
-    @Test
-    fun `fallback stops after three pages`() =
-        runBlocking {
-            val fixture = Fixture()
-            fixture.filtered = emptyList()
-            fixture.pages =
-                listOf(
-                    listOf(row("a", title = "A")),
-                    listOf(row("b", title = "B")),
-                    listOf(row("c", title = "C")),
-                    listOf(row("bot")),
-                )
-            fixture.open()
-            assertEquals(listOf("created"), fixture.opened)
-            assertEquals(1, fixture.created)
-            assertEquals(
-                listOf(
-                    Triple("chef", BOT_CHAT_TITLE, 0),
-                    Triple("chef", null, 0),
-                    Triple("chef", null, 1),
-                    Triple("chef", null, 2),
-                ),
-                fixture.requests,
-            )
-            assertTrue("bot" !in fixture.opened)
-        }
-
-    @Test
-    fun `fallback never selects a side chat by recency`() =
-        runBlocking {
-            val fixture = Fixture()
-            fixture.filtered = emptyList()
-            fixture.pages =
-                listOf(
-                    listOf(
-                        row("side-new", title = "Planning", updated = 9_000, count = 3),
-                        row("side-empty", title = "Notes", updated = 8_000, count = 0),
-                        row("bot", updated = 1),
-                        row("side-archived", title = "Old", updated = 10_000, archived = true),
-                    ),
-                )
-            fixture.open()
-            assertEquals(listOf("bot"), fixture.opened)
-            assertTrue("side-new" !in fixture.opened)
-            assertTrue("side-empty" !in fixture.opened)
-            assertTrue("side-archived" !in fixture.opened)
-            assertEquals(0, fixture.created)
-        }
-
-    @Test
-    fun `no match creates exactly one session`() =
-        runBlocking {
-            val fixture = Fixture()
-            fixture.filtered = listOf(row("side", title = "Not Bot Chat"))
-            fixture.pages = emptyList()
-            fixture.open()
-            assertEquals(listOf("created"), fixture.opened)
-            assertEquals(1, fixture.created)
-            assertEquals(
-                listOf(
-                    Triple("chef", BOT_CHAT_TITLE, 0),
-                    Triple("chef", null, 0),
-                ),
-                fixture.requests,
-            )
-        }
-
-    @Test
-    fun `failures and cancellation propagate without creating`() =
-        runBlocking {
-            for (failure in listOf(IllegalStateException("offline"), CancellationException("left Bots"))) {
-                var created = false
-                var opened: String? = null
-                assertFailsWith<Exception> {
-                    openCanonicalBotSession(
-                        profile = "chef",
-                        canonicalSession = null,
-                        sessions = { _, _, _ -> throw failure },
-                        open = { opened = it },
-                        create = { created = true },
-                    )
+    fun `list resolves the stored id with the exact bounded canonical query`() =
+        botTest {
+            Fixture { method, _ ->
+                when (method) {
+                    "session.list" ->
+                        sessionList(
+                            row(id = "wrong-profile", profile = "other"),
+                            row(id = "wrong-title", title = "Bot Chat 2"),
+                            row(id = "later", title = "Later"),
+                            row(id = "runtime-bot", stored = "stored-bot"),
+                        )
+                    else -> error("unexpected $method")
                 }
-                assertTrue(!created && opened == null)
+            }.use { fixture ->
+                assertEquals("stored-bot", fixture.resolve())
+                assertEquals(
+                    buildJsonObject {
+                        put("title", TITLE)
+                        put("include_hidden", true)
+                        put("profile", "chef")
+                        put("limit", LIST_LIMIT)
+                    },
+                    fixture.callsOf("session.list").single().params,
+                )
+                assertEquals(listOf("session.list", "open:stored-bot"), fixture.events)
+                assertTrue(fixture.callsOf("session.create").isEmpty())
+                assertTrue(fixture.callsOf("session.title").isEmpty())
+                assertTrue(fixture.callsOf("session.set_hidden").isEmpty())
             }
         }
 
     @Test
-    fun `fallback failure propagates without creating`() =
-        runBlocking {
-            for (failure in listOf(IllegalStateException("offline"), CancellationException("left Bots"))) {
-                var created = false
-                var opened: String? = null
-                assertFailsWith<Exception> {
-                    openCanonicalBotSession(
-                        profile = "chef",
-                        canonicalSession = null,
-                        sessions = { _, title, _ ->
-                            if (title != null) {
-                                SessionPage(emptyList(), 0, 100, 0, false)
-                            } else {
-                                throw failure
-                            }
-                        },
-                        open = { opened = it },
-                        create = { created = true },
-                    )
+    fun `list accepts only trimmed exact titles matching or absent profiles and nonblank ids`() =
+        botTest {
+            Fixture { method, _ ->
+                when (method) {
+                    "session.list" ->
+                        sessionList(
+                            row(id = "wrong-profile", profile = "other"),
+                            row(id = "wrong-title", title = "Bot Chats"),
+                            row(id = "display-only", title = null, displayName = TITLE),
+                            row(id = "", profile = "chef"),
+                            row(id = "  "),
+                            row(id = "bot", title = "  $TITLE  ", profile = " chef "),
+                        )
+                    else -> error("unexpected $method")
                 }
-                assertTrue(!created && opened == null)
+            }.use { fixture ->
+                assertEquals("bot", fixture.resolve())
+                assertEquals(1, fixture.callsOf("session.list").size)
+                assertTrue(fixture.callsOf("session.create").isEmpty())
             }
         }
 
     @Test
-    fun `reopen follows the changed canonical registry instead of pinning`() =
-        runBlocking {
-            val fixture = Fixture()
-            fixture.filtered = listOf(row("old-bot"))
-            fixture.canonicalSession = "canonical-one"
-            fixture.open()
-            assertEquals(listOf("canonical-one"), fixture.opened)
-
-            fixture.opened.clear()
-            fixture.canonicalSession = "canonical-two"
-            fixture.open()
-            assertEquals(listOf("canonical-two"), fixture.opened)
-            assertTrue(fixture.requests.isEmpty())
-        }
-
-    private class Fixture {
-        var canonicalSession: String? = null
-        var filtered: List<SessionSummary> = emptyList()
-        var pages: List<List<SessionSummary>> = emptyList()
-        val requests = mutableListOf<Triple<String, String?, Int>>()
-        val opened = mutableListOf<String>()
-        var created = 0
-        private var fallbackPage = 0
-
-        suspend fun open() {
-            openCanonicalBotSession(
-                profile = "chef",
-                canonicalSession = canonicalSession,
-                sessions = { profile, title, offset ->
-                    requests += Triple(profile, title, offset)
-                    if (title != null) {
-                        SessionPage(filtered, filtered.size, 100, offset, false)
-                    } else {
-                        val rows = pages.getOrElse(fallbackPage) { emptyList() }
-                        val hasMore = fallbackPage < pages.lastIndex
-                        fallbackPage++
-                        SessionPage(rows, pages.sumOf { it.size }, 100, offset, hasMore)
+    fun `list prefers stored id then session id then legacy id`() =
+        botTest {
+            val cases =
+                listOf(
+                    row(id = "runtime", stored = "stored") to "stored",
+                    row(id = "runtime") to "runtime",
+                    row(id = "legacy", legacy = true) to "legacy",
+                    row(id = "", stored = "stored-only") to "stored-only",
+                )
+            for ((listed, expected) in cases) {
+                Fixture { method, _ ->
+                    when (method) {
+                        "session.list" -> sessionList(listed)
+                        else -> error("unexpected $method")
                     }
-                },
-                open = { opened += it },
-                create = {
-                    created++
-                    opened += "created"
-                },
-            )
+                }.use { fixture ->
+                    assertEquals(expected, fixture.resolve())
+                    assertTrue(fixture.callsOf("session.create").isEmpty())
+                }
+            }
         }
+
+    @Test
+    fun `list accepts a row with no profile and never falls back to recency or another page`() =
+        botTest {
+            Fixture { method, _ ->
+                when (method) {
+                    "session.list" ->
+                        sessionList(
+                            row(id = "newest-side-chat", title = "Planning"),
+                            row(id = "profileless-bot", profile = null),
+                            row(id = "older-side-chat", title = "Notes"),
+                        )
+                    else -> error("unexpected $method")
+                }
+            }.use { fixture ->
+                assertEquals("profileless-bot", fixture.resolve())
+                assertEquals(1, fixture.callsOf("session.list").size)
+                val lookup = fixture.callsOf("session.list").single().params
+                assertEquals(TITLE, lookup["title"]?.jsonPrimitive?.content)
+                assertTrue(fixture.callsOf("session.create").isEmpty())
+            }
+        }
+
+    @Test
+    fun `list stops at the two hundred row bound instead of finding a later bot`() =
+        botTest {
+            val rows = List(LIST_LIMIT) { index -> row(id = "side-$index", title = "Other") } + row(id = "too-late")
+            Fixture { method, _ ->
+                when (method) {
+                    "session.list" -> sessionList(*rows.toTypedArray())
+                    "session.create" -> created("runtime-bound")
+                    "session.title" -> titled("runtime-bound")
+                    "session.set_hidden" -> buildJsonObject { put("hidden", true) }
+                    else -> error("unexpected $method")
+                }
+            }.use { fixture ->
+                assertEquals("runtime-bound", fixture.resolve())
+                assertEquals(1, fixture.callsOf("session.create").size)
+            }
+        }
+
+    @Test
+    fun `no match creates titles hides then opens and never scans again`() =
+        botTest {
+            Fixture { method, _ ->
+                when (method) {
+                    "session.list" -> sessionList(row(id = "side-chat", title = "Planning"))
+                    "session.create" -> created("runtime-1")
+                    "session.title" -> titled("runtime-1")
+                    "session.set_hidden" -> buildJsonObject { put("hidden", true) }
+                    else -> error("unexpected $method")
+                }
+            }.use { fixture ->
+                assertEquals("runtime-1", fixture.resolve())
+                assertEquals(
+                    listOf("session.list", "session.create", "session.title", "session.set_hidden", "open:runtime-1"),
+                    fixture.events,
+                )
+                assertEquals(
+                    buildJsonObject {
+                        put("title", TITLE)
+                        put("profile", "chef")
+                    },
+                    fixture.callsOf("session.create").single().params,
+                )
+                assertEquals(
+                    buildJsonObject {
+                        put("session_id", "runtime-1")
+                        put("title", TITLE)
+                        put("profile", "chef")
+                    },
+                    fixture.callsOf("session.title").single().params,
+                )
+                assertEquals(
+                    buildJsonObject {
+                        put("session_id", "runtime-1")
+                        put("hidden", true)
+                        put("profile", "chef")
+                    },
+                    fixture.callsOf("session.set_hidden").single().params,
+                )
+                assertEquals(1, fixture.callsOf("session.list").size)
+            }
+        }
+
+    @Test
+    fun `create stored id wins and the title reply can supply a newer stored hint`() =
+        botTest {
+            Fixture { method, _ ->
+                when (method) {
+                    "session.list" -> sessionList()
+                    "session.create" -> created("runtime-1", stored = "stored-1")
+                    "session.title" -> titled("runtime-1", stored = "stored-2")
+                    "session.set_hidden" -> buildJsonObject { put("hidden", true) }
+                    else -> error("unexpected $method")
+                }
+            }.use { fixture ->
+                assertEquals("stored-2", fixture.resolve())
+                val titleParams = fixture.callsOf("session.title").single().params
+                val hiddenParams = fixture.callsOf("session.set_hidden").single().params
+                assertEquals("stored-1", titleParams["session_id"]?.jsonPrimitive?.content)
+                assertEquals("stored-2", hiddenParams["session_id"]?.jsonPrimitive?.content)
+                assertEquals(
+                    listOf("session.list", "session.create", "session.title", "session.set_hidden", "open:stored-2"),
+                    fixture.events,
+                )
+            }
+        }
+
+    @Test
+    fun `an already hidden create still titles but skips set_hidden`() =
+        botTest {
+            Fixture { method, _ ->
+                when (method) {
+                    "session.list" -> sessionList()
+                    "session.create" -> created("runtime-1", stored = "stored-1", hidden = true)
+                    "session.title" -> titled("runtime-1")
+                    else -> error("unexpected $method")
+                }
+            }.use { fixture ->
+                assertEquals("stored-1", fixture.resolve())
+                assertEquals(listOf("session.list", "session.create", "session.title", "open:stored-1"), fixture.events)
+                assertTrue(fixture.callsOf("session.set_hidden").isEmpty())
+                assertEquals(1, fixture.callsOf("session.title").size)
+            }
+        }
+
+    @Test
+    fun `malformed or rejected list throws the named method and never creates`() =
+        botTest {
+            for (
+            listReply in listOf<suspend (String, JsonObject) -> JsonElement?>(
+                { _, _ -> null },
+                { _, _ -> buildJsonObject { put("sessions", "not-a-list") } },
+                { _, _ -> throw GatewayRpcException("Dashboard rejected session.list (code 4001)", RpcFailureKind.REJECTED) },
+            )
+            ) {
+                Fixture { method, params ->
+                    if (method == "session.list") listReply(method, params) else error("unexpected $method")
+                }.use { fixture ->
+                    val failure = fixture.failureOf()
+                    assertTrue(
+                        failure.message.orEmpty().contains("session.list"),
+                        "expected named session.list failure, got ${failure.message}",
+                    )
+                    assertEquals(listOf("session.list"), fixture.events)
+                    assertTrue(fixture.callsOf("session.create").isEmpty())
+                    assertTrue(fixture.callsOf("session.title").isEmpty())
+                    assertTrue(fixture.callsOf("session.set_hidden").isEmpty())
+                }
+            }
+        }
+
+    @Test
+    fun `create failures are named and never title hide or open`() =
+        botTest {
+            for (
+            createReply in listOf<suspend (String, JsonObject) -> JsonElement?>(
+                { _, _ -> null },
+                { _, _ -> buildJsonObject {} },
+                { _, _ -> throw GatewayRpcException("Dashboard rejected session.create", RpcFailureKind.REJECTED) },
+            )
+            ) {
+                Fixture { method, params ->
+                    when (method) {
+                        "session.list" -> sessionList()
+                        "session.create" -> createReply(method, params)
+                        else -> error("unexpected $method")
+                    }
+                }.use { fixture ->
+                    val failure = fixture.failureOf()
+                    assertTrue(
+                        failure.message.orEmpty().contains("session.create"),
+                        "expected named session.create failure, got ${failure.message}",
+                    )
+                    assertEquals(listOf("session.list", "session.create"), fixture.events)
+                    assertTrue(fixture.callsOf("session.title").isEmpty())
+                    assertTrue(fixture.callsOf("session.set_hidden").isEmpty())
+                }
+            }
+        }
+
+    @Test
+    fun `title rejection is named and never hides or opens`() =
+        botTest {
+            Fixture { method, _ ->
+                when (method) {
+                    "session.list" -> sessionList()
+                    "session.create" -> created("runtime-1", stored = "stored-1")
+                    "session.title" -> throw GatewayRpcException("Dashboard rejected session.title", RpcFailureKind.REJECTED)
+                    else -> error("unexpected $method")
+                }
+            }.use { fixture ->
+                val failure = fixture.failureOf()
+                assertTrue(
+                    failure.message.orEmpty().contains("session.title"),
+                    "expected named session.title failure, got ${failure.message}",
+                )
+                assertEquals(listOf("session.list", "session.create", "session.title"), fixture.events)
+                assertTrue(fixture.callsOf("session.set_hidden").isEmpty())
+            }
+        }
+
+    @Test
+    fun `hide rejection is named and never opens`() =
+        botTest {
+            Fixture { method, _ ->
+                when (method) {
+                    "session.list" -> sessionList()
+                    "session.create" -> created("runtime-1", stored = "stored-1")
+                    "session.title" -> titled("runtime-1")
+                    "session.set_hidden" -> throw GatewayRpcException("Dashboard rejected session.set_hidden", RpcFailureKind.REJECTED)
+                    else -> error("unexpected $method")
+                }
+            }.use { fixture ->
+                val failure = fixture.failureOf()
+                assertTrue(
+                    failure.message.orEmpty().contains("session.set_hidden"),
+                    "expected named session.set_hidden failure, got ${failure.message}",
+                )
+                assertEquals(listOf("session.list", "session.create", "session.title", "session.set_hidden"), fixture.events)
+            }
+        }
+
+    @Test
+    fun `request cancellation propagates without creating another chat`() =
+        botTest {
+            Fixture { _, _ -> throw CancellationException("left Bots") }.use { fixture ->
+                val failure = fixture.failureOf()
+                assertTrue(failure is CancellationException)
+                assertEquals(listOf("session.list"), fixture.events)
+                assertTrue(fixture.callsOf("session.create").isEmpty())
+            }
+        }
+
+    @Test
+    fun `double tap shares one resolution and mints one chat`() =
+        botTest {
+            val createGate = CompletableDeferred<Unit>()
+            val createReply = CompletableDeferred<JsonElement?>()
+            Fixture { method, _ ->
+                when (method) {
+                    "session.list" -> sessionList()
+                    "session.create" -> {
+                        createGate.complete(Unit)
+                        createReply.await()
+                    }
+                    "session.title" -> titled("runtime-1")
+                    "session.set_hidden" -> buildJsonObject { put("hidden", true) }
+                    else -> error("unexpected $method")
+                }
+            }.use { fixture ->
+                val first = async(start = CoroutineStart.UNDISPATCHED) { fixture.resolve() }
+                createGate.await()
+                val second = async(start = CoroutineStart.UNDISPATCHED) { fixture.resolve() }
+
+                assertEquals(1, fixture.callsOf("session.list").size)
+                assertEquals(1, fixture.callsOf("session.create").size)
+                assertTrue(second.isActive)
+
+                createReply.complete(created("runtime-1", stored = "stored-1"))
+                assertEquals("stored-1", first.await())
+                assertEquals("stored-1", second.await())
+
+                assertEquals(1, fixture.callsOf("session.list").size)
+                assertEquals(1, fixture.callsOf("session.create").size)
+                assertEquals(1, fixture.callsOf("session.title").size)
+                assertEquals(1, fixture.callsOf("session.set_hidden").size)
+                assertEquals(2, fixture.events.count { it == "open:stored-1" })
+            }
+        }
+
+    @Test
+    fun `cancelling one caller does not cancel the shared resolution`() =
+        botTest {
+            val listed = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            Fixture { method, _ ->
+                when (method) {
+                    "session.list" -> {
+                        listed.complete(Unit)
+                        release.await()
+                        sessionList(row(id = "bot", stored = "stored-bot"))
+                    }
+                    else -> error("unexpected $method")
+                }
+            }.use { fixture ->
+                val cancelled = async(start = CoroutineStart.UNDISPATCHED) { fixture.rawResolve() }
+                listed.await()
+                val survivor = async(start = CoroutineStart.UNDISPATCHED) { fixture.rawResolve() }
+
+                cancelled.cancelAndJoin()
+                assertTrue(cancelled.isCancelled)
+
+                release.complete(Unit)
+                assertEquals("stored-bot", survivor.await())
+                assertEquals(1, fixture.callsOf("session.list").size)
+                assertTrue(fixture.callsOf("session.create").isEmpty())
+            }
+        }
+
+    @Test
+    fun `different profiles resolve independently`() =
+        botTest {
+            Fixture { method, params ->
+                when (method) {
+                    "session.list" -> {
+                        val profile = params.getValue("profile").jsonPrimitive.content
+                        sessionList(row(id = "bot-$profile", stored = "stored-$profile", profile = profile))
+                    }
+                    else -> error("unexpected $method")
+                }
+            }.use { fixture ->
+                val chef = async(start = CoroutineStart.UNDISPATCHED) { fixture.rawResolve("chef") }
+                val other = async(start = CoroutineStart.UNDISPATCHED) { fixture.rawResolve("other") }
+                assertEquals("stored-chef", chef.await())
+                assertEquals("stored-other", other.await())
+                assertEquals(
+                    listOf("chef", "other"),
+                    fixture.callsOf("session.list").map { call ->
+                        call.params
+                            .getValue("profile")
+                            .jsonPrimitive
+                            .content
+                    },
+                )
+            }
+        }
+}
+
+private fun botTest(block: suspend CoroutineScope.() -> Unit) =
+    runBlocking {
+        withTimeout(10_000) { block() }
+    }
+
+private class Fixture(
+    handler: suspend (String, JsonObject) -> JsonElement?,
+) : AutoCloseable {
+    private val rpc = FakeRpc(handler)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val sessions = BotSessions(scope, rpc::request)
+
+    val events: List<String> get() = rpc.events
+
+    suspend fun resolve(profile: String = "chef"): String = rawResolve(profile).also { rpc.events.add("open:$it") }
+
+    suspend fun rawResolve(profile: String = "chef"): String = sessions.resolve(profile)
+
+    fun callsOf(method: String): List<Call> = rpc.calls.filter { it.method == method }
+
+    suspend fun failureOf(profile: String = "chef"): Throwable {
+        try {
+            sessions.resolve(profile)
+        } catch (failure: Throwable) {
+            return failure
+        }
+        throw AssertionError("expected resolve to fail")
+    }
+
+    override fun close() {
+        scope.cancel()
     }
 }
 
+private data class Call(
+    val method: String,
+    val params: JsonObject,
+)
+
+private class FakeRpc(
+    private val handler: suspend (String, JsonObject) -> JsonElement?,
+) {
+    val calls = CopyOnWriteArrayList<Call>()
+    val events = CopyOnWriteArrayList<String>()
+
+    suspend fun request(
+        method: String,
+        params: JsonObject,
+    ): JsonElement? {
+        calls += Call(method, params)
+        events += method
+        return handler(method, params)
+    }
+}
+
+private fun sessionList(vararg rows: JsonObject): JsonObject = buildJsonObject { put("sessions", JsonArray(rows.toList())) }
+
 private fun row(
-    id: String,
-    title: String = BOT_CHAT_TITLE,
+    id: String?,
+    stored: String? = null,
+    title: String? = TITLE,
     profile: String? = "chef",
-    count: Int? = 1,
-    updated: Long? = 0,
-    archived: Boolean = false,
-): SessionSummary =
-    SessionSummary(
-        id = id,
-        title = title,
-        source = "cli",
-        profile = profile,
-        preview = null,
-        displayName = null,
-        model = null,
-        messageCount = count,
-        status = null,
-        updatedAtEpochMs = updated,
-        unread = null,
-        pinned = false,
-        archived = archived,
-    )
+    displayName: String? = null,
+    legacy: Boolean = false,
+): JsonObject =
+    buildJsonObject {
+        id?.let { put(if (legacy) "id" else "session_id", it) }
+        stored?.let { put("stored_session_id", it) }
+        title?.let { put("title", it) }
+        profile?.let { put("profile", it) }
+        displayName?.let { put("display_name", it) }
+    }
+
+private fun created(
+    id: String,
+    stored: String? = null,
+    hidden: Boolean? = null,
+): JsonObject =
+    buildJsonObject {
+        put("session_id", id)
+        stored?.let { put("stored_session_id", it) }
+        hidden?.let { put("hidden", it) }
+    }
+
+private fun titled(
+    id: String? = null,
+    stored: String? = null,
+): JsonObject =
+    buildJsonObject {
+        id?.let { put("session_id", it) }
+        stored?.let { put("stored_session_id", it) }
+    }

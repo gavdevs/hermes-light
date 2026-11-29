@@ -68,6 +68,10 @@ class BotProfileRoutingTest {
                     val method = root.getValue("method").jsonPrimitive.content
                     val result =
                         when (method) {
+                            "session.list" -> {
+                                val profile = params!!.getValue("profile").jsonPrimitive.content
+                                """{"sessions":[${session(profile)}]}"""
+                            }
                             "session.resume" -> {
                                 val session = params!!.getValue("session_id").jsonPrimitive.content
                                 if (session.startsWith("chef-")) chefResumes += params["profile"]?.jsonPrimitive?.content

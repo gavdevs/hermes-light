@@ -1205,37 +1205,6 @@ class ApiTest {
         }
 
     @Test
-    fun `sessions forwards the bot title hidden flag profile and limit`() =
-        runBlocking {
-            var observedQuery: Map<String, String> = emptyMap()
-            TestHttpServer { exchange ->
-                when (exchange.requestURI.path) {
-                    "/api/sessions" -> {
-                        observedQuery = queryParameters(exchange.requestURI)
-                        exchange.respondJson(200, """{"sessions":[],"total":0}""")
-                    }
-
-                    else -> exchange.respondEmpty(404)
-                }
-            }.use { server ->
-                val page =
-                    Api(newHttpClient()).sessions(
-                        endpoint = Endpoint.parse(server.baseUrl),
-                        limit = 100,
-                        profile = "chef",
-                        title = "Bot Chat",
-                        includeHidden = true,
-                    )
-                assertTrue(page.sessions.isEmpty())
-                assertFalse(page.hasMore)
-            }
-            assertEquals("chef", observedQuery["profile"])
-            assertEquals("Bot Chat", observedQuery["title"])
-            assertEquals("true", observedQuery["include_hidden"])
-            assertEquals("100", observedQuery["limit"])
-        }
-
-    @Test
     fun `profiles endpoint maps descriptions canonical sessions and lenient flags`() =
         runBlocking {
             var observedPath: String? = null

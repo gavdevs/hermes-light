@@ -40,8 +40,8 @@ private const val RETRY_THROTTLE_MS = 250L
 internal val IGNORE_BOT_HOLD: () -> Unit = {}
 
 /**
- * Bots/profiles with honest loading and retry. A failed scan keeps a focusable retry row, so an
- * empty screen is never a dead end on a wheel-only device.
+ * Bots/profiles with honest loading and retry. Bot Chat failures stay on the actionable bot row;
+ * roster failures keep a focusable retry row for wheel-only use.
  */
 @Composable
 fun BotsScreen(
@@ -157,7 +157,7 @@ fun BotsScreen(
             when {
                 state.opening -> HintLine("opening bot…")
                 state.loading && state.bots.isEmpty() -> HintLine("scanning bots…")
-                state.loadError != null -> HintLine("scan failed: ${state.loadError}")
+                state.loadError != null -> HintLine("Bots failed: ${state.loadError}")
                 state.bots.isEmpty() -> HintLine(state.emptyText)
             }
 
@@ -191,6 +191,12 @@ fun BotsScreen(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        bot.error?.let { error ->
+                            LightText(
+                                text = "$error — select to retry",
+                                variant = LightTextVariant.Superfine,
+                            )
+                        }
                     }
                 }
 
@@ -201,7 +207,7 @@ fun BotsScreen(
                             onClick = { retry() },
                         ) {
                             LightText(
-                                text = if (state.loadError == null) "Scan again" else "Retry scan",
+                                text = if (state.loadError == null) "Scan again" else "Retry profiles",
                                 variant = LightTextVariant.Copy,
                             )
                             LightText(

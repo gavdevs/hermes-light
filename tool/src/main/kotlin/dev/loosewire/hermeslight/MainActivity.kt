@@ -618,13 +618,14 @@ private fun SimpleLightScreen<Unit>.Surface(
                                         source = it.source ?: "profile",
                                         profileId = it.profile,
                                         detail = botDetail(it.model, it.gatewayRunning, it.description),
+                                        error = state.botErrors[it.id],
                                     )
                                 },
                             selectedBotId = state.selectedBot,
                             position = position.list,
                             loading = state.botsLoading,
                             opening = state.openingBot != null || state.creatingSession,
-                            loadError = state.operationError,
+                            loadError = state.operationError?.takeIf { state.botErrors.isEmpty() },
                             status = state.statusUi(),
                         ),
                         BotsActions(

@@ -26,7 +26,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
@@ -70,19 +73,21 @@ class StartupRoutingTest {
                 val state = fixture.awaitSelected("chef-old-tip")
                 assertEquals("chef", state.connectionProfile)
                 assertEquals(0, fixture.creates.get())
-                assertTrue("chef" in fixture.sessionListProfiles)
+                val lookup = fixture.rpcParams("session.list").single()
+                assertEquals("Bot Chat", lookup.getValue("title").jsonPrimitive.content)
+                assertEquals("chef", lookup.getValue("profile").jsonPrimitive.content)
+                assertEquals("true", lookup.getValue("include_hidden").jsonPrimitive.content)
+                assertEquals("200", lookup.getValue("limit").jsonPrimitive.content)
+                assertEquals(0, fixture.rpcCount("session.title", "session.set_hidden"))
+                assertTrue(fixture.sessionListQueries.none { it["profile"] == "chef" || it["title"] == "Bot Chat" })
                 assertTrue(fixture.sessionProfiles.any { it == "chef-old" to "chef" })
                 assertTrue(fixture.sessionProfiles.none { it.first == "chef-new" || it.first == "chef-empty" })
-                val lookup = fixture.sessionListQueries.first { it["title"] == "Bot Chat" }
-                assertEquals("chef", lookup["profile"])
-                assertEquals("true", lookup["include_hidden"])
-                assertEquals("100", lookup["limit"])
                 fixture.consumeStartup()
             }
         }
 
     @Test
-    fun `bot profile startup creates a hidden Bot Chat when only side chats exist`() =
+    fun `bot profile startup creates a Bot Chat when only side chats exist`() =
         runBlocking {
             Fixture(
                 prefs =
@@ -105,8 +110,24 @@ class StartupRoutingTest {
                 assertEquals("chef", state.connectionProfile)
                 val created = fixture.createParams.single()
                 assertEquals("Bot Chat", created.getValue("title").jsonPrimitive.content)
-                assertEquals("true", created.getValue("hidden").jsonPrimitive.content)
                 assertEquals("chef", created.getValue("profile").jsonPrimitive.content)
+                assertFalse(created.containsKey("hidden"))
+                val titled = fixture.rpcParams("session.title").single()
+                assertEquals("created-startup", titled.getValue("session_id").jsonPrimitive.content)
+                assertEquals("Bot Chat", titled.getValue("title").jsonPrimitive.content)
+                assertEquals("chef", titled.getValue("profile").jsonPrimitive.content)
+                val hidden = fixture.rpcParams("session.set_hidden").single()
+                assertEquals("created-startup", hidden.getValue("session_id").jsonPrimitive.content)
+                assertEquals("true", hidden.getValue("hidden").jsonPrimitive.content)
+                assertEquals("chef", hidden.getValue("profile").jsonPrimitive.content)
+                assertEquals(
+                    listOf("session.list", "session.create", "session.title", "session.set_hidden"),
+                    fixture.rpcMethods.filter { it in BOT_SESSION_METHODS },
+                )
+                assertTrue(
+                    fixture.events.indexOfFirst { it.startsWith("open:") } >
+                        fixture.events.indexOf("rpc:session.set_hidden"),
+                )
                 fixture.consumeStartup()
             }
         }
@@ -310,7 +331,7 @@ class StartupRoutingTest {
         }
 
     @Test
-    fun `bot selection refreshes canonical registry every time without pinning or recency lookup`() =
+    fun `bot selection resolves fresh Bot Chat rows every time without pinning or recency lookup`() =
         runBlocking {
             Fixture(prefs = Prefs(), canonicalSession = AtomicReference("canonical-one")).use { fixture ->
                 fixture.start()
@@ -324,14 +345,93 @@ class StartupRoutingTest {
                     withTimeout(3_000) { opened.await() }
                     fixture.awaitSelected("$id-tip")
                 }
+                val lookups = fixture.rpcParams("session.list")
+                assertEquals(2, lookups.size)
+                lookups.forEach { lookup ->
+                    assertEquals("Bot Chat", lookup.getValue("title").jsonPrimitive.content)
+                    assertEquals("chef", lookup.getValue("profile").jsonPrimitive.content)
+                    assertEquals("true", lookup.getValue("include_hidden").jsonPrimitive.content)
+                    assertEquals("200", lookup.getValue("limit").jsonPrimitive.content)
+                }
                 assertEquals(0, fixture.creates.get())
-                assertTrue(fixture.sessionListQueries.none { it["profile"] == "chef" })
+                assertEquals(0, fixture.rpcCount("session.title", "session.set_hidden"))
+                assertTrue(fixture.sessionListQueries.none { it["profile"] == "chef" || it["title"] == "Bot Chat" })
                 assertTrue(fixture.sessionProfiles.none { it.first == "chef-new" })
             }
         }
 
     @Test
-    fun `selecting a bot without Bot Chat creates it hidden on that profile then opens it`() =
+    fun `bot selection prefers the stored session id on a Bot Chat row`() =
+        runBlocking {
+            Fixture(
+                prefs = Prefs(),
+                sessionRows = {
+                    listOf(
+                        sessionRow(
+                            id = "runtime-chat",
+                            profile = "chef",
+                            messageCount = 2,
+                            updatedAt = 999,
+                            title = "Bot Chat",
+                            storedSessionId = "stored-chat",
+                        ),
+                    )
+                },
+            ).use { fixture ->
+                fixture.start()
+                fixture.awaitSettledStartup(Route.Sessions)
+                withTimeout(3_000) { fixture.controller.state.first { it.bots.size == 2 && !it.botsLoading } }
+                fixture.call { startupShown() }
+                val opened = CompletableDeferred<Unit>()
+                fixture.call { openBot("profile:chef") { opened.complete(Unit) } }
+                withTimeout(3_000) { opened.await() }
+                val state = fixture.awaitSelected("stored-chat-tip")
+                assertEquals("chef", state.connectionProfile)
+                assertEquals(0, fixture.creates.get())
+                assertTrue(fixture.sessionProfiles.none { it.first == "runtime-chat" })
+                assertTrue(fixture.sessionProfiles.any { it == "stored-chat" to "chef" })
+            }
+        }
+
+    @Test
+    fun `bot creation prefers the created stored id and follows a newer title hint`() =
+        runBlocking {
+            Fixture(
+                prefs = Prefs(),
+                createdSessionId = "provisional-chat",
+                createdStoredSessionId = "stored-chat",
+                titleSessionKey = "stored-title-chat",
+                sessionRows = { profile ->
+                    if (profile == "chef") {
+                        listOf(sessionRow("chef-side", "chef", 4, 999))
+                    } else {
+                        defaultSessionRows(profile)
+                    }
+                },
+            ).use { fixture ->
+                fixture.start()
+                fixture.awaitSettledStartup(Route.Sessions)
+                withTimeout(3_000) { fixture.controller.state.first { it.bots.size == 2 && !it.botsLoading } }
+                fixture.call { startupShown() }
+                val opened = CompletableDeferred<Unit>()
+                fixture.call { openBot("profile:chef") { opened.complete(Unit) } }
+                withTimeout(3_000) { opened.await() }
+                val state = fixture.awaitSelected("stored-title-chat-tip")
+                assertEquals("chef", state.connectionProfile)
+                val created = fixture.createParams.single()
+                assertEquals("Bot Chat", created.getValue("title").jsonPrimitive.content)
+                assertEquals("chef", created.getValue("profile").jsonPrimitive.content)
+                val titled = fixture.rpcParams("session.title").single()
+                assertEquals("stored-chat", titled.getValue("session_id").jsonPrimitive.content)
+                val hidden = fixture.rpcParams("session.set_hidden").single()
+                assertEquals("stored-title-chat", hidden.getValue("session_id").jsonPrimitive.content)
+                assertEquals("true", hidden.getValue("hidden").jsonPrimitive.content)
+                assertTrue(fixture.sessionProfiles.none { it.first == "chef-side" })
+            }
+        }
+
+    @Test
+    fun `selecting a bot without Bot Chat creates it on that profile then opens it`() =
         runBlocking {
             Fixture(
                 prefs = Prefs(),
@@ -348,9 +448,114 @@ class StartupRoutingTest {
                 assertEquals("chef", state.connectionProfile)
                 val created = fixture.createParams.single()
                 assertEquals("Bot Chat", created.getValue("title").jsonPrimitive.content)
-                assertEquals("true", created.getValue("hidden").jsonPrimitive.content)
                 assertEquals("chef", created.getValue("profile").jsonPrimitive.content)
+                assertFalse(created.containsKey("hidden"))
+                val hidden = fixture.rpcParams("session.set_hidden").single()
+                assertEquals("created-startup", hidden.getValue("session_id").jsonPrimitive.content)
+                assertEquals("true", hidden.getValue("hidden").jsonPrimitive.content)
                 assertTrue(fixture.sessionProfiles.none { it.first == "newest-side-chat" })
+            }
+        }
+
+    @Test
+    fun `bot creation skips hiding a session the dashboard already hid`() =
+        runBlocking {
+            Fixture(
+                prefs = Prefs(),
+                createdHidden = true,
+                sessionRows = { profile ->
+                    if (profile == "chef") {
+                        listOf(sessionRow("chef-side", "chef", 4, 999))
+                    } else {
+                        defaultSessionRows(profile)
+                    }
+                },
+            ).use { fixture ->
+                fixture.start()
+                fixture.awaitSettledStartup(Route.Sessions)
+                withTimeout(3_000) { fixture.controller.state.first { it.bots.size == 2 && !it.botsLoading } }
+                fixture.call { startupShown() }
+                val opened = CompletableDeferred<Unit>()
+                fixture.call { openBot("profile:chef") { opened.complete(Unit) } }
+                withTimeout(3_000) { opened.await() }
+                fixture.awaitSelected("created-startup-tip")
+                assertEquals(1, fixture.rpcCount("session.create"))
+                assertEquals(1, fixture.rpcCount("session.title"))
+                assertEquals(0, fixture.rpcCount("session.set_hidden"))
+            }
+        }
+
+    @Test
+    fun `double tapping a bot while Bot Chat creation is pending mints one session`() =
+        runBlocking {
+            val createGate = CountDownLatch(1)
+            Fixture(
+                prefs = Prefs(),
+                sessionRows = { profile ->
+                    if (profile == "chef") emptyList() else defaultSessionRows(profile)
+                },
+                createGate = createGate,
+            ).use { fixture ->
+                fixture.start()
+                fixture.awaitSettledStartup(Route.Sessions)
+                withTimeout(3_000) { fixture.controller.state.first { it.bots.size == 2 && !it.botsLoading } }
+                fixture.call { startupShown() }
+
+                fixture.call { openBot("profile:chef") {} }
+                fixture.awaitRpc("session.create")
+                fixture.call { openBot("profile:chef") {} }
+                delay(50)
+                createGate.countDown()
+
+                val state = fixture.awaitSelected("created-startup-tip")
+                assertEquals("chef", state.connectionProfile)
+                assertEquals(1, fixture.creates.get())
+                assertEquals(1, fixture.rpcCount("session.list"))
+                assertEquals(1, fixture.rpcCount("session.create"))
+                assertEquals(1, fixture.rpcCount("session.title"))
+                assertEquals(1, fixture.rpcCount("session.set_hidden"))
+            }
+        }
+
+    @Test
+    fun `failing bot creation reports the method and a retry opens the chat`() =
+        runBlocking {
+            Fixture(
+                prefs = Prefs(),
+                failCreate = AtomicBoolean(true),
+                sessionRows = { profile ->
+                    if (profile == "chef") {
+                        listOf(sessionRow("chef-side", "chef", 4, 999))
+                    } else {
+                        defaultSessionRows(profile)
+                    }
+                },
+            ).use { fixture ->
+                fixture.start()
+                fixture.awaitSettledStartup(Route.Sessions)
+                withTimeout(3_000) { fixture.controller.state.first { it.bots.size == 2 && !it.botsLoading } }
+                fixture.call { startupShown() }
+
+                fixture.call { openBot("profile:chef") {} }
+                val failed =
+                    withTimeout(3_000) {
+                        fixture.controller.state.first {
+                            it.openingBot == null && it.botErrors.containsKey("profile:chef")
+                        }
+                    }
+                assertTrue(failed.botErrors.getValue("profile:chef").contains("session.create"))
+                assertTrue(failed.operationError.orEmpty().contains("session.create"))
+                assertNull(failed.selectedSession)
+                assertTrue(fixture.events.none { it.startsWith("open:") })
+                assertEquals(1, fixture.creates.get())
+
+                fixture.failCreate.set(false)
+                val opened = CompletableDeferred<Unit>()
+                fixture.call { openBot("profile:chef") { opened.complete(Unit) } }
+                withTimeout(3_000) { opened.await() }
+                val state = fixture.awaitSelected("created-startup-tip")
+                assertEquals("chef", state.connectionProfile)
+                assertEquals(2, fixture.creates.get())
             }
         }
 
@@ -359,18 +564,41 @@ class StartupRoutingTest {
         legacySelectedSessionId: String? = null,
         legacyBotProfile: String? = null,
         private val createdSessionId: String = "created-startup",
+        private val createdStoredSessionId: String? = createdSessionId,
+        private val createdHidden: Boolean = false,
+        private val titleSessionKey: String? = null,
         private val sessionRows: (String?) -> List<String> = ::defaultSessionRows,
         private val sessionStatus: (String) -> Int = { 200 },
         webSocketConnections: Int = 1,
         val canonicalSession: AtomicReference<String?> = AtomicReference(null),
+        val failCreate: AtomicBoolean = AtomicBoolean(false),
+        private val createGate: CountDownLatch? = null,
     ) : AutoCloseable {
+        private data class RpcCall(
+            val method: String,
+            val params: JsonObject?,
+        )
+
         val creates = AtomicInteger()
-        val sessionListProfiles = CopyOnWriteArrayList<String?>()
         val sessionDetailProfiles = CopyOnWriteArrayList<Pair<String, String?>>()
         val sessionProfiles = CopyOnWriteArrayList<Pair<String, String?>>()
         val sessionListQueries = CopyOnWriteArrayList<Map<String, String>>()
         val createParams = CopyOnWriteArrayList<JsonObject>()
+        private val rpcCalls = CopyOnWriteArrayList<RpcCall>()
+        val events = CopyOnWriteArrayList<String>()
         private val secondConnection = CompletableDeferred<Unit>()
+
+        val rpcMethods: List<String>
+            get() = rpcCalls.map { it.method }
+
+        fun rpcParams(method: String): List<JsonObject> = rpcCalls.filter { it.method == method }.mapNotNull { it.params }
+
+        fun rpcCount(vararg methods: String): Int = rpcCalls.count { it.method in methods }
+
+        suspend fun awaitRpc(method: String) =
+            withTimeout(3_000) {
+                while (rpcCalls.none { it.method == method }) delay(1)
+            }
 
         private val socket =
             TestWebSocketServer(connections = webSocketConnections) { ws, index ->
@@ -381,12 +609,48 @@ class StartupRoutingTest {
                     val root = hermesJson.parseToJsonElement(frame).jsonObject
                     val id = root.getValue("id")
                     val params = root["params"]?.jsonObject
+                    val method = root.getValue("method").jsonPrimitive.content
+                    rpcCalls += RpcCall(method, params)
+                    events += "rpc:$method"
+                    val profile = params?.get("profile")?.jsonPrimitive?.content
                     val result =
-                        when (root.getValue("method").jsonPrimitive.content) {
+                        when (method) {
+                            "session.list" -> {
+                                val rows =
+                                    canonicalSession.get()?.let { sessionId ->
+                                        listOf(sessionRow(sessionId, profile ?: "chef", 0, 0, title = "Bot Chat"))
+                                    } ?: sessionRows(profile)
+                                """{"sessions":[${rows.joinToString(",")}]}"""
+                            }
                             "session.create" -> {
                                 creates.incrementAndGet()
                                 createParams += requireNotNull(params)
-                                """{"session_id":"$createdSessionId"}"""
+                                createGate?.await(5, TimeUnit.SECONDS)
+                                if (failCreate.get()) {
+                                    null
+                                } else {
+                                    val stored =
+                                        createdStoredSessionId?.let { ",\"stored_session_id\":\"$it\"" } ?: ""
+                                    """{"session_id":"$createdSessionId","hidden":$createdHidden$stored}"""
+                                }
+                            }
+                            "session.title" -> {
+                                val key =
+                                    titleSessionKey
+                                        ?: params?.get("session_id")?.jsonPrimitive?.content
+                                val keyFields =
+                                    key?.let { "\"session_key\":\"$it\",\"stored_session_id\":\"$it\"," } ?: ""
+                                """{$keyFields"title":"Bot Chat"}"""
+                            }
+                            "session.set_hidden" -> {
+                                val session =
+                                    params
+                                        ?.get("session_id")
+                                        ?.jsonPrimitive
+                                        ?.content
+                                        .orEmpty()
+                                val hidden = params?.get("hidden")?.jsonPrimitive?.content == "true"
+                                """{"hidden":$hidden,"session_key":"$session"}"""
                             }
                             "session.resume" -> {
                                 val session = params!!.getValue("session_id").jsonPrimitive.content
@@ -396,7 +660,13 @@ class StartupRoutingTest {
                             "approval.pending" -> """{"approvals":[]}"""
                             else -> "{}"
                         }
-                    ws.sendText("""{"jsonrpc":"2.0","id":$id,"result":$result}""")
+                    if (result == null) {
+                        ws.sendText(
+                            """{"jsonrpc":"2.0","id":$id,"error":{"code":-32603,"message":"session create rejected"}}""",
+                        )
+                    } else {
+                        ws.sendText("""{"jsonrpc":"2.0","id":$id,"result":$result}""")
+                    }
                 }
             }
 
@@ -411,12 +681,9 @@ class StartupRoutingTest {
                     path == "/api/profiles" ->
                         request.respondJson(
                             200,
-                            """{"profiles":[{"name":"default","is_default":true},{"name":"chef","canonical_session":${
-                                canonicalSession.get()?.let { "\"$it\"" } ?: "null"
-                            }}]}""",
+                            """{"profiles":[{"name":"default","is_default":true},{"name":"chef"}]}""",
                         )
                     path == "/api/sessions" -> {
-                        sessionListProfiles += profile
                         sessionListQueries += query
                         val rows = sessionRows(profile)
                         request.respondJson(
@@ -426,6 +693,7 @@ class StartupRoutingTest {
                     }
                     path.startsWith("/api/sessions/") -> {
                         val id = path.removePrefix("/api/sessions/").substringBefore('/')
+                        if (!path.endsWith("/messages")) events += "open:$id"
                         val status = sessionStatus(id)
                         if (status != 200) {
                             request.respondJson(status, """{"error":"session request failed"}""")
@@ -569,6 +837,8 @@ class StartupRoutingTest {
 
 private const val EMPTY_MESSAGES = """{"messages":[],"total":0,"has_older":false,"has_newer":false}"""
 
+private val BOT_SESSION_METHODS = setOf("session.list", "session.create", "session.title", "session.set_hidden")
+
 private fun defaultSessionRows(profile: String?): List<String> =
     when (profile) {
         "chef" ->
@@ -591,4 +861,8 @@ private fun sessionRow(
     messageCount: Int,
     updatedAt: Long,
     title: String = profile,
-): String = """{"id":"$id","title":"$title","profile":"$profile","message_count":$messageCount,"last_active":$updatedAt}"""
+    storedSessionId: String? = null,
+): String {
+    val stored = storedSessionId?.let { ",\"stored_session_id\":\"$it\"" } ?: ""
+    return """{"id":"$id","title":"$title","profile":"$profile","message_count":$messageCount,"last_active":$updatedAt$stored}"""
+}
