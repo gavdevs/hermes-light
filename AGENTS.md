@@ -73,3 +73,12 @@ contains only the trimmed character count, never clipboard contents.
   only then synced into `openspec/specs/`. `openspec/roadmap.md` owns sequencing.
 - One commit per task group. ktlint + color guard green at every commit.
 - Keep diffs small and additive; the app should stay under ~10k LOC for M1–M3.
+
+## UI house rules (non-negotiable)
+
+- **Square corners.** Nothing bordered is rounded: no `RoundedCornerShape`, no `drawRoundRect`, no
+  `CornerRadius(...)`. Frames use `RectangleShape` via `common/FramedBlock.kt`. Run
+  `scripts/check-square-corners.sh` with the gates; it fails on any rounded corner.
+- **No emoji.** Controls are drawn vectors or SDK icons; text glyphs that render as emoji are a defect.
+- **One frame constant.** Border width and shape live in `common/FramedBlock.kt` so the composer, tool
+  blocks and decision blocks cannot drift apart.
