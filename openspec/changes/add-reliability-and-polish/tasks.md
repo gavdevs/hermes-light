@@ -159,3 +159,25 @@ Focus model to implement (two zones, both exits explicit, no wrap, no reload):
 - [x] 15.3 Thread top: an up-turn loads older only while there is more, then does nothing.
 - [x] 15.4 The composer's focus state is visible (same focus ring used elsewhere), and tapping the composer sets that focus.
 - [x] 15.5 Tests for the focus machine: composer→thread→composer round trip, no wrap, no reload, and no focus loss when the keyboard opens.
+
+## 16. Focus must look like focus (owner: the indicator shows up as a left border next to the input)
+
+- [ ] 16.1 Composer focus is a whole-row state, not a rule: when focused, the composer block fills with a low-contrast wash and its border thickens (or inverts), so the eye lands on the block. No stray left-edge bar.
+- [ ] 16.2 Message-row focus uses the same treatment family (filled block or inverted text), so a focused row and a focused composer cannot be confused with a divider.
+- [ ] 16.3 Tests: focus style tokens resolve for focused vs unfocused in both zones.
+
+## 17. Wheel sensitivity is ours to fix
+
+Cause: every notch is applied immediately. LightOS sends notches 35–60 ms apart while the wheel is
+turning, so a flick scrolls far further than it should — worst in the composer where each notch changes
+state.
+
+- [ ] 17.1 Coalesce a burst: notches arriving within 90 ms of each other count as ONE step (leading notch applies, the rest are absorbed); a notch after a pause applies as a new step.
+- [ ] 17.2 Per-zone step size: thread/list = 1 row per coalesced step; composer and other short lists = 1 step requires two notches (a deliberate turn), and never move more than one item per burst.
+- [ ] 17.3 Tests: burst of 10 notches in 300 ms = 1 step; two separated notches = 2 steps; composer ignores a single stray notch.
+
+## 18. Model chip becomes an icon (owner: free the composer space for text)
+
+- [ ] 18.1 Replace the model text in the composer with a small list icon in the left group (next to `+`); tapping it opens the model list as it does today, with the current model marked.
+- [ ] 18.2 The chosen model still shows somewhere ambient — the thread status line or the top bar — one truncated line, never inside the composer.
+- [ ] 18.3 Tests: icon presence, selection updates the ambient label, composer width recovers.
