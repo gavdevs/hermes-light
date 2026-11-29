@@ -52,3 +52,12 @@ fixes it".
 - [x] E2 Sweep only plausible candidates: sessions in the gateway's active list (active + idle runtime) plus the currently open thread. Do not sweep the entire cached conversation history.
 - [x] E3 Cap a sweep at 10 sessions per pass and skip ids already answered 4001 during this connection.
 - [x] E4 Tests: 4001 produces no banner and no repeat call in the same connection; only active+selected sessions are swept; cap respected; genuine pending approvals still surface.
+
+### E-note (confirmed after E shipped)
+
+The banner is now rare from the sweep; the **remaining** one comes from another path, reproduced on a
+brand-new phone-created chat:
+- app: `ERROR — Not found on the dashboard (HTTP 404)` + `· Retry transcript` at the top of the thread,
+- dashboard: session `20261129_134429_b48336 "Check card4.txt in mp containing hello"` — exists, source desktop,
+- i.e. `session.create`'s returned `session_id` is not the id the transcript lives under.
+So D is the real fix for new chats; E removed the ambient noise from old ones.
