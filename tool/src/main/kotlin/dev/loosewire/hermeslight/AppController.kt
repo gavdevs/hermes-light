@@ -218,6 +218,7 @@ internal class AppController(
         )
     private var sessionRuntime: SessionRuntime? = null
     private val sessionAliases = mutableMapOf<String, String>()
+    private val sessionProfiles = mutableMapOf<String, String?>()
     private val auth = Auth(client)
     private val saveMutex = Mutex()
     private var handshake: CompletableDeferred<Unit>? = null
@@ -436,7 +437,10 @@ internal class AppController(
         modelFenceEpoch = -1
         confirmedSessionModel = null
         confirmedSessionModelSession = null
-        if (persist) sessionAliases.clear()
+        if (persist) {
+            sessionAliases.clear()
+            sessionProfiles.clear()
+        }
         mutable.update {
             it.copy(
                 connecting = true,
@@ -530,8 +534,10 @@ internal class AppController(
                 sessionRuntime =
                     SessionRuntime(
                         resolve = { session ->
-                            val id = api.latestDescendant(endpoint, session, selectedProfile(authenticated))
+                            val selected = sessionProfile(session)
+                            val id = api.latestDescendant(endpoint, session, selected)
                             check(epoch == connectionEpoch) { "Connection changed before the prompt was sent" }
+                            sessionProfiles[id] = selected
                             id
                         },
                         resumeSession = { tip ->
@@ -539,7 +545,7 @@ internal class AppController(
                             val id =
                                 gateway.resumeSession(
                                     tip,
-                                    selectedProfile(authenticated),
+                                    sessionProfile(tip),
                                     onSnapshot = { snapshot ->
                                         if (epoch == connectionEpoch) {
                                             adoptModelSnapshot(storedId(tip), snapshot)
@@ -784,6 +790,7 @@ internal class AppController(
                             id
                         },
                         opened = { id ->
+                            sessionProfiles[id] = selectedProfile(saved)
                             cancelVoice()
                             threadJob?.cancel()
                             sessionListRevision++
@@ -805,6 +812,7 @@ internal class AppController(
         val id = storedId(sessionId)
         cancelVoice()
         val saved = profile ?: return
+        sessionProfile(id)
         val runtime = sessionRuntime
         val epoch = connectionEpoch
         threadJob?.cancel()
@@ -902,18 +910,19 @@ internal class AppController(
             state = { mutable.value },
             update = { transform -> mutable.update(transform) },
             latest = { id ->
-                val page = api.messages(endpoint, id, profile = selectedProfile(saved))
+                val page = api.messages(endpoint, id, profile = sessionProfile(id))
                 diagnostics.page("transcript")
                 MessageWindow(page.messages, page.hasOlder, page.hasNewer, page.total)
             },
             around = { id, row ->
-                api.messagesAround(endpoint, id, row, profile = selectedProfile(saved)).also {
+                api.messagesAround(endpoint, id, row, profile = sessionProfile(id)).also {
                     diagnostics.page("transcript")
                 }
             },
             current = { epoch == connectionEpoch && foreground },
-            resolve = { id -> api.latestDescendant(endpoint, id, selectedProfile(saved)) },
+            resolve = { id -> api.latestDescendant(endpoint, id, sessionProfile(id)) },
             onAdopt = { source, tip ->
+                sessionProfiles[tip] = sessionProfile(source)
                 sessionAliases.replaceAll { _, target -> if (target == source) tip else target }
                 sessionAliases[source] = tip
                 sessionRuntime?.adopt(source, tip)
@@ -1086,7 +1095,7 @@ internal class AppController(
         val session = mutable.value.selectedSession ?: return
         if (mutable.value.modelSelector.saving) return
         if (mutable.value.modelSelector.loading && !force) return
-        val requestScope = ModelRequestScope(session, connectionEpoch, selectedProfile(saved))
+        val requestScope = ModelRequestScope(session, connectionEpoch, sessionProfile(session))
         val endpoint = Endpoint.parse(saved.endpoint)
         modelJob?.cancel()
         pendingModelSwitch = null
@@ -1153,7 +1162,7 @@ internal class AppController(
             mutable.update { it.copy(modelSelector = it.modelSelector.dismissed()) }
             return
         }
-        val requestScope = ModelRequestScope(session, connectionEpoch, selectedProfile(saved))
+        val requestScope = ModelRequestScope(session, connectionEpoch, sessionProfile(session))
         val endpoint = Endpoint.parse(saved.endpoint)
         modelJob?.cancel()
         pendingModelSwitch = null
@@ -1301,11 +1310,11 @@ internal class AppController(
     }
 
     private fun modelScopeOwned(requestScope: ModelRequestScope): Boolean {
-        val saved = profile ?: return false
+        if (profile == null) return false
         return requestScope.owns(
             mutable.value.selectedSession,
             connectionEpoch,
-            selectedProfile(saved),
+            mutable.value.selectedSession?.let(::sessionProfile),
         )
     }
 
@@ -1567,6 +1576,7 @@ internal class AppController(
         queuedChecks.remove(id)?.cancel()
         eventRevisions.remove(id)
         activityRevisions.remove(id)
+        sessionProfiles.remove(id)
         if (selected) {
             activityWatchdog.focus(null)
             cancelVoice()
@@ -1702,19 +1712,7 @@ internal class AppController(
         }
         val epoch = connectionEpoch
         val attachmentUpload = AttachmentUpload(client, tokenProvider = { saved.takeIf { it.authMode == AuthMode.TOKEN }?.token })
-        val snapshot = mutable.value
-        val selected =
-            snapshot.sessionsSearch
-                ?.sessions
-                ?.firstOrNull { it.id == session }
-                ?.profile
-                ?: snapshot.sessions
-                    .firstOrNull { it.id == session }
-                    ?.profile
-                ?: snapshot.menuSessions
-                    .firstOrNull { it.id == session }
-                    ?.profile
-                ?: selectedProfile(saved)
+        val selected = sessionProfile(session)
         scope.launch {
             try {
                 val path =
@@ -1849,7 +1847,7 @@ internal class AppController(
                 val latestBaseline =
                     if (needsBaseline) {
                         api
-                            .messages(Endpoint.parse(saved.endpoint), session, profile = selectedProfile(saved))
+                            .messages(Endpoint.parse(saved.endpoint), session, profile = sessionProfile(session))
                             .messages
                             .lastOrNull()
                             ?.rowId ?: 0
@@ -1966,7 +1964,7 @@ internal class AppController(
                             check(epoch == connectionEpoch && foreground) { "Dashboard connection changed — reconcile before resending" }
                             val revision = eventRevisions[session] ?: 0L
                             val active = reconcileRunning(epoch)
-                            val page = api.messages(Endpoint.parse(saved.endpoint), session, profile = selectedProfile(saved))
+                            val page = api.messages(Endpoint.parse(saved.endpoint), session, profile = sessionProfile(session))
                             check(epoch == connectionEpoch) { "Dashboard connection changed — reconcile before resending" }
                             if (revision != (eventRevisions[session] ?: 0L)) {
                                 null
@@ -2248,7 +2246,7 @@ internal class AppController(
                                     "approval.pending",
                                     buildJsonObject {
                                         put("session_id", runtimeId(session))
-                                        profile?.let(::selectedProfile)?.let { put("profile", it) }
+                                        sessionProfile(session)?.let { put("profile", it) }
                                     },
                                 )
                             if (epoch != connectionEpoch || revision != (eventRevisions[session] ?: 0L)) continue
@@ -2302,6 +2300,26 @@ internal class AppController(
     private fun storedId(session: String): String {
         val stored = sessionRuntime?.storedId(session) ?: session
         return sessionAliases[stored] ?: stored
+    }
+
+    /** Bind a session to its own profile; switching the visible bot cannot retarget old work. */
+    private fun sessionProfile(session: String): String? {
+        val id = storedId(session)
+        val state = mutable.value
+        val known =
+            (
+                state.sessions.firstOrNull { it.id == id }
+                    ?: state.menuSessions.firstOrNull { it.id == id }
+                    ?: state.sessionsSearch?.sessions?.firstOrNull { it.id == id }
+            )?.profile?.takeIf { it.isNotBlank() }
+        if (known != null) {
+            sessionProfiles[id] = known
+            return known
+        }
+        if (sessionProfiles.containsKey(id)) return sessionProfiles[id]
+        val selected = profile?.let(::selectedProfile)
+        sessionProfiles[id] = selected
+        return selected
     }
 
     private fun receive(

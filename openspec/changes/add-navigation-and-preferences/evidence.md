@@ -35,3 +35,11 @@
 - Tests cover cached-first rendering with a blocked request, repeated opens, the exact five-minute boundary, failure retention/cooldown, partial failure, cold restart persistence, connection-in-progress opening, unknown/zero formatting, clock rollback and legacy profiles.
 - An intermediate A4 gate run hit the same unrelated `ThreadRefreshTest` incomplete-request teardown failure recorded under A2. Final gates after the connection-lifecycle change all passed: `ktlintCheck`, `checkColorLiterals`, `scripts/check-square-corners.sh`, `:tool:testDebugUnitTest`, `:tool:assembleDebug`.
 - No adb/emulator/device access or push. Group B remains unchecked and unimplemented. Visual/device verification is still outstanding.
+
+## A3 correction — session-owned profile routing
+
+- Post-implementation review found `SessionRuntime` resolve/resume still captured the connection-time bot profile. Opening another bot could hydrate its transcript but fail to resume or submit it under its own profile.
+- Bind each visited/created session and adopted descendant to its profile, retaining bindings when the visible bot changes. Runtime resolution/resume, transcript reads, model scope, attachments, prompt baselines, queued checks and approval reads now share that session-owned route. Explicit connection replacement clears bindings; acknowledged deletion removes its binding.
+- Added a real HTTP/WebSocket controller regression: connect to default, open Chef, return to default, then submit to Chef. A forced 4001 exercises re-resolution/resume and preserves Chef's profile and exact text rather than following the visible bot.
+- Latest verification after final source edit: `ktlintCheck`, `checkColorLiterals`, `scripts/check-square-corners.sh` and `:tool:assembleDebug` passed. `:tool:testDebugUnitTest`: 492/493 passed, including the new regression; only the previously recorded `ThreadRefreshTest` incomplete-request teardown failed (`TestHttpServer.kt:133`, `Missing request target`). No retry or unrelated fixture edit.
+- Group B, version 119 / 0.4.0 and the no-device/no-push constraints remain unchanged.
