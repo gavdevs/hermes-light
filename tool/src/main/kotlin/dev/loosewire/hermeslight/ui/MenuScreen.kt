@@ -194,7 +194,7 @@ fun MenuScreen(
                     MenuRow(
                         focused = focusRow == 3,
                         title = "Settings",
-                        detail = "${countText(state.providerCount, "provider")} · endpoint and credentials",
+                        detail = "${countText(state.providerCount, "provider")} · startup and connection",
                         onClick = actions.onSettings,
                     )
                 }

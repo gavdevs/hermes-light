@@ -8,6 +8,7 @@ internal enum class Route(
     Sessions(Menu),
     Thread(Sessions),
     Bots(Menu),
+    Settings(Menu),
     Setup(Menu),
     ;
 
@@ -26,7 +27,7 @@ internal fun Route.openFrom(
     forward: (Route) -> Unit,
 ) {
     if (this == from) return
-    // Long-back keeps Setup as a child of the current screen.
+    // The connection editor returns to its caller, including Settings and long-back shortcuts.
     if (this == Route.Setup) {
         forward(this)
         return

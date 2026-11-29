@@ -18,7 +18,9 @@ menu's counts visibly flash "unavailable → 4 bots → unavailable → 825 sess
 - **Counts are cached and quiet.** The menu renders last-known counts immediately, refreshes in the
   background on open and at most every few minutes, and never shows placeholders that flip to numbers.
 - **Startup destination is a setting.** New session / bot-profile session / last used session /
-  sessions list, chosen in Settings and honoured on cold start.
+  sessions list, chosen in Settings, saved immediately and honoured on cold start (including after
+  process death). Unknown choices and deleted last-used sessions fall back to Sessions; ordinary
+  foreground reconnects retain navigation. Connection editing reuses Setup; Settings includes app info.
 
 ## Capabilities
 

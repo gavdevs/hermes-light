@@ -43,6 +43,7 @@ data class Profile(
     val readPositions: Map<String, Int> = emptyMap(),
     val readOffsets: Map<String, Int> = emptyMap(),
     val menuCounts: MenuCounts = MenuCounts(),
+    val prefs: Prefs = Prefs(),
 )
 
 /** Last known app-wide counts; a failed attempt is throttled just like a successful refresh. */

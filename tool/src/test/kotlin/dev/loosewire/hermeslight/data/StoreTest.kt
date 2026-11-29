@@ -33,6 +33,13 @@ class StoreTest {
                 readPositions = mapOf("s/1" to 42),
                 readOffsets = mapOf("s/1" to 120),
                 menuCounts = MenuCounts(sessions = 825, bots = 4, cron = 2, lastAttemptEpochMs = 123_000),
+                prefs =
+                    Prefs(
+                        startupDestination = StartupMode.LastUsedSession.value,
+                        startupBotProfile = "chef",
+                        lastSessionId = "s/1",
+                        lastSessionProfile = "chef",
+                    ),
             )
 
         store.save(profile)
@@ -41,8 +48,42 @@ class StoreTest {
         assertFalse(String(ciphertext, Charsets.ISO_8859_1).contains("hunter2"))
         assertTrue(cipher.plaintextSeen?.decodeToString()?.contains("hunter2") == true)
         assertEquals(profile, store.load())
+        assertEquals(profile.prefs, store.load()?.prefs)
         assertEquals(42, store.readPosition("s/1"))
         assertEquals(120, store.readOffset("s/1"))
+    }
+
+    @Test
+    fun `preferences round-trip for every startup mode`() {
+        val store = ProfileStore(MemoryStorage(), XorCipher())
+        for (mode in StartupMode.entries) {
+            val prefs =
+                Prefs(
+                    startupDestination = mode.value,
+                    startupBotProfile = "chef",
+                    lastSessionId = "session-${mode.value}",
+                    lastSessionProfile = "chef",
+                )
+            store.save(Profile(endpoint = "https://hermes.example/", prefs = prefs))
+            val loaded = requireNotNull(store.load())
+            assertEquals(prefs, loaded.prefs)
+            assertEquals(mode, loaded.prefs.startupMode)
+        }
+    }
+
+    @Test
+    fun `unknown startup destination is preserved and resolves to the sessions list`() {
+        val store = ProfileStore(MemoryStorage(), XorCipher())
+        store.save(
+            Profile(
+                endpoint = "https://hermes.example/",
+                prefs = Prefs(startupDestination = "future_startup_destination", startupBotProfile = "chef"),
+            ),
+        )
+        val prefs = requireNotNull(store.load()).prefs
+        assertEquals("future_startup_destination", prefs.startupDestination)
+        assertEquals(StartupMode.SessionsList, prefs.startupMode)
+        assertEquals("chef", prefs.startupBotProfile)
     }
 
     @Test
@@ -55,6 +96,9 @@ class StoreTest {
         val loaded = ProfileStore(storage, cipher).load()
         assertEquals("s1", loaded?.selectedSessionId)
         assertEquals(MenuCounts(), loaded?.menuCounts)
+        assertEquals(Prefs(), loaded?.prefs)
+        assertEquals(StartupMode.SessionsList, loaded?.prefs?.startupMode)
+        assertEquals(Prefs(), Profile(endpoint = "https://hermes.example/").prefs)
     }
 
     @Test

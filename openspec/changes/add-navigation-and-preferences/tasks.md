@@ -29,6 +29,6 @@ group: ktlint, colour guard, `scripts/check-square-corners.sh`, unit tests, asse
 
 ## B1. Settings and startup destination
 
-- [ ] B1.1 Settings page: endpoint + credentials summary, providers/models, and **Startup** with four choices — New session / Bot profile session (with a bot picker) / Last used session / Sessions list.
-- [ ] B1.2 The choice persists and is honoured on cold start (and after a reconnect that restarts the app surface).
-- [ ] B1.3 Tests: each startup mode routes to the right surface, unknown value falls back to Sessions list.
+- [x] B1.1 Settings page: connection host/profile/token-presence summary with Edit connection reusing Setup; Startup choices — New session / Bot profile session (inline profile picker) / Last used session / Sessions list; app name/version.
+- [x] B1.2 Persist immediately in Prefs and honour on cold start, including foreground after process death. Bot startup shares main-session resolution; missing last-used session and unknown values fall back to Sessions. Ordinary foreground reconnects keep the current page.
+- [x] B1.3 Tests: each startup mode, missing last-used session, unknown-value fallback, and Prefs round-trip.

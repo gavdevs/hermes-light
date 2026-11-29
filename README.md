@@ -27,8 +27,8 @@ Reuse and attribution rules live in `AGENTS.md`; the protocol surface is documen
 
 M1 implementation adds the SDK composer, pending/queued sends, streaming replies, stop/cancel and
 explicit inline approval/clarify decisions to M0.3's paged transcripts and encrypted connection
-profile. The status strip follows live turn and approval state; remembered-session 404s remain
-retryable threads. Menu links Sessions, Bots, Cron, Settings and About; no deck placeholder or Material chrome.
+profile. The status strip follows live turn and approval state. Menu links Sessions, Bots, Cron,
+Settings and About; no deck placeholder or Material chrome.
 
 **Voice is not accepted:** the current BrightHermes port source is an offline sherpa-onnx/Parakeet
 pipeline, not `SpeechRecognizer`, and caps takes at five minutes. Preserving that source while
@@ -96,6 +96,10 @@ Bots lists real profiles with model and gateway state. Click opens the profile's
 session, creating one only when none exists. Hold the wheel or long-press a bot for its Sessions list.
 Menu renders locally persisted session/bot/cron counts immediately. Background refreshes run at most
 once every five minutes (including failed attempts); failures retain last-known counts.
+Settings shows the connection host, profile and token presence; Edit connection reuses Setup.
+Startup saves immediately: New session, a bot's main session, Last used session, or Sessions list.
+Sessions list is the default and the fallback for unknown choices or a missing last-used session.
+Returning after process death applies the saved choice; ordinary foreground reconnects keep the page.
 The strip prioritizes pending approvals, then clarifications, then running sessions; idle means no
 strip and no reserved space. Setup starts with an editable loopback address, saved only after connection succeeds.
 Tool rows show names (call ids only as a fallback) and outcomes; tool/reasoning rows expand and

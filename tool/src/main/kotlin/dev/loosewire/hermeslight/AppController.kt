@@ -4,12 +4,15 @@ import com.thelightphone.sdk.PickedContent
 import dev.loosewire.hermeslight.data.AuthMode
 import dev.loosewire.hermeslight.data.MenuCounts
 import dev.loosewire.hermeslight.data.MessageWindow
+import dev.loosewire.hermeslight.data.Prefs
 import dev.loosewire.hermeslight.data.Profile
 import dev.loosewire.hermeslight.data.ProfileStore
 import dev.loosewire.hermeslight.data.SessionPage
 import dev.loosewire.hermeslight.data.SessionSummary
+import dev.loosewire.hermeslight.data.StartupMode
 import dev.loosewire.hermeslight.data.TranscriptMessage
 import dev.loosewire.hermeslight.net.Api
+import dev.loosewire.hermeslight.net.ApiException
 import dev.loosewire.hermeslight.net.AttachmentUpload
 import dev.loosewire.hermeslight.net.Auth
 import dev.loosewire.hermeslight.net.AuthProvider
@@ -93,6 +96,11 @@ internal data class AppState(
     val authProviders: List<AuthProvider> = emptyList(),
     val passwordMode: Boolean = false,
     val username: String = "",
+    val connectionProfile: String? = null,
+    val tokenPresent: Boolean = false,
+    val prefs: Prefs = Prefs(),
+    val startupRoute: Route? = null,
+    val startupLoading: Boolean = false,
     val sessions: List<SessionSummary> = emptyList(),
     val sessionsLoading: Boolean = false,
     val sessionsHaveMore: Boolean = false,
@@ -149,6 +157,7 @@ internal class AppController(
     @Volatile
     private var profile: Profile? = null
     private var foreground = false
+    private var startupPending = true
     private var connectionJob: Job? = null
     private var sessionsJob: Job? = null
     private var threadJob: Job? = null
@@ -277,6 +286,9 @@ internal class AppController(
                                 menuCounts = saved?.menuCounts ?: MenuCounts(),
                                 passwordMode = saved?.authMode == AuthMode.PASSWORD,
                                 username = saved?.username.orEmpty(),
+                                connectionProfile = saved?.let(::selectedProfile),
+                                tokenPresent = !saved?.token.isNullOrBlank(),
+                                prefs = saved?.prefs ?: Prefs(),
                             )
                         }
                         if (saved == null) {
@@ -306,7 +318,10 @@ internal class AppController(
     fun threadShown() {
         threadVisible = true
         activityWatchdog.focus(mutable.value.selectedSession)
-        if (foreground && threadJob?.isActive != true) mutable.value.selectedSession?.let(::refreshLatest)
+        val canRestore = !startupPending || mutable.value.prefs.startupMode == StartupMode.LastUsedSession
+        if (foreground && canRestore && !mutable.value.startupLoading && threadJob?.isActive != true) {
+            mutable.value.selectedSession?.let(::refreshLatest)
+        }
     }
 
     fun threadHidden() {
@@ -397,7 +412,12 @@ internal class AppController(
                 val candidate =
                     try {
                         val endpoint = Endpoint.parse(rawEndpoint).baseUrl
-                        val previous = profile?.takeIf { it.endpoint == endpoint } ?: Profile(endpoint)
+                        val previous =
+                            profile?.takeIf { it.endpoint == endpoint }
+                                ?: Profile(
+                                    endpoint,
+                                    prefs = (profile?.prefs ?: Prefs()).copy(lastSessionId = null, lastSessionProfile = null),
+                                )
                         previous.copy(
                             authMode = if (passwordMode) AuthMode.PASSWORD else AuthMode.TOKEN,
                             token = token.trim().takeIf { !passwordMode && it.isNotEmpty() },
@@ -453,7 +473,8 @@ internal class AppController(
             )
         }
         // REST can repair the visible tail even while the socket/auth handshake is still settling.
-        if (!persist) mutable.value.selectedSession?.let(::refreshLatest)
+        val restoreLast = mutable.value.prefs.startupMode == StartupMode.LastUsedSession
+        if (!persist && (!startupPending || restoreLast)) mutable.value.selectedSession?.let(::refreshLatest)
         try {
             withTimeout(25_000) {
                 val endpoint = Endpoint.parse(candidate.endpoint)
@@ -518,7 +539,6 @@ internal class AppController(
                     },
                 )
                 handshake?.await()
-                if (persist) withContext(Dispatchers.IO) { saveMutex.withLock { store.save(authenticated) } }
                 authenticated =
                     if (persist) {
                         authenticated
@@ -530,6 +550,11 @@ internal class AppController(
                             menuCounts = profile?.menuCounts ?: authenticated.menuCounts,
                         )
                     }
+                authenticated =
+                    authenticated.copy(
+                        prefs = profile?.takeIf { it.endpoint == authenticated.endpoint }?.prefs ?: authenticated.prefs,
+                    )
+                if (persist) withContext(Dispatchers.IO) { saveMutex.withLock { store.save(authenticated) } }
                 profile = authenticated
                 sessionRuntime =
                     SessionRuntime(
@@ -568,6 +593,9 @@ internal class AppController(
                         configured = true,
                         profileVersion = it.profileVersion + if (persist) 1 else 0,
                         endpoint = authenticated.endpoint,
+                        connectionProfile = selectedProfile(authenticated),
+                        tokenPresent = !authenticated.token.isNullOrBlank(),
+                        prefs = authenticated.prefs,
                         selectedBot = authenticated.botProfile,
                         selectedSession = if (persist) authenticated.selectedSessionId else it.selectedSession,
                         sessionsQuery = "",
@@ -594,10 +622,15 @@ internal class AppController(
                     )
                 }
                 if (threadVisible) activityWatchdog.focus(mutable.value.selectedSession)
-                loadSessions(reset = true)
-                loadBots()
+                val starting = startupPending
+                if (starting) {
+                    applyStartup(authenticated)
+                } else {
+                    mutable.value.selectedSession?.let { openSession(it) }
+                }
+                loadSessions(reset = true, clearError = !starting)
+                loadBots(includeSessions = true, clearError = !starting)
                 refreshAttention()
-                mutable.value.selectedSession?.let { openSession(it) }
                 resumeQueuedChecks()
             }
         } catch (error: CancellationException) {
@@ -619,6 +652,112 @@ internal class AppController(
                 if (foreground && menuVisible && currentCoroutineContext().isActive) loadMenu()
             }
         }
+    }
+
+    fun setStartup(
+        mode: StartupMode,
+        botProfile: String? = null,
+    ) {
+        if (mode == StartupMode.BotProfileSession && botProfile.isNullOrBlank()) return
+        val prefs =
+            mutable.value.prefs.copy(
+                startupDestination = mode.value,
+                startupBotProfile = botProfile ?: mutable.value.prefs.startupBotProfile,
+            )
+        mutable.update { it.copy(prefs = prefs) }
+        persist { it.copy(prefs = prefs) }
+    }
+
+    fun startupShown() {
+        mutable.update { it.copy(startupRoute = null) }
+    }
+
+    private fun finishStartup(route: Route) {
+        mutable.update { it.copy(startupRoute = route, startupLoading = false) }
+    }
+
+    /** Only a new controller applies startup; normal foreground reconnects keep the current page. */
+    private suspend fun applyStartup(saved: Profile) {
+        startupPending = false
+        mutable.update { it.copy(startupLoading = true) }
+        try {
+            when (saved.prefs.startupMode) {
+                StartupMode.NewSession -> {
+                    selectBot(null)
+                    launchSessionCreation(startup = true, onOpened = {})
+                }
+                StartupMode.BotProfileSession -> {
+                    val name = saved.prefs.startupBotProfile
+                    val endpoint = Endpoint.parse(saved.endpoint)
+                    val profiles = api.profiles(endpoint)
+                    if (name == null || profiles.none { it.name == name }) {
+                        mutable.update { it.copy(operationError = "Startup bot is no longer available — choose one in Settings") }
+                        selectBot(null)
+                        finishStartup(Route.Sessions)
+                        return
+                    }
+                    selectBot("profile:$name")
+                    openMainBotSession(
+                        profile = name,
+                        sessions = { profile, offset -> api.sessions(endpoint, profile = profile, offset = offset) },
+                        open = { row ->
+                            mutable.update { it.copy(sessions = listOf(row)) }
+                            openSession(row.id)
+                            finishStartup(Route.Thread)
+                        },
+                        create = { launchSessionCreation(startup = true, onOpened = {}) },
+                    )
+                }
+                StartupMode.LastUsedSession -> {
+                    val id = saved.prefs.lastSessionId ?: saved.selectedSessionId
+                    val name =
+                        if (saved.prefs.lastSessionId != null) saved.prefs.lastSessionProfile else selectedProfile(saved)
+                    if (id == null) {
+                        selectBot(null)
+                        finishStartup(Route.Sessions)
+                    } else {
+                        val exists =
+                            try {
+                                api.session(Endpoint.parse(saved.endpoint), id, name)
+                                true
+                            } catch (error: ApiException) {
+                                if (error.httpCode != 404) throw error
+                                false
+                            }
+                        if (exists) {
+                            selectBot(name?.let { "profile:$it" })
+                            sessionProfiles[id] = name
+                            openSession(id)
+                            finishStartup(Route.Thread)
+                        } else {
+                            selectBot(null)
+                            finishStartup(Route.Sessions)
+                        }
+                    }
+                }
+                StartupMode.SessionsList -> {
+                    // Retain the last thread for highlighting, but show the app-wide Sessions list.
+                    saved.selectedSessionId?.let { sessionProfiles[it] = selectedProfile(saved) }
+                    persist { it.copy(botProfile = null) }
+                    mutable.update { it.copy(selectedBot = null, connectionProfile = null) }
+                    finishStartup(Route.Sessions)
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            operationFailure(error)
+            finishStartup(Route.Sessions)
+        } finally {
+            // Creation owns its asynchronous completion. Never retry an interrupted startup create.
+            if (mutable.value.startupLoading && creationJob?.isActive != true) finishStartup(Route.Sessions)
+        }
+    }
+
+    private fun rememberLastSession(id: String) {
+        val prefs = mutable.value.prefs.copy(lastSessionId = id, lastSessionProfile = sessionProfile(id))
+        mutable.update { it.copy(prefs = prefs) }
+        persist { it.copy(selectedSessionId = id, prefs = prefs) }
     }
 
     fun menuShown() {
@@ -704,7 +843,12 @@ internal class AppController(
         persist { it.copy(menuCounts = mutable.value.menuCounts) }
     }
 
-    fun loadSessions(reset: Boolean = false) {
+    fun loadSessions(reset: Boolean = false) = loadSessions(reset, clearError = true)
+
+    private fun loadSessions(
+        reset: Boolean,
+        clearError: Boolean,
+    ) {
         val saved = profile ?: return
         if (mutable.value.sessionsLoading && !reset) return
         sessionsJob?.cancel()
@@ -719,7 +863,7 @@ internal class AppController(
             it.copy(
                 sessionsLoading = true,
                 sessionsHaveMore = if (reset) true else it.sessionsHaveMore,
-                operationError = null,
+                operationError = if (clearError) null else it.operationError,
             )
         }
         sessionsJob =
@@ -739,9 +883,6 @@ internal class AppController(
                             sessions = ((if (reset) emptyList() else it.sessions) + page.sessions).distinctBy { row -> row.id },
                             sessionsHaveMore = page.hasMore,
                         )
-                    }
-                    if (mutable.value.selectedSession == null && !mutable.value.sessionsRequired) {
-                        page.sessions.firstOrNull()?.let { openSession(it.id) }
                     }
                 } catch (error: CancellationException) {
                     throw error
@@ -767,11 +908,13 @@ internal class AppController(
         recoverySession: String? = null,
         promptId: String? = null,
         onOpened: (String) -> Unit,
+        startup: Boolean = false,
     ) {
         if (creationJob?.isActive == true) return
         val runtime = sessionRuntime
         val saved = profile
         if (runtime == null || saved == null) {
+            if (startup) finishStartup(Route.Sessions)
             mutable.update { it.copy(operationError = "Not connected to the dashboard — session was not created") }
             return
         }
@@ -795,15 +938,20 @@ internal class AppController(
                             threadJob?.cancel()
                             sessionListRevision++
                             updateMenuCounts { it.copy(sessions = it.sessions?.plus(1)) }
-                            persist { it.copy(selectedSessionId = id) }
+                            rememberLastSession(id)
+                            if (startup) finishStartup(Route.Thread)
                             onOpened(id)
                         },
                         submit = ::submit,
                     )
-                if (recoverySession != null && promptId != null) {
-                    creation.recover(recoverySession, promptId)
-                } else {
-                    creation.start()
+                try {
+                    if (recoverySession != null && promptId != null) {
+                        creation.recover(recoverySession, promptId)
+                    } else {
+                        creation.start()
+                    }
+                } finally {
+                    if (startup && mutable.value.startupLoading) finishStartup(Route.Sessions)
                 }
             }
     }
@@ -859,7 +1007,7 @@ internal class AppController(
             )
         }
         if (threadVisible && foreground) activityWatchdog.focus(id)
-        persist { it.copy(selectedSessionId = id) }
+        rememberLastSession(id)
         threadJob =
             scope.launch {
                 try {
@@ -929,7 +1077,12 @@ internal class AppController(
                 eventRevisions[tip] = maxOf(eventRevisions.remove(source) ?: 0L, eventRevisions[tip] ?: 0L)
                 activityRevisions[tip] = maxOf(activityRevisions.remove(source) ?: 0L, activityRevisions[tip] ?: 0L)
                 if (threadVisible && foreground) activityWatchdog.focus(tip)
-                persist { it.copy(selectedSessionId = tip) }
+                val prefs = mutable.value.prefs
+                if (prefs.lastSessionId == source) {
+                    rememberLastSession(tip)
+                } else {
+                    persist { it.copy(selectedSessionId = tip) }
+                }
             },
         )
     }
@@ -955,17 +1108,27 @@ internal class AppController(
             }
     }
 
-    fun loadBots() {
+    fun loadBots() = loadBots(includeSessions = true)
+
+    fun loadStartupBots() = loadBots(includeSessions = false)
+
+    private fun loadBots(
+        includeSessions: Boolean,
+        clearError: Boolean = true,
+    ) {
         val saved = profile ?: return
         if (mutable.value.botsLoading) return
         val epoch = connectionEpoch
         val revision = sessionListRevision
         botsJob =
             scope.launch {
-                mutable.update { it.copy(botsLoading = true, operationError = null) }
+                mutable.update { it.copy(botsLoading = true, operationError = if (clearError) null else it.operationError) }
                 try {
                     val endpoint = Endpoint.parse(saved.endpoint)
                     val profiles = api.profiles(endpoint)
+                    if (epoch != connectionEpoch) return@launch
+                    mutable.update { it.copy(bots = profileBots(profiles, it.sessions)) }
+                    if (!includeSessions) return@launch
                     val sessions = mutableListOf<SessionSummary>()
                     var offset = 0
                     do {
@@ -1064,6 +1227,7 @@ internal class AppController(
         mutable.update {
             it.copy(
                 selectedBot = source,
+                connectionProfile = source?.removePrefix("profile:"),
                 selectedSession = null,
                 sessions = emptyList(),
                 sessionsLoading = false,
@@ -1582,12 +1746,18 @@ internal class AppController(
             cancelVoice()
             threadJob?.cancel()
         }
+        val prefs =
+            mutable.value.prefs.let {
+                if (it.lastSessionId == id) it.copy(lastSessionId = null, lastSessionProfile = null) else it
+            }
+        mutable.update { it.copy(prefs = prefs) }
         persist { saved ->
             saved.copy(
                 selectedSessionId = saved.selectedSessionId?.takeUnless { it == id },
                 readPositions = saved.readPositions - id,
                 readOffsets = saved.readOffsets - id,
                 menuCounts = mutable.value.menuCounts,
+                prefs = prefs,
             )
         }
     }

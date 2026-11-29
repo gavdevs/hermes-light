@@ -1,9 +1,11 @@
 package dev.loosewire.hermeslight
 
+import dev.loosewire.hermeslight.data.Prefs
 import dev.loosewire.hermeslight.data.Profile
 import dev.loosewire.hermeslight.data.ProfileStorage
 import dev.loosewire.hermeslight.data.ProfileStore
 import dev.loosewire.hermeslight.data.SecretCipher
+import dev.loosewire.hermeslight.data.StartupMode
 import dev.loosewire.hermeslight.net.TestHttpServer
 import dev.loosewire.hermeslight.net.newHttpClient
 import kotlinx.coroutines.CoroutineScope
@@ -106,7 +108,16 @@ class ThreadRefreshTest {
 
                     override fun decrypt(encrypted: ByteArray): ByteArray = encrypted.copyOf()
                 },
-            ).also { it.save(Profile(endpoint = server.baseUrl, token = "fixture", selectedSessionId = "session")) }
+            ).also {
+                it.save(
+                    Profile(
+                        endpoint = server.baseUrl,
+                        token = "fixture",
+                        selectedSessionId = "session",
+                        prefs = Prefs(startupDestination = StartupMode.LastUsedSession.value),
+                    ),
+                )
+            }
         private val controller = AppController(store, CoroutineScope(SupervisorJob() + dispatcher), newHttpClient())
 
         suspend fun call(action: AppController.() -> Unit) = withContext(dispatcher) { controller.action() }

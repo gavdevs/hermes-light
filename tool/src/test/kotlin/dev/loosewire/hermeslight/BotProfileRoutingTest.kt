@@ -1,9 +1,11 @@
 package dev.loosewire.hermeslight
 
+import dev.loosewire.hermeslight.data.Prefs
 import dev.loosewire.hermeslight.data.Profile
 import dev.loosewire.hermeslight.data.ProfileStorage
 import dev.loosewire.hermeslight.data.ProfileStore
 import dev.loosewire.hermeslight.data.SecretCipher
+import dev.loosewire.hermeslight.data.StartupMode
 import dev.loosewire.hermeslight.net.TestHttpServer
 import dev.loosewire.hermeslight.net.TestWebSocketServer
 import dev.loosewire.hermeslight.net.hermesJson
@@ -155,6 +157,7 @@ class BotProfileRoutingTest {
                         token = "fixture",
                         botProfile = "profile:default",
                         selectedSessionId = "default-main",
+                        prefs = Prefs(startupDestination = StartupMode.LastUsedSession.value),
                     ),
                 )
             }

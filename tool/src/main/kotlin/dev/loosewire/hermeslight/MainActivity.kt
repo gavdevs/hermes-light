@@ -48,6 +48,9 @@ import dev.loosewire.hermeslight.ui.ProviderUi
 import dev.loosewire.hermeslight.ui.SessionsActions
 import dev.loosewire.hermeslight.ui.SessionsScreen
 import dev.loosewire.hermeslight.ui.SessionsUi
+import dev.loosewire.hermeslight.ui.SettingsActions
+import dev.loosewire.hermeslight.ui.SettingsScreen
+import dev.loosewire.hermeslight.ui.SettingsUi
 import dev.loosewire.hermeslight.ui.SetupActions
 import dev.loosewire.hermeslight.ui.SetupScreen
 import dev.loosewire.hermeslight.ui.SetupUi
@@ -244,6 +247,14 @@ private fun SimpleLightScreen<Unit>.Surface(
             open(controller, route, Route.Sessions, voice)
         }
     }
+    LaunchedEffect(state.startupRoute) {
+        if (route == Route.Home) {
+            state.startupRoute?.let { destination ->
+                controller.startupShown()
+                open(controller, route, destination, voice)
+            }
+        }
+    }
 
     fun requestVoice(onTranscript: ((String) -> Unit)? = null) {
         val gesture = ++voice.gesture
@@ -391,6 +402,38 @@ private fun SimpleLightScreen<Unit>.Surface(
                         composing = false
                     }
                 route == Route.Setup || !state.configured -> SetupForm(state, controller, back)
+                state.startupLoading && route == Route.Home -> LightText("opening startup destination…", LightTextVariant.Detail)
+                route == Route.Settings ->
+                    SettingsScreen(
+                        SettingsUi(
+                            endpointHost = diagnosticEndpointHost(state.endpoint),
+                            profile = state.connectionProfile ?: "default",
+                            tokenPresent = state.tokenPresent,
+                            prefs = state.prefs,
+                            bots =
+                                remember(state.bots) {
+                                    state.bots.map {
+                                        BotRowUi(
+                                            id = it.id,
+                                            name = it.name,
+                                            source = it.source ?: "profile",
+                                            sessionCount = it.count,
+                                            profileId = it.profile,
+                                            detail = botDetail(it.model, it.gatewayRunning),
+                                        )
+                                    }
+                                },
+                            botsLoading = state.botsLoading,
+                            error = state.operationError,
+                            version = appVersion,
+                        ),
+                        SettingsActions(
+                            onEditConnection = setup,
+                            onStartup = controller::setStartup,
+                            onLoadBots = controller::loadStartupBots,
+                            onBack = back,
+                        ),
+                    )
                 route == Route.Home ->
                     HomeScreen(
                         HomeUi(statusStrip = state.statusStripUi(), thread = thread),
@@ -443,7 +486,7 @@ private fun SimpleLightScreen<Unit>.Surface(
                                 open(controller, route, Route.Sessions, voice)
                             },
                             onBots = { open(controller, route, Route.Bots, voice) },
-                            onSettings = setup,
+                            onSettings = { open(controller, route, Route.Settings, voice) },
                             onOpenSession = {
                                 if (state.selectedBot != null) controller.showBotSessions(null)
                                 controller.openSession(it)

@@ -97,6 +97,19 @@ class NavigationTest {
         assertEquals(Route.Thread, stack.last())
     }
 
+    @Test
+    fun `Settings is a Menu child and the connection editor returns to Settings`() {
+        val stack = mutableListOf(Route.Home)
+        stack.open(Route.Settings)
+        assertEquals(listOf(Route.Home, Route.Menu, Route.Settings), stack)
+        stack.open(Route.Setup)
+        assertEquals(listOf(Route.Home, Route.Menu, Route.Settings, Route.Setup), stack)
+        stack.removeAt(stack.lastIndex)
+        assertEquals(Route.Settings, stack.last())
+        stack.removeAt(stack.lastIndex)
+        assertEquals(Route.Menu, stack.last())
+    }
+
     private fun MutableList<Route>.open(destination: Route) {
         destination.openFrom(
             from = last(),
