@@ -166,6 +166,18 @@ internal class AppController(
     private val queuedChecks = mutableMapOf<String, Job>()
     private val refreshJobs = mutableMapOf<String, Job>()
     private var attentionJob: Job? = null
+    private var threadVisible = false
+    private val activityWatchdog =
+        SessionActivityWatchdog(scope) {
+            val epoch = connectionEpoch
+            try {
+                reconcileRunning(epoch)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (epoch == connectionEpoch) operationFailure(error)
+            }
+        }
     private var modelJob: Job? = null
     private var pendingModelSwitch: PendingModelSwitch? = null
     private var modelFence: ModelFence? = null
@@ -283,9 +295,20 @@ internal class AppController(
         }
     }
 
+    fun threadShown() {
+        threadVisible = true
+        activityWatchdog.focus(mutable.value.selectedSession)
+    }
+
+    fun threadHidden() {
+        threadVisible = false
+        activityWatchdog.focus(null)
+    }
+
     fun pause() {
         cancelVoice()
         foreground = false
+        activityWatchdog.focus(null)
         connectionJob?.cancel()
         sessionsJob?.cancel()
         threadJob?.cancel()
@@ -381,6 +404,7 @@ internal class AppController(
         persist: Boolean = false,
     ) {
         val epoch = ++connectionEpoch
+        activityWatchdog.focus(null)
         diagnosticsSender = null
         diagnosticsOwner = null
         historyJob?.cancel()
@@ -530,6 +554,7 @@ internal class AppController(
                         sessionsRequired = false,
                     )
                 }
+                if (threadVisible) activityWatchdog.focus(authenticated.selectedSessionId)
                 loadSessions(reset = true)
                 loadBots()
                 refreshAttention()
@@ -776,6 +801,7 @@ internal class AppController(
                     ),
             )
         }
+        if (threadVisible && foreground) activityWatchdog.focus(id)
         persist { it.copy(selectedSessionId = id) }
         threadJob =
             scope.launch {
@@ -793,6 +819,7 @@ internal class AppController(
                 } catch (error: Exception) {
                     if (remembered && error is ApiException && error.httpCode == 404) {
                         mutable.update { it.clearMissingSession(id) }
+                        activityWatchdog.focus(null)
                         persist {
                             it.copy(
                                 selectedSessionId = null,
@@ -1415,6 +1442,7 @@ internal class AppController(
         eventRevisions.remove(id)
         activityRevisions.remove(id)
         if (selected) {
+            activityWatchdog.focus(null)
             cancelVoice()
             threadJob?.cancel()
         }
@@ -2155,16 +2183,17 @@ internal class AppController(
             if (event.type == "sessions.changed") loadBots()
         }
         session?.let { eventRevisions[it] = (eventRevisions[it] ?: 0L) + 1 }
-        if (event is GatewayEvent.MessageStart || event is GatewayEvent.MessageDelta ||
-            event is GatewayEvent.MessageInterim || event is GatewayEvent.MessageDone ||
-            event is GatewayEvent.Done || event is GatewayEvent.Failure || event is GatewayEvent.SessionStatus
-        ) {
-            session?.let { activityRevisions[it] = (activityRevisions[it] ?: 0L) + 1 }
+        if (event.isTurnActivity()) {
+            session?.let {
+                activityRevisions[it] = (activityRevisions[it] ?: 0L) + 1
+                activityWatchdog.turnEvent(it)
+            }
         }
         mutable.update { reduceGatewayEvent(it, event, session) }
-        if ((event is GatewayEvent.Done || event is GatewayEvent.MessageDone || event is GatewayEvent.Failure) &&
-            session == mutable.value.selectedSession
-        ) {
+        val terminal =
+            event is GatewayEvent.Done || event is GatewayEvent.MessageDone ||
+                event is GatewayEvent.MessageComplete || event is GatewayEvent.Failure
+        if (terminal && session == mutable.value.selectedSession) {
             session?.let(::refreshLatest)
         }
         val waiting =

@@ -27,10 +27,10 @@ class StatusStripTest {
     }
 
     @Test
-    fun `message completion does not remove a running strip before done`() {
+    fun `message done removes a stale running strip without waiting for turn done`() {
         val started = reduceGatewayEvent(AppState(), GatewayEvent.MessageStart("turn", "a"))
         val completed = reduceGatewayEvent(started, GatewayEvent.MessageDone("a"))
-        assertEquals(StatusStripUi("1 running", "a"), completed.statusStripUi())
+        assertNull(completed.statusStripUi())
         assertNull(reduceGatewayEvent(completed, GatewayEvent.Done("a")).statusStripUi())
     }
 

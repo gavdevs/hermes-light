@@ -3,6 +3,7 @@ package dev.loosewire.hermeslight
 import androidx.compose.ui.unit.dp
 import com.thelightphone.sdk.ui.LightIcons
 import dev.loosewire.hermeslight.ui.COMPOSER_COLLAPSED_HEIGHT
+import dev.loosewire.hermeslight.ui.COMPOSER_FIELD_INSET
 import dev.loosewire.hermeslight.ui.COMPOSER_ICON_GLYPH
 import dev.loosewire.hermeslight.ui.COMPOSER_ICON_TARGET
 import dev.loosewire.hermeslight.ui.COMPOSER_MODEL_ICON
@@ -15,6 +16,8 @@ import dev.loosewire.hermeslight.ui.ThreadWheelFocus
 import dev.loosewire.hermeslight.ui.ambientModelLabel
 import dev.loosewire.hermeslight.ui.canSendDraft
 import dev.loosewire.hermeslight.ui.composerControls
+import dev.loosewire.hermeslight.ui.composerRowGeometry
+import dev.loosewire.hermeslight.ui.fieldEndReserve
 import java.io.ByteArrayInputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -66,6 +69,39 @@ class ComposerChromeTest {
         assertFalse(idleQueued.showStop)
         assertTrue(idleQueued.queued)
         assertTrue(composerControls(running = true, queued = true).queued)
+    }
+
+    @Test
+    fun `idle running and queued keep one field width with stop only as an overlay`() {
+        // 411 dp panel, 6 dp column margins and the Row's 2 dp side padding leave 395 dp.
+        val rowContent = 395.dp
+        val idle = composerRowGeometry(rowContent, composerControls(running = false, queued = false))
+        val queuedOnly = composerRowGeometry(rowContent, composerControls(running = false, queued = true))
+        val running = composerRowGeometry(rowContent, composerControls(running = true, queued = false))
+        val runningQueued = composerRowGeometry(rowContent, composerControls(running = true, queued = true))
+
+        assertEquals(275.dp, idle.fieldWidth)
+        assertEquals(idle.fieldWidth, rowContent - COMPOSER_ICON_TARGET * 3)
+        for (state in listOf(queuedOnly, running, runningQueued)) {
+            assertEquals(idle.fieldStart, state.fieldStart, "field start must not move")
+            assertEquals(idle.fieldWidth, state.fieldWidth, "field width must not change")
+            assertEquals(idle.sendStart, state.sendStart, "the arrow must not move")
+            assertEquals(rowContent, state.sendStart + COMPOSER_ICON_TARGET, "stop adds no row width")
+        }
+
+        assertNull(idle.stopStart)
+        assertNull(queuedOnly.stopStart)
+        assertEquals(0.dp, composerControls(running = false, queued = false).fieldEndReserve())
+        assertEquals(idle.fieldWidth - COMPOSER_FIELD_INSET * 2, idle.fieldTextWidth)
+        assertEquals(idle.fieldTextWidth, queuedOnly.fieldTextWidth, "queued marker reserves no stop width")
+
+        val stopStart = requireNotNull(running.stopStart)
+        assertTrue(stopStart >= running.fieldStart, "stop stays inside the field allocation")
+        assertEquals(running.sendStart - COMPOSER_ICON_TARGET, stopStart, "stop sits beside the arrow")
+        assertEquals(running.fieldEnd, running.stopEnd, "no gap between stop and arrow")
+        assertEquals(running.fieldEnd, stopStart + COMPOSER_ICON_TARGET)
+        assertEquals(running.fieldTextWidth, running.fieldWidth - COMPOSER_FIELD_INSET * 2 - COMPOSER_ICON_TARGET)
+        assertEquals(stopStart, runningQueued.stopStart)
     }
 
     @Test

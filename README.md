@@ -94,8 +94,13 @@ The strip prioritizes pending approvals, then clarifications, then running sessi
 strip and no reserved space. Setup starts with an editable loopback address, saved only after connection succeeds.
 Tool rows show names (call ids only as a fallback) and outcomes; tool/reasoning rows expand and
 timestamps are available on demand. Secondary text uses the next SDK tone (`content`).
-The composer uses drawn monochrome controls: Send always sends (queues during a running turn),
-and a separate square stops the running turn. The SDK editor saves the draft without sending.
+The composer uses drawn monochrome controls: Send always sends (queues during a running turn).
+Stop appears only for a live turn. Completion, errors and idle reconnect snapshots clear it;
+after 60 seconds without turn activity in the visible session, the app checks the gateway again.
+The gateway's active list decides disagreements; a slow live turn keeps Stop. The SDK editor
+saves the draft without sending.
+Stop sits over the trailing field edge beside Send, without moving the field or arrow; idle and
+queued-only drafts reserve no Stop space. A live turn leaves less room for preview text.
 The SDK list icon beside Attach opens the model picker, with the current model marked.
 The confirmed model shows in a separately truncated top-bar caption, never in the composer;
 a selection changes only this session after gateway acknowledgement.

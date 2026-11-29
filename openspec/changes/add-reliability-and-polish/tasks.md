@@ -187,10 +187,10 @@ state.
 Today both controls are always drawn, so the composer permanently shows a stop square against an idle
 session. It must be conditional.
 
-- [ ] 19.1 Idle: only the send control (arrow). No stop square, no reserved space where it would be.
-- [ ] 19.2 Running: stop square AND send arrow (send queues). Queued-only state: arrow with the queued marker, no stop.
-- [ ] 19.3 The control group must not shift the field with it appears: the arrow keeps its position and the stop appears beside it.
-- [ ] 19.4 Tests: idle/running/queued → visible controls, and no layout shift (same field width in all three).
+- [x] 19.1 Idle: only the send control (arrow). No stop square, no reserved space where it would be.
+- [x] 19.2 Running: stop square AND send arrow (send queues). Queued-only state: arrow with the queued marker, no stop.
+- [x] 19.3 The control group must not shift the field with it appears: the arrow keeps its position and the stop appears beside it.
+- [x] 19.4 Tests: idle/running/queued → visible controls, and no layout shift (same field width in all three).
 
 ## 20. Stale "running" keeps the stop control on screen (evidence on 0.3.3)
 
@@ -198,7 +198,7 @@ session. It must be conditional.
 arrow. So the permanent stop the owner sees is a **stale running flag**, not a layout rule: the app
 thinks a turn is live after it has ended, and keeps offering Stop.
 
-- [ ] 20.1 Running must clear on every terminal signal: `done`, `error`, a `message.complete` for the last turn, and on any reconnect/refresh that reports the session idle.
-- [ ] 20.2 Watchdog: if the app has had no turn event for 60 s while the session is focused, re-read the session's live state and clear a false running flag.
-- [ ] 20.3 The stop control follows only reconciled state: never show stop for a run the gateway no longer reports (server's active list is the tiebreaker).
-- [ ] 20.4 Tests: done clears, error clears, reconnect-with-idle clears, watchdog clears after silence, and a genuinely running turn keeps stop visible.
+- [x] 20.1 Running must clear on every terminal signal: `done`, `error`, a `message.complete` for the last turn, and on any reconnect/refresh that reports the session idle.
+- [x] 20.2 Watchdog: if the app has had no turn event for 60 s while the session is focused, re-read the session's live state and clear a false running flag.
+- [x] 20.3 The stop control follows only reconciled state: never show stop for a run the gateway no longer reports (server's active list is the tiebreaker).
+- [x] 20.4 Tests: done clears, error clears, reconnect-with-idle clears, watchdog clears after silence, and a genuinely running turn keeps stop visible.

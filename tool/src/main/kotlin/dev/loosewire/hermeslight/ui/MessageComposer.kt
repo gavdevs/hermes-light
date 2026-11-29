@@ -3,7 +3,6 @@ package dev.loosewire.hermeslight.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -21,12 +20,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.thelightphone.sdk.ui.LightIcon
 import com.thelightphone.sdk.ui.LightText
@@ -104,41 +106,30 @@ fun MessageComposer(
                 }
             }
         }
-        Row(
+        Layout(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .height(COMPOSER_COLLAPSED_HEIGHT)
                     .wheelFocusMark(fieldFocused, FocusZone.Composer)
                     .padding(horizontal = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ComposerGlyphTarget(
-                glyph = ComposerGlyph.Attach,
-                focused = attachFocused,
-                enabled = true,
-                description = COMPOSER_ATTACH_LABEL,
-                onClick = onAttach,
-            )
-            ComposerModelTarget(
-                focused = modelFocused,
-                onClick = onOpenModels,
-            )
-            ComposerField(
-                state = state,
-                onClick = onOpenEditor,
-                modifier = Modifier.weight(1f),
-            )
-            if (controls.showStop) {
+            content = {
                 ComposerGlyphTarget(
-                    glyph = ComposerGlyph.Stop,
-                    focused = stopFocused,
-                    enabled = state.running,
-                    description = COMPOSER_STOP_LABEL,
-                    onClick = onStop,
+                    glyph = ComposerGlyph.Attach,
+                    focused = attachFocused,
+                    enabled = true,
+                    description = COMPOSER_ATTACH_LABEL,
+                    onClick = onAttach,
                 )
-            }
-            if (controls.showSend) {
+                ComposerModelTarget(
+                    focused = modelFocused,
+                    onClick = onOpenModels,
+                )
+                ComposerField(
+                    state = state,
+                    onClick = onOpenEditor,
+                    endReserve = controls.fieldEndReserve(),
+                )
                 ComposerGlyphTarget(
                     glyph = ComposerGlyph.Send,
                     focused = sendFocused,
@@ -147,6 +138,32 @@ fun MessageComposer(
                     onClick = onSend,
                     queued = controls.queued,
                 )
+                if (controls.showStop) {
+                    ComposerGlyphTarget(
+                        glyph = ComposerGlyph.Stop,
+                        focused = stopFocused,
+                        enabled = state.running,
+                        description = COMPOSER_STOP_LABEL,
+                        onClick = onStop,
+                    )
+                }
+            },
+        ) { measurables, constraints ->
+            val geometry = composerRowGeometry(constraints.maxWidth.toDp(), controls)
+            val target = COMPOSER_ICON_TARGET.roundToPx()
+            val iconConstraints = Constraints.fixed(target, target)
+            val attach = measurables[0].measure(iconConstraints)
+            val model = measurables[1].measure(iconConstraints)
+            val field = measurables[2].measure(Constraints.fixed(geometry.fieldWidth.roundToPx(), target))
+            val send = measurables[3].measure(iconConstraints)
+            val stop = if (controls.showStop) measurables[4].measure(iconConstraints) else null
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                val y = (constraints.maxHeight - target) / 2
+                attach.placeRelative(0, y)
+                model.placeRelative(target, y)
+                field.placeRelative(geometry.fieldStart.roundToPx(), y)
+                send.placeRelative(geometry.sendStart.roundToPx(), y)
+                if (stop != null) stop.placeRelative(requireNotNull(geometry.stopStart).roundToPx(), y)
             }
         }
     }
@@ -218,6 +235,7 @@ private fun ComposerModelTarget(
 private fun ComposerField(
     state: ThreadUi,
     onClick: () -> Unit,
+    endReserve: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -230,7 +248,7 @@ private fun ComposerField(
                     onClick = onClick,
                 ).semantics {
                     contentDescription = COMPOSER_FIELD_LABEL
-                }.padding(horizontal = 6.dp),
+                }.padding(start = COMPOSER_FIELD_INSET, end = COMPOSER_FIELD_INSET + endReserve),
         contentAlignment = Alignment.CenterStart,
     ) {
         LightText(

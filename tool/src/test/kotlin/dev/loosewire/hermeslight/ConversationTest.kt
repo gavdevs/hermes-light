@@ -332,6 +332,8 @@ class ConversationTest {
             )
         assertEquals("Hello final", complete.stream?.text)
         assertEquals("because", complete.stream?.reasoning)
+        assertFalse(complete.running)
+        assertFalse(complete.stream?.streaming ?: true)
 
         val messageDone = complete.reduce(GatewayEvent.MessageDone("s1"))
         assertFalse(messageDone.running)

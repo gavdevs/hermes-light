@@ -353,8 +353,8 @@ fun Conversation.reduce(event: GatewayEvent): Conversation =
         is GatewayEvent.SessionStatus -> gatewayRunning(event.running)
         is GatewayEvent.Failure -> failTurn(event.message)
         is GatewayEvent.Done -> finishTurn()
+        is GatewayEvent.SessionInfo -> gatewayRunning(event.status?.let { it.lowercase() in LIVE_STATUSES })
         is GatewayEvent.Ready,
-        is GatewayEvent.SessionInfo,
         is GatewayEvent.Status,
         is GatewayEvent.Notice,
         is GatewayEvent.Change,
@@ -770,14 +770,18 @@ private fun Conversation.interimMessage(text: String?): Conversation {
     )
 }
 
+/** A final reply ends local activity; a paused reply still needs the active-list verdict. */
 private fun Conversation.completeMessage(event: GatewayEvent.MessageComplete): Conversation {
     val reply = stream ?: LiveReply(text = "")
     return copy(
+        running = if (event.paused) running else false,
+        stopping = if (event.paused) stopping else false,
+        stopError = if (event.paused) stopError else null,
         stream =
             reply.copy(
                 text = event.text.ifEmpty { reply.text },
                 reasoning = event.reasoning ?: reply.reasoning,
-                streaming = !event.paused,
+                streaming = false,
             ),
         streamRevision = streamRevision + 1,
     )

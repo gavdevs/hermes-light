@@ -87,11 +87,13 @@ class MainActivity(
         position.shownRevision++
         controller.resume()
         controller.refreshReadPosition()
+        controller.threadShown()
     }
 
     override fun willHide() {
         voice.gesture++
         controller.cancelVoice()
+        controller.threadHidden()
     }
 
     override fun onAppPause() {
@@ -138,12 +140,14 @@ private class DestinationScreen(
         controller.resume()
         controller.refreshReadPosition()
         if (route == Route.Menu) controller.menuShown()
+        if (route == Route.Thread) controller.threadShown()
     }
 
     override fun willHide() {
         voice.gesture++
         controller.cancelVoice()
         if (route == Route.Menu) controller.menuHidden()
+        if (route == Route.Thread) controller.threadHidden()
     }
 
     override fun onAppPause() {

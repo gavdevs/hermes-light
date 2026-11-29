@@ -694,3 +694,68 @@ No adb/emulator, installation, physical-wheel test, screenshot, live gateway act
 or push. LP3 contrast, long-caption truncation and physical-wheel acceptance remain pending.
 Canonical Obsidian vault unavailable; intended durable update saved as
 `local://hermes-light-focus3-vault-update.md`. No canonical note or hub was changed.
+
+## 2026-11-28 — group 20 and group 19 confirmation (0.3.5 / 115)
+
+Root cause: `message.done` cleared `Conversation.running` but left `liveSessions` populated.
+`threadUi()` then restored running from that second flag. `message.complete` also left local
+running untouched and did not trigger the terminal refresh path.
+
+Gateway reduction now updates the conversation and live-session membership together. `done`,
+`error`, `message.done`, final non-paused `message.complete`, idle `session.status` and idle
+`session.info` clear running, stopping and the streaming caret. Completion retains the answer
+without claiming transcript delivery. A paused completion retains live activity until the
+active-list verdict; every completion triggers the same refresh as done/error. Active snapshots
+on open, resume/reconnect, refresh and send still win over remembered flags, except when a newer
+turn event arrived during that request.
+
+A controller-owned watchdog runs only while Home/Thread's session is visible and the app is
+foregrounded. After 60 seconds without session turn activity, it queries `session.active_list`.
+It does not declare a silent turn finished: an active gateway entry keeps Stop visible and an
+idle snapshot clears it. Message, reasoning, tool/process, decision and session activity reset
+the monotonic silence deadline; unrelated sessions and connection chatter do not. A token only
+updates the deadline, not a coroutine allocation. Leaving the thread, backgrounding, deleting
+the session or changing connection cancels the watcher.
+
+Group 19 was not fully correct after group 18: the field was 275 dp idle / 235 dp running.
+The row now uses one production measurement/placement budget: fixed Attach, Model and Send,
+with Stop over the field's trailing edge beside Send. At 411 dp (395 dp row content), the field
+stays at x=80, width=275 and Send stays at x=355 in idle, queued, running and running+queued.
+Idle/queued reserve no Stop slot; running draws the 40 dp Stop target at x=315. Preview text
+is 263 dp idle/queued, 223 dp running so it cannot draw beneath Stop. Height remains 56 dp;
+square frames, SDK widgets, wheel actions, editor and hold-wheel dictation remain intact.
+
+Regression coverage: terminal signals clear both run flags and Stop/caret; reconnect/open idle
+clears; active-list disagreements resolve in both directions; snapshot races preserve newer
+events; a fake monotonic clock checks exactly 60 seconds, activity resets, focus cancellation
+and repeated authoritative-live checks. Existing honesty/strip assertions follow the new
+terminal contract. Composer tests exercise the same geometry used for production placement,
+including unchanged field/arrow bounds and absent idle/queued Stop.
+
+Version source: `tool/lighttool.toml`, **dev.loosewire.hermeslight, versionCode 115 /
+versionName 0.3.5**. Local/development SDK: `../light-sdk`, `main`,
+`e7efa62bd29d001a29a261c4b5f188ebfb12eca3`, origin `gavdevs/light-sdk`; existing dirty SDK
+files untouched. No dependency, permission, signing configuration or SDK changes.
+
+No adb/emulator, rendered screenshot, live gateway action, installation, publication or push.
+Unit/geometry checks do not prove rendered clipping, contrast or physical-wheel acceptance.
+The canonical Obsidian vault is unavailable; intended update:
+`local://hermes-light-running-vault-update.md`. No canonical note or hub changed.
+
+Final verification after the last code edit:
+
+```sh
+export ANDROID_HOME="$HOME/.local/share/light-tern-toolchain/android-sdk"
+export JAVA_HOME="$HOME/.local/opt/temurin21"
+export PATH="$JAVA_HOME/bin:$PATH"
+scripts/check-square-corners.sh && ./gradlew -Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21" ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug --continue --console=plain
+```
+
+**Square-corner guard: ok. BUILD SUCCESSFUL in 12s.**
+JUnit XML: **442 tests / 44 classes; zero failures, errors or skips**.
+Targeted classes include SessionActivity (6), SessionActivityWatchdog (4), ComposerChrome (8),
+Honesty (7), StatusStrip (6) and Conversation (52), all passing.
+APK: `tool/build/outputs/apk/debug/tool-debug.apk`.
+Initial verification found only ktlint wrapping/indentation issues; those were corrected before
+the final successful gates. Existing SDK publication, compile-SDK/AGP compatibility and
+Conversation safe-call warnings remain unrelated.

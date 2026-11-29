@@ -30,7 +30,11 @@ internal fun reduceGatewayEvent(
         if (session == null) {
             state
         } else {
-            state.copy(conversations = state.conversations + (session to (state.conversations[session] ?: Conversation()).reduce(event)))
+            val conversation = (state.conversations[session] ?: Conversation(running = session in state.liveSessions)).reduce(event)
+            state.copy(
+                conversations = state.conversations + (session to conversation),
+                liveSessions = if (conversation.running) state.liveSessions + session else state.liveSessions - session,
+            )
         }
     return reduceAttention(updated, event, session)
 }
@@ -61,24 +65,8 @@ private fun reduceAttention(
         return state.copy(desktopNotices = state.desktopNotices + (key to notices))
     }
 
-    fun live(running: Boolean): AppState =
-        if (session == null) {
-            state
-        } else {
-            state.copy(
-                liveSessions = if (running) state.liveSessions + session else state.liveSessions - session,
-            )
-        }
     return when (event) {
-        is GatewayEvent.MessageStart -> live(true)
-        is GatewayEvent.SessionStatus ->
-            when (event.running) {
-                true -> live(true)
-                false -> live(false)
-                null -> state
-            }
-        is GatewayEvent.Done -> live(false)
-        is GatewayEvent.Failure -> live(false).copy(operationError = "error: ${event.message ?: "gateway error"}")
+        is GatewayEvent.Failure -> state.copy(operationError = "error: ${event.message ?: "gateway error"}")
         is GatewayEvent.ApprovalRequested -> {
             val decision =
                 state.conversations[session]?.approvals?.firstOrNull {

@@ -2,6 +2,7 @@ package dev.loosewire.hermeslight
 
 import dev.loosewire.hermeslight.net.GatewayEvent
 import dev.loosewire.hermeslight.net.SessionRuntime
+import dev.loosewire.hermeslight.ui.composerControls
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -38,6 +39,7 @@ class SessionActivityTest {
             val active = activeSessionIds(Json.parseToJsonElement("""{"sessions":[]}"""), runtime::storedId)
             val opened = stale.reconcileActivity(active, emptySet())
             assertFalse(opened.threadUi().running)
+            assertFalse(composerControls(opened.threadUi().running, queued = false).showStop)
             assertNull(opened.statusStripUi())
             val conversation = opened.conversations.getValue("stored")
             assertFalse(conversation.stream!!.streaming)
@@ -77,6 +79,7 @@ class SessionActivityTest {
                     .reconcileActivity(active, emptySet())
             assertEquals(setOf("stored"), resumed.liveSessions)
             assertTrue(resumed.threadUi().running)
+            assertTrue(composerControls(resumed.threadUi().running, queued = false).showStop)
             val prompt =
                 resumed.conversations
                     .getValue("stored")
@@ -96,6 +99,44 @@ class SessionActivityTest {
         val afterDone = done.reconcileActivity(setOf("a"), setOf("a"))
         assertFalse(afterDone.threadUi().running)
         assertTrue(afterDone.liveSessions.isEmpty())
+    }
+
+    @Test
+    fun `every terminal signal clears stop and the streaming caret in both state stores`() {
+        for (
+        event in
+        listOf(
+            GatewayEvent.Done("a"),
+            GatewayEvent.Failure("provider failed", "a"),
+            GatewayEvent.MessageComplete("final answer", null, false, "a"),
+            GatewayEvent.MessageDone("a"),
+            GatewayEvent.SessionInfo("idle", null, "a"),
+            GatewayEvent.SessionStatus("idle", false, "a"),
+        )
+        ) {
+            val running =
+                reduceGatewayEvent(AppState(selectedSession = "a"), GatewayEvent.MessageStart("turn", "a"))
+            val terminal = reduceGatewayEvent(running, event)
+            val conversation = terminal.conversations.getValue("a")
+            assertFalse(conversation.running, event.toString())
+            assertFalse(conversation.stream!!.streaming, event.toString())
+            assertTrue(terminal.liveSessions.isEmpty(), event.toString())
+            assertFalse(composerControls(terminal.threadUi().running, queued = false).showStop, event.toString())
+        }
+    }
+
+    @Test
+    fun `active list breaks local disagreement in either direction including paused completion`() {
+        val started = reduceGatewayEvent(AppState(selectedSession = "a"), GatewayEvent.MessageStart("turn", "a"))
+        val completed = reduceGatewayEvent(started, GatewayEvent.MessageComplete("segment", null, false, "a"))
+        val stillWorking = completed.reconcileActivity(setOf("a"), emptySet())
+        assertTrue(composerControls(stillWorking.threadUi().running, queued = false).showStop)
+
+        val paused = reduceGatewayEvent(started, GatewayEvent.MessageComplete("approval", null, true, "a"))
+        assertTrue(paused.threadUi().running)
+        val idle = paused.reconcileActivity(emptySet(), emptySet())
+        assertFalse(composerControls(idle.threadUi().running, queued = false).showStop)
+        assertTrue(idle.liveSessions.isEmpty())
     }
 
     @Test

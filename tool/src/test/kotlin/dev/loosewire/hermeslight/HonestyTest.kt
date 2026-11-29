@@ -27,12 +27,14 @@ class HonestyTest {
     }
 
     @Test
-    fun `message completion cannot pretend the turn is done`() {
+    fun `final message completion clears both run flags without claiming transcript delivery`() {
         val started = reduceGatewayEvent(AppState(), GatewayEvent.MessageStart("turn", "a"))
         val completed = reduceGatewayEvent(started, GatewayEvent.MessageComplete("answer", null, false, "a"))
+        assertFalse(completed.conversations.getValue("a").running)
+        assertTrue(completed.liveSessions.isEmpty())
+        assertTrue(completed.messages.isEmpty())
         val messageDone = reduceGatewayEvent(completed, GatewayEvent.MessageDone("a"))
-        assertTrue("a" in messageDone.liveSessions)
-        assertTrue(messageDone.messages.isEmpty())
+        assertTrue(messageDone.liveSessions.isEmpty())
         assertFalse("a" in reduceGatewayEvent(messageDone, GatewayEvent.Done("a")).liveSessions)
     }
 

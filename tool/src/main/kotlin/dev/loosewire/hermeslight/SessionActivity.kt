@@ -47,3 +47,30 @@ internal fun AppState.reconcileActivity(
                 }
             },
     )
+
+/** Only turn traffic resets the silence timer; connection chatter and notices do not. */
+internal fun GatewayEvent.isTurnActivity(): Boolean =
+    when (this) {
+        is GatewayEvent.MessageStart,
+        is GatewayEvent.MessageDelta,
+        is GatewayEvent.MessageInterim,
+        is GatewayEvent.MessageComplete,
+        is GatewayEvent.MessageDone,
+        is GatewayEvent.ReasoningDelta,
+        is GatewayEvent.ReasoningAvailable,
+        is GatewayEvent.Tool,
+        is GatewayEvent.Process,
+        is GatewayEvent.Done,
+        is GatewayEvent.Failure,
+        is GatewayEvent.ApprovalRequested,
+        is GatewayEvent.ApprovalPending,
+        is GatewayEvent.ApprovalReceived,
+        is GatewayEvent.ApprovalCancelled,
+        is GatewayEvent.ClarifyRequested,
+        is GatewayEvent.ClarifyExpired,
+        is GatewayEvent.Status,
+        -> true
+        is GatewayEvent.SessionStatus -> running != null
+        is GatewayEvent.SessionInfo -> status != null
+        else -> false
+    }
