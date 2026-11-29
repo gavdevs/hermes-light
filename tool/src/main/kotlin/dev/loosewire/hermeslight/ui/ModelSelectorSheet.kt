@@ -24,6 +24,7 @@ import com.thelightphone.sdk.ui.LightThemeTokens
 import dev.loosewire.hermeslight.ModelOption
 import dev.loosewire.hermeslight.ModelSelectorState
 import dev.loosewire.hermeslight.hw.WheelTurnSensitivity
+import dev.loosewire.hermeslight.isCurrentModel
 import dev.loosewire.hermeslight.ui.common.FocusRow
 import dev.loosewire.hermeslight.ui.common.HintLine
 import dev.loosewire.hermeslight.ui.common.WheelScroll
@@ -44,7 +45,7 @@ internal fun ModelSelectorSheet(
             if (confirmation != null) {
                 1 // Cancel is the safe initial choice; confirmation always requires an explicit action.
             } else {
-                (state.current?.let(state.options::indexOf) ?: 0).coerceAtLeast(0)
+                state.options.indexOfFirst(state::isCurrentModel).coerceAtLeast(0)
             },
         )
     }
@@ -110,7 +111,7 @@ internal fun ModelSelectorSheet(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (option == state.current) LightText("current", LightTextVariant.Superfine, lighten = true)
+                            if (state.isCurrentModel(option)) LightText("current", LightTextVariant.Superfine, lighten = true)
                         }
                     }
                     item {

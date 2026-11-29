@@ -18,7 +18,7 @@ data class ModelOption(
     val provider: String,
     val model: String,
 ) {
-    /** Compact label the composer shows and truncates, for example `openai/gpt-5`. */
+    /** Provider/model caption for the ambient header and model list. */
     val label: String
         get() = if (provider.isBlank()) model else "$provider/$model"
 }
@@ -321,6 +321,8 @@ internal fun ModelSelectorState.switchStarted(): ModelSelectorState =
 /** Case-insensitive identity of one provider/model pick. */
 internal fun ModelOption.sameModelAs(other: ModelOption): Boolean =
     provider.equals(other.provider, ignoreCase = true) && model.equals(other.model, ignoreCase = true)
+
+internal fun ModelSelectorState.isCurrentModel(option: ModelOption): Boolean = current?.sameModelAs(option) == true
 
 /** Only an accepted `session.mutate` moves the label; a local pick alone does not. */
 internal fun ModelSelectorState.switchApplied(option: ModelOption): ModelSelectorState =

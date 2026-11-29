@@ -1,22 +1,26 @@
 package dev.loosewire.hermeslight
 
 import androidx.compose.ui.unit.dp
+import com.thelightphone.sdk.ui.LightIcons
 import dev.loosewire.hermeslight.ui.COMPOSER_COLLAPSED_HEIGHT
 import dev.loosewire.hermeslight.ui.COMPOSER_ICON_GLYPH
 import dev.loosewire.hermeslight.ui.COMPOSER_ICON_TARGET
-import dev.loosewire.hermeslight.ui.COMPOSER_MODEL_LABEL
+import dev.loosewire.hermeslight.ui.COMPOSER_MODEL_ICON
+import dev.loosewire.hermeslight.ui.COMPOSER_MODEL_TARGET
 import dev.loosewire.hermeslight.ui.HomeWheelFocus
 import dev.loosewire.hermeslight.ui.TOP_BAR_BACK_TARGET
 import dev.loosewire.hermeslight.ui.TOP_BAR_HEIGHT
 import dev.loosewire.hermeslight.ui.ThreadUi
 import dev.loosewire.hermeslight.ui.ThreadWheelFocus
+import dev.loosewire.hermeslight.ui.ambientModelLabel
 import dev.loosewire.hermeslight.ui.canSendDraft
 import dev.loosewire.hermeslight.ui.composerControls
-import dev.loosewire.hermeslight.ui.composerLabel
 import java.io.ByteArrayInputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ComposerChromeTest {
@@ -84,11 +88,18 @@ class ComposerChromeTest {
     }
 
     @Test
-    fun `the compact model label prefers the current display name and never uses a glyph`() {
-        assertEquals("openai/gpt-5", ModelSelectorState(current = ModelOption("openai", "gpt-5")).composerLabel())
-        assertEquals("gpt-5", ModelSelectorState(current = ModelOption("", "gpt-5")).composerLabel())
-        assertEquals("models…", ModelSelectorState(loading = true).composerLabel())
-        assertEquals(COMPOSER_MODEL_LABEL, ModelSelectorState().composerLabel())
+    fun `ambient label uses the confirmed model and stays absent until one is known`() {
+        assertEquals("openai/gpt-5", ModelSelectorState(current = ModelOption("openai", "gpt-5")).ambientModelLabel())
+        assertEquals("gpt-5", ModelSelectorState(current = ModelOption("", "gpt-5")).ambientModelLabel())
+        assertNull(ModelSelectorState(loading = true).ambientModelLabel())
+        assertNull(ModelSelectorState().ambientModelLabel())
+    }
+
+    @Test
+    fun `model action is a small SDK list icon with a fixed 40 dp footprint instead of text`() {
+        assertSame(LightIcons.LIST, COMPOSER_MODEL_ICON)
+        assertEquals(40.dp, COMPOSER_MODEL_TARGET)
+        assertTrue(COMPOSER_ICON_GLYPH < COMPOSER_MODEL_TARGET)
     }
 
     private fun attachment(

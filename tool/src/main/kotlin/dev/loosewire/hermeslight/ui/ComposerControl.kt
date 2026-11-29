@@ -1,7 +1,7 @@
 package dev.loosewire.hermeslight.ui
 
 import androidx.compose.ui.unit.dp
-import dev.loosewire.hermeslight.ModelSelectorState
+import com.thelightphone.sdk.ui.LightIcons
 
 /** One tight row: the frame surrounds the composer; focus uses the shared row marker. */
 internal val COMPOSER_COLLAPSED_HEIGHT = 56.dp
@@ -17,6 +17,10 @@ internal const val COMPOSER_SEND_LABEL = "Send"
 internal const val COMPOSER_STOP_LABEL = "Stop"
 internal const val COMPOSER_MODEL_LABEL = "Model"
 internal const val COMPOSER_FIELD_LABEL = "Message"
+
+/** Fixed-width SDK list action: a long model id can never consume composer text space. */
+internal val COMPOSER_MODEL_ICON = LightIcons.LIST
+internal val COMPOSER_MODEL_TARGET = COMPOSER_ICON_TARGET
 
 /** Which controls exist for the current turn, and whether the send arrow carries the queue dot. */
 internal data class ComposerControls(
@@ -40,13 +44,3 @@ internal fun composerControls(
  * prompt. An empty draft, or an attachment that is still uploading/failed, cannot be sent.
  */
 internal fun ThreadUi.canSendDraft(): Boolean = (composer.isNotBlank() || attachments.isNotEmpty()) && attachments.all { it.ready }
-
-/** Compact composer caption; never falls back to an emoji or an empty control. */
-internal fun ModelSelectorState.composerLabel(): String {
-    val selected = current
-    val label =
-        selected
-            ?.let { it.label.ifBlank { it.model.ifBlank { it.provider } } }
-            ?.takeIf { it.isNotBlank() }
-    return label ?: if (loading) "models…" else COMPOSER_MODEL_LABEL
-}

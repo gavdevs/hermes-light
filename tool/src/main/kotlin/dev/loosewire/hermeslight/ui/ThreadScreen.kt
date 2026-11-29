@@ -166,6 +166,7 @@ internal fun ThreadScreen(
         ) {
             CompactTopBar(
                 title = state.botName.ifBlank { state.title.ifBlank { "Thread" } },
+                modelLabel = state.modelSelector.ambientModelLabel(),
                 onBack = actions.onBack,
                 status = state.status,
                 onStatusLongPress = actions.onDiagnostics,

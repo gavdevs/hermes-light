@@ -647,3 +647,50 @@ JUnit XML: **434 tests / 43 classes; zero failures, errors or skips**.
 Local/development lane, SDK revision and package/version unchanged from group 16.
 APK: `tool/build/outputs/apk/debug/tool-debug.apk`. No adb/emulator, hardware-wheel timing
 measurement, screenshot, install, publication or push; on-device acceptance remains pending.
+
+## 2026-11-28 — group 18: model list icon and ambient caption (0.3.4 / 114)
+
+Replaced composer model text with the SDK `LightIcons.LIST`/`LightIcon`, 20 dp inside a fixed
+40 dp square target immediately beside Attach. Touch and wheel activation retain the existing
+model-list action. There is no model-name text or text-dependent model width in the composer.
+The current model is marked by provider/model identity, case-insensitively; the same identity
+selects the initial row when reopening the picker.
+
+Home and Thread show the confirmed model in the existing 44 dp top bar. Title and model have
+separate bounded text slots, each one line with ellipsis, so a long session title cannot consume
+the model's allocation. Connection warnings and long-press Diagnostics remain intact.
+No model caption appears until a model is known. Pending/guarded local picks do not change it;
+gateway acknowledgement updates both the ambient caption and current-row marker.
+
+`ComposerChromeTest` covers the SDK list-icon token, fixed target/glyph footprint and known/unknown
+ambient labels. `ModelSelectorTest` now asserts ambient labels before/after acknowledgement,
+unchanged labels during confirmation, and identity-based current marking. These are host unit
+contracts, not a claim that an Android composable was rendered.
+
+Version source: `tool/lighttool.toml`, **dev.loosewire.hermeslight, versionCode 114 /
+versionName 0.3.4**. No dependency, permission, signing configuration or SDK edits.
+Local/development SDK revision/lane remains as recorded in group 16.
+
+Final verification after the last code edit:
+
+```sh
+export ANDROID_HOME="$HOME/.local/share/light-tern-toolchain/android-sdk"
+export JAVA_HOME="$HOME/.local/opt/temurin21"
+export PATH="$JAVA_HOME/bin:$PATH"
+scripts/check-square-corners.sh && ./gradlew -Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21" ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug --continue --console=plain
+```
+
+**Square-corner guard: ok. BUILD SUCCESSFUL in 13s.**
+JUnit XML: **435 tests / 43 classes; zero failures, errors or skips**.
+APK: `tool/build/outputs/apk/debug/tool-debug.apk`. Existing SDK publication and compile-SDK/AGP
+compatibility warnings remain.
+
+Throwaway host geometry script read the production target/height tokens. At 411 dp, after
+known row margins and fixed controls, the field receives **275 dp idle / 235 dp running**;
+text after field padding receives **263 / 223 dp**. Height remains 56 dp. This is a geometry
+budget only, not rendering/font/clipping proof; no throwaway repository file was created.
+
+No adb/emulator, installation, physical-wheel test, screenshot, live gateway action, publication
+or push. LP3 contrast, long-caption truncation and physical-wheel acceptance remain pending.
+Canonical Obsidian vault unavailable; intended durable update saved as
+`local://hermes-light-focus3-vault-update.md`. No canonical note or hub was changed.

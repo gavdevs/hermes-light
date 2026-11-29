@@ -160,6 +160,7 @@ internal fun HomeScreen(
         ) {
             CompactTopBar(
                 title = thread.title.ifBlank { thread.botName.ifBlank { "Hermes" } },
+                modelLabel = thread.modelSelector.ambientModelLabel(),
                 onBack = actions.onOpenMenu,
                 backLabel = "Menu",
                 leadingFocused = !voiceActive && wheelFocus == HomeWheelFocus.Menu,

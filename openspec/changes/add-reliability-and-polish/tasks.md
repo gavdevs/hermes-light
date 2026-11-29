@@ -178,9 +178,9 @@ state.
 
 ## 18. Model chip becomes an icon (owner: free the composer space for text)
 
-- [ ] 18.1 Replace the model text in the composer with a small list icon in the left group (next to `+`); tapping it opens the model list as it does today, with the current model marked.
-- [ ] 18.2 The chosen model still shows somewhere ambient — the thread status line or the top bar — one truncated line, never inside the composer.
-- [ ] 18.3 Tests: icon presence, selection updates the ambient label, composer width recovers.
+- [x] 18.1 Replace the model text in the composer with a small list icon in the left group (next to `+`); tapping it opens the model list as it does today, with the current model marked.
+- [x] 18.2 The chosen model still shows somewhere ambient — the thread status line or the top bar — one truncated line, never inside the composer.
+- [x] 18.3 Tests: icon presence, selection updates the ambient label, composer width recovers.
 
 ## 19. Stop appears only while something is running (owner)
 

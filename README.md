@@ -96,7 +96,9 @@ Tool rows show names (call ids only as a fallback) and outcomes; tool/reasoning 
 timestamps are available on demand. Secondary text uses the next SDK tone (`content`).
 The composer uses drawn monochrome controls: Send always sends (queues during a running turn),
 and a separate square stops the running turn. The SDK editor saves the draft without sending.
-The model label opens a wheel list; a selection changes only this session after gateway acknowledgement.
+The SDK list icon beside Attach opens the model picker, with the current model marked.
+The confirmed model shows in a separately truncated top-bar caption, never in the composer;
+a selection changes only this session after gateway acknowledgement.
 Expensive-model confirmation requires a separate explicit action. The compact field is 56 dp;
 the one-row thread/Home header is 44 dp. Tool blocks retain a single outer border and caption.
 Composer chrome remains wheel-reachable through Send, Model and Attach, including tool-only threads.

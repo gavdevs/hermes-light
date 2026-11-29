@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
@@ -29,10 +28,10 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.thelightphone.sdk.ui.LightIcon
 import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightThemeTokens
-import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 import dev.loosewire.hermeslight.ui.common.FocusZone
 import dev.loosewire.hermeslight.ui.common.HintLine
@@ -122,10 +121,8 @@ fun MessageComposer(
                 onClick = onAttach,
             )
             ComposerModelTarget(
-                label = state.modelSelector.composerLabel(),
                 focused = modelFocused,
                 onClick = onOpenModels,
-                modifier = Modifier.widthIn(max = 8f.gridUnitsAsDp()),
             )
             ComposerField(
                 state = state,
@@ -191,33 +188,28 @@ private fun ComposerGlyphTarget(
 
 @Composable
 private fun ComposerModelTarget(
-    label: String,
     focused: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val focusColor = LightThemeTokens.colors.content
     Box(
         modifier =
-            modifier
-                .height(COMPOSER_ICON_TARGET)
+            Modifier
+                .size(COMPOSER_MODEL_TARGET)
                 .drawBehind { if (focused) focusUnderline(focusColor) }
                 .lightClickable(
                     role = Role.Button,
                     onClickLabel = "Choose model",
                     onClick = onClick,
                 ).semantics {
-                    contentDescription = "Model: $label"
+                    contentDescription = COMPOSER_MODEL_LABEL
                 },
-        contentAlignment = Alignment.CenterStart,
+        contentAlignment = Alignment.Center,
     ) {
-        LightText(
-            text = label,
-            variant = LightTextVariant.Superfine,
-            lighten = true,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 4.dp),
+        LightIcon(
+            icon = COMPOSER_MODEL_ICON,
+            modifier = Modifier.size(COMPOSER_ICON_GLYPH),
+            contentDescription = null,
         )
     }
 }

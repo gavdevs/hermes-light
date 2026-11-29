@@ -31,6 +31,7 @@ import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.lightClickable
 import com.thelightphone.sdk.ui.lightTapAndLongPress
+import dev.loosewire.hermeslight.ModelSelectorState
 
 /** One compact chrome row: 32 dp leading target, Superfine caption title, no second line. */
 internal val TOP_BAR_HEIGHT = 44.dp
@@ -40,6 +41,9 @@ private val TOP_BAR_GLYPH_SIZE = 20.dp
 private val TOP_BAR_TITLE_INSET = 52.dp
 private val TOP_BAR_STATUS_INSET = 100.dp
 private val TOP_BAR_STATUS_MAX_WIDTH = 96.dp
+
+/** Ambient text comes only from the confirmed current model, never a pending local pick. */
+internal fun ModelSelectorState.ambientModelLabel(): String? = current?.label?.takeIf { it.isNotBlank() }
 
 /**
  * The shared one-row chrome for Home, Thread and the model sheet. [backLabel] replaces the back
@@ -54,6 +58,7 @@ internal fun CompactTopBar(
     leadingFocused: Boolean = false,
     status: StatusLineModel? = null,
     onStatusLongPress: (() -> Unit)? = null,
+    modelLabel: String? = null,
 ) {
     val focusColor = LightThemeTokens.colors.content
     val statusLabelVisible = status != null && status.tone.showsTopBarLabel() && status.text.isNotBlank()
@@ -71,18 +76,34 @@ internal fun CompactTopBar(
                 .height(TOP_BAR_HEIGHT)
                 .padding(horizontal = 4.dp),
     ) {
-        LightText(
-            text = title,
-            variant = LightTextVariant.Superfine,
-            align = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Row(
             modifier =
                 Modifier
                     .align(Alignment.Center)
                     .fillMaxWidth()
                     .padding(start = TOP_BAR_TITLE_INSET, end = titleEndInset),
-        )
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LightText(
+                text = title,
+                variant = LightTextVariant.Superfine,
+                align = if (modelLabel == null) TextAlign.Center else TextAlign.Start,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (modelLabel != null) {
+                LightText(
+                    text = modelLabel,
+                    variant = LightTextVariant.Superfine,
+                    lighten = true,
+                    align = TextAlign.End,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(start = 8.dp),
+                )
+            }
+        }
         Box(
             modifier =
                 Modifier

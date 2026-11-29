@@ -1,5 +1,6 @@
 package dev.loosewire.hermeslight
 
+import dev.loosewire.hermeslight.ui.ambientModelLabel
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -180,6 +181,7 @@ class ModelSelectorTest {
 
         assertTrue(waiting.saving)
         assertEquals(old, waiting.current)
+        assertEquals("openai/gpt-5", waiting.ambientModelLabel())
 
         val reply =
             ModelConfig.parseSwitch(
@@ -193,6 +195,9 @@ class ModelSelectorTest {
         assertEquals(target, applied.current)
         assertFalse(applied.saving)
         assertNull(applied.error)
+        assertEquals("openai/gpt-6", applied.ambientModelLabel())
+        assertTrue(applied.isCurrentModel(ModelOption("OpenAI", "GPT-6")))
+        assertFalse(applied.isCurrentModel(old))
     }
 
     @Test
@@ -220,6 +225,7 @@ class ModelSelectorTest {
         assertEquals(old, state.current)
         assertEquals("expensive IS EXPENSIVE", state.confirmation)
         assertFalse(state.saving)
+        assertEquals("openai/gpt-5", state.ambientModelLabel())
     }
 
     @Test
