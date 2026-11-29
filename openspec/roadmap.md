@@ -51,6 +51,12 @@ Group 14 follows in **0.3.3 / code 113**: recovered/live decisions lead with the
 and first option selected, even when later prose is newer. Undelivered tool decisions remain
 disabled but gain attention and a Home `1 decision` strip. Device visual acceptance is still pending.
 
+Group 15 keeps **0.3.3 / code 113** and restores the two-zone wheel route: newest message down to
+composer, composer up to newest message, with older loading only at the oldest boundary.
+The composer shares the row focus mark; opening the SDK keyboard retains wheel state. The synthetic
+Message controls reader row is superseded by direct composer access. Group 14 decision attention
+remains unchanged. No adb/emulator is allowed; physical-wheel and visual acceptance remain pending.
+
 ## Standing constraints
 
 - Six screens maximum: Home (conditional strip + thread), Menu (status + destinations + recents),

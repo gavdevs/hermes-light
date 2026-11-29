@@ -3,7 +3,7 @@ package dev.loosewire.hermeslight.ui
 import androidx.compose.ui.unit.dp
 import dev.loosewire.hermeslight.ModelSelectorState
 
-/** One tight row: the border is the whole composer, controls never add their own frame. */
+/** One tight row: the frame surrounds the composer; focus uses the shared row marker. */
 internal val COMPOSER_COLLAPSED_HEIGHT = 56.dp
 
 /** Wheel and touch targets inside the composer. */
@@ -17,9 +17,6 @@ internal const val COMPOSER_SEND_LABEL = "Send"
 internal const val COMPOSER_STOP_LABEL = "Stop"
 internal const val COMPOSER_MODEL_LABEL = "Model"
 internal const val COMPOSER_FIELD_LABEL = "Message"
-
-/** Explicit reader action: turns at the transcript ends never jump into composer chrome. */
-internal const val COMPOSER_CONTROLS_ACTION = "composer-controls"
 
 /** Which controls exist for the current turn, and whether the send arrow carries the queue dot. */
 internal data class ComposerControls(

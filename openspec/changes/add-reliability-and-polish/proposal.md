@@ -22,7 +22,7 @@ Owner used alpha8 on the phone for real. Ten findings, two of them data loss:
 - Voice: no cap; every release commits whatever was transcribed; failures keep the partial text.
 - Thread: pagination that terminates, older messages on demand, reconcile after reconnect.
 - Bots: the real roster (profiles), switchable, named properly — no inherited fixed name.
-- Wheel: hard stops at both ends of a list; no focus jump.
+- Wheel: bounded list ends; group 15 makes thread/composer exits explicit without wrap or reload.
 - Composer: full-width bordered field, compact send, and a plus action for images/files.
 - Tool rows: bordered, labelled blocks.
 - Approvals: rendered on device as blocking rows.

@@ -538,3 +538,60 @@ No adb/emulator, installation, live response, publication or push. Actual LP3 vi
 remains pending: a block fitting the viewport starts at its caption; an oversized block necessarily
 requires wheel paging. Unit state targets are not a claim that every label fits simultaneously.
 Canonical Obsidian vault unavailable (`Home.md` not found); no vault note changed.
+
+## 2026-11-28 — group 15: explicit thread/composer focus zones (0.3.3 / code 113)
+
+Owner's phone report is the baseline; no device reproduction was run.
+
+- Home and Thread now spend a down-turn at the reader's newest boundary entering Composer.
+  Long-message paging remains inside the reader until that boundary. Composer stays pinned
+  outside the transcript and requests bring-into-view when focused; no history load or restore
+  runs on this transition.
+- Composer up explicitly selects the newest real reader row and scrolls it into view, rather
+  than resuming an earlier selection. Further up-turns use normal reader paging/navigation.
+  The oldest boundary still loads only while `hasOlder`; it never wraps.
+- Removed the synthetic Message controls row and its action/optional reader mapping. The last
+  reader row is now real content, including a decision option when that ends the transcript.
+  Send, Model, Stop, Attach and attachment removal remain reachable through composer chrome.
+- The composer field uses the exact shared `wheelFocusMark` used by `FocusRow`, not its old
+  underline. Tapping it sets Composer focus before opening the SDK editor.
+- Home/Thread wheel state is remembered above the editor branch, scoped to session and profile.
+  Keyboard entry, SAVE and reopening with a nonblank draft retain Composer. Removed the obsolete
+  editor-close revision/reset that previously forced Send on remount. Voice completion while the
+  reader is mounted still focuses Send; decisions still take priority on arrival.
+- Group 14 decision scroll ownership, caption anchor, first-option selection and arrival focus
+  are unchanged. Existing decision regressions pass with the synthetic reader row removed.
+- Unit regressions cover both zone round trips, bounded oldest-row navigation and older-load
+  flags, real-last-message selection without activation/transcript replacement, chrome access,
+  and composition removal/re-entry across keyboard/draft changes, including nonblank reopen.
+  Session/profile changes reset retained focus. Tests do not render Android UI or measure pixels.
+- Identity unchanged: **dev.loosewire.hermeslight, 0.3.3 / code 113**.
+
+Local/development lane: owner SDK `../light-sdk`, `main`,
+`e7efa62bd29d001a29a261c4b5f188ebfb12eca3`, origin `gavdevs/light-sdk`; existing SDK edits untouched.
+No dependency, permission, signing configuration or distribution-compatibility change.
+
+Final verification after the last code edit:
+
+```sh
+export ANDROID_HOME="$HOME/.local/share/light-tern-toolchain/android-sdk"
+export JAVA_HOME="$HOME/.local/opt/temurin21"
+export PATH="$JAVA_HOME/bin:$PATH"
+scripts/check-square-corners.sh && ./gradlew -Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21" ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug --continue --console=plain
+```
+
+**Square-corner guard: ok. BUILD SUCCESSFUL in 13s.** All requested gates passed after removing
+the keyboard-close focus reset and extending the nonblank-draft reopen regression.
+JUnit XML: **423 tests across 41 classes; zero failures, errors or skips**.
+Focus regressions: ConversationWheelFocusTest 2, HomeWheelFocusTest 14, ComposerChromeTest 6.
+Decision regressions: ToolClarificationTest 10, ConversationRowsTest 15; all passed.
+Artifact: `tool/build/outputs/apk/debug/tool-debug.apk`.
+The initial gate run found only ktlint wrapping/signature issues; corrected before the final run.
+Existing SDK publication and compile-SDK/AGP compatibility warnings remain.
+
+Throwaway host geometry check read the production constants: 56 dp composer plus 44 dp header
+leave 372 dp of the 411×472 dp panel before notices and spacing. Passed; this is not rendering proof.
+No adb/emulator, installation, physical-wheel test, screenshot, live gateway action, publication
+or push. Actual LP3 focus-mark visibility and bring-into-view acceptance remain pending.
+Canonical Obsidian vault unavailable (`Home.md` not found); intended update saved temporarily as
+`local://hermes-light-focus-vault-update.md`, with no vault note changed.

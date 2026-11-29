@@ -1,27 +1,19 @@
 package dev.loosewire.hermeslight
 
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.unit.dp
 import dev.loosewire.hermeslight.ui.COMPOSER_COLLAPSED_HEIGHT
-import dev.loosewire.hermeslight.ui.COMPOSER_CONTROLS_ACTION
 import dev.loosewire.hermeslight.ui.COMPOSER_ICON_GLYPH
 import dev.loosewire.hermeslight.ui.COMPOSER_ICON_TARGET
 import dev.loosewire.hermeslight.ui.COMPOSER_MODEL_LABEL
 import dev.loosewire.hermeslight.ui.HomeWheelFocus
 import dev.loosewire.hermeslight.ui.TOP_BAR_BACK_TARGET
 import dev.loosewire.hermeslight.ui.TOP_BAR_HEIGHT
-import dev.loosewire.hermeslight.ui.ThreadMessageKind
-import dev.loosewire.hermeslight.ui.ThreadMessageUi
 import dev.loosewire.hermeslight.ui.ThreadUi
 import dev.loosewire.hermeslight.ui.ThreadWheelFocus
 import dev.loosewire.hermeslight.ui.canSendDraft
-import dev.loosewire.hermeslight.ui.common.ThreadReader
 import dev.loosewire.hermeslight.ui.composerControls
 import dev.loosewire.hermeslight.ui.composerLabel
-import dev.loosewire.hermeslight.ui.readerRows
-import kotlinx.coroutines.CoroutineScope
 import java.io.ByteArrayInputStream
-import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -39,38 +31,19 @@ class ComposerChromeTest {
     }
 
     @Test
-    fun `default reader can enter model and stop controls without submitting or opening a message`() {
+    fun `composer makes model and stop reachable even with tool-only history`() {
         for (running in listOf(false, true)) {
-            val reader = ThreadReader(LazyListState(), CoroutineScope(EmptyCoroutineContext), mutableMapOf())
-            reader.messages =
-                listOf(ThreadMessageUi("tool-only-history", ThreadMessageKind.Tool, body = "output"))
-                    .readerRows(includeComposerControls = true)
-            var threadFocus = ThreadWheelFocus.Thread
-            var homeFocus = HomeWheelFocus.Thread
-            var openedMessages = 0
-            reader.onActivate = { openedMessages++ }
-            reader.onAction = { action ->
-                assertEquals(COMPOSER_CONTROLS_ACTION, action)
-                threadFocus = ThreadWheelFocus.Model
-                homeFocus = HomeWheelFocus.Model
-            }
-            reader.ensureFocus()
-            assertEquals("Message controls", reader.focusedMessage()?.body)
-            assertTrue(reader.activate())
-            assertEquals(ThreadWheelFocus.Model, threadFocus)
-            assertEquals(HomeWheelFocus.Model, homeFocus)
-            assertEquals(
-                if (running) ThreadWheelFocus.Stop else ThreadWheelFocus.Send,
-                threadFocus.next(hasMessages = true, running = running),
-            )
-            assertEquals(
-                if (running) HomeWheelFocus.Stop else HomeWheelFocus.Send,
-                homeFocus.next(hasMessages = true, hasStatus = false, running = running),
-            )
-            assertEquals(0, openedMessages)
-            assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Thread.next(hasMessages = true, running = running))
+            val threadSend = ThreadWheelFocus.Composer.next(hasMessages = true, running = running)
+            val homeSend = HomeWheelFocus.Composer.next(hasMessages = true, hasStatus = false, running = running)
+            assertEquals(ThreadWheelFocus.Send, threadSend)
+            assertEquals(HomeWheelFocus.Send, homeSend)
+            val threadChrome = threadSend.previous(hasMessages = true, running = running)
+            val homeChrome = homeSend.previous(hasMessages = true, running = running)
+            assertEquals(if (running) ThreadWheelFocus.Stop else ThreadWheelFocus.Model, threadChrome)
+            assertEquals(if (running) HomeWheelFocus.Stop else HomeWheelFocus.Model, homeChrome)
+            assertEquals(ThreadWheelFocus.Send, threadChrome.next(hasMessages = true, running = running))
+            assertEquals(HomeWheelFocus.Send, homeChrome.next(hasMessages = true, hasStatus = false, running = running))
         }
-        assertTrue(emptyList<ThreadMessageUi>().readerRows(includeComposerControls = true).isEmpty())
     }
 
     @Test

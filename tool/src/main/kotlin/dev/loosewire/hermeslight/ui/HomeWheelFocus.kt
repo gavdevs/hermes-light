@@ -1,14 +1,35 @@
 package dev.loosewire.hermeslight.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import dev.loosewire.hermeslight.blockingDecisionFocusId
+
+/** Owned above the editor branch so opening the keyboard cannot discard wheel focus. */
+internal class ConversationWheelFocus(
+    state: ThreadUi,
+) {
+    val home = mutableStateOf(if (state.messages.isEmpty()) HomeWheelFocus.Composer else HomeWheelFocus.Thread)
+    val thread =
+        mutableStateOf(
+            when {
+                state.messages.blockingDecisionFocusId() != null -> ThreadWheelFocus.Thread
+                state.focusComposer || state.messages.isEmpty() -> ThreadWheelFocus.Composer
+                else -> ThreadWheelFocus.Thread
+            },
+        )
+}
+
+@Composable
+internal fun rememberConversationWheelFocus(
+    state: ThreadUi,
+    profileVersion: Int,
+): ConversationWheelFocus = remember(state.sessionId, profileVersion) { ConversationWheelFocus(state) }
+
 /**
- * Home focus: transcript; plus → attachments → model → stop (while running) → Send → Menu →
- * attention strip.
- *
- * The transcript is a hard stop at both ends: a wheel turn never crosses out of it. When the
- * turn reaches an end, older/newer paging happens only while the server reports more. The
- * composer, model, stop, Send and Menu stay reachable through their explicit controls; the
- * remaining states are entered when Home starts there (an empty transcript or a restored draft)
- * or from that explicit traversal.
+ * Transcript and composer are adjacent zones: the oldest row stops; the newest exits to the
+ * composer. Up from the composer re-enters the newest row. Other chrome stays wheel-reachable
+ * through Send, Model and Attach.
  */
 internal enum class HomeWheelFocus {
     Thread,
@@ -33,7 +54,12 @@ internal enum class HomeWheelFocus {
             Attachments -> Attach
             Model -> if (hasAttachments) Attachments else Attach
             Stop -> Model
-            Composer -> if (hasAttachments) Attachments else Attach
+            Composer ->
+                when {
+                    hasMessages -> Thread
+                    hasAttachments -> Attachments
+                    else -> Attach
+                }
             Send -> if (running) Stop else Model
             Menu -> Send
             Status -> Menu
@@ -46,7 +72,7 @@ internal enum class HomeWheelFocus {
         running: Boolean = false,
     ): HomeWheelFocus =
         when (this) {
-            Thread -> Thread
+            Thread -> Composer
             Attach -> if (hasAttachments) Attachments else Model
             Attachments -> Model
             Model -> if (running) Stop else Send
@@ -63,13 +89,7 @@ internal enum class HomeWheelFocus {
         }
 }
 
-/**
- * Thread chrome focus order: plus, attachment removal, model, stop (while running), composer,
- * Send.
- *
- * The transcript never crosses into chrome on a turn. An empty transcript is not focusable at
- * all. From the composer, up reaches the chrome row; the plus stops at an empty thread's top.
- */
+/** Thread uses the same two-zone boundary as Home; an empty transcript is never entered. */
 internal enum class ThreadWheelFocus {
     Thread,
     Attach,
@@ -91,7 +111,12 @@ internal enum class ThreadWheelFocus {
             Attachments -> Attach
             Model -> if (hasAttachments) Attachments else Attach
             Stop -> Model
-            Composer -> if (hasAttachments) Attachments else Attach
+            Composer ->
+                when {
+                    hasMessages -> Thread
+                    hasAttachments -> Attachments
+                    else -> Attach
+                }
             Send -> if (running) Stop else Model
         }
 
@@ -101,7 +126,7 @@ internal enum class ThreadWheelFocus {
         running: Boolean = false,
     ): ThreadWheelFocus =
         when (this) {
-            Thread -> Thread
+            Thread -> Composer
             Attach -> if (hasAttachments) Attachments else Model
             Attachments -> Model
             Model -> if (running) Stop else Send

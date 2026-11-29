@@ -172,8 +172,8 @@ data class ThreadMessageUi(
 )
 
 /** Expand choices only at the reading surface, keeping request identity in application state. */
-internal fun List<ThreadMessageUi>.readerRows(includeComposerControls: Boolean = false): List<ThreadMessageUi> {
-    if (isEmpty() || (!includeComposerControls && none { it.actions.isNotEmpty() })) return this
+internal fun List<ThreadMessageUi>.readerRows(): List<ThreadMessageUi> {
+    if (none { it.actions.isNotEmpty() }) return this
     return buildList {
         for (message in this@readerRows) {
             add(if (message.actions.isEmpty()) message else message.copy(actions = emptyList()))
@@ -188,16 +188,6 @@ internal fun List<ThreadMessageUi>.readerRows(includeComposerControls: Boolean =
                     ),
                 )
             }
-        }
-        if (includeComposerControls) {
-            add(
-                ThreadMessageUi(
-                    id = COMPOSER_CONTROLS_ACTION,
-                    kind = ThreadMessageKind.System,
-                    body = "Message controls",
-                    action = COMPOSER_CONTROLS_ACTION,
-                ),
-            )
         }
     }
 }
@@ -262,8 +252,6 @@ data class ThreadUi(
     val voicePartial: String = "",
     /** A newly created thread starts on Message, even when a recovered prompt is already visible. */
     val focusComposer: Boolean = false,
-    /** Bumped by the application when the text editor closes; screens focus Send. */
-    val composerFocusRevision: Int = 0,
 )
 
 data class ThreadActions(

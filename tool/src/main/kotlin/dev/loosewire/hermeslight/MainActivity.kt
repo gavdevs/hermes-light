@@ -38,6 +38,7 @@ import dev.loosewire.hermeslight.ui.DiagnosticsScreen
 import dev.loosewire.hermeslight.ui.HomeActions
 import dev.loosewire.hermeslight.ui.HomeScreen
 import dev.loosewire.hermeslight.ui.HomeUi
+import dev.loosewire.hermeslight.ui.HomeWheelFocus
 import dev.loosewire.hermeslight.ui.ListPosition
 import dev.loosewire.hermeslight.ui.MenuActions
 import dev.loosewire.hermeslight.ui.MenuScreen
@@ -53,7 +54,9 @@ import dev.loosewire.hermeslight.ui.SetupUi
 import dev.loosewire.hermeslight.ui.ThreadActions
 import dev.loosewire.hermeslight.ui.ThreadPosition
 import dev.loosewire.hermeslight.ui.ThreadScreen
+import dev.loosewire.hermeslight.ui.ThreadWheelFocus
 import dev.loosewire.hermeslight.ui.common.LocalScreenWheel
+import dev.loosewire.hermeslight.ui.rememberConversationWheelFocus
 import dev.loosewire.hermeslight.voice.hasRecordAudioPermission
 import dev.loosewire.hermeslight.voice.rememberRecordAudioPermissionLauncher
 import kotlinx.coroutines.CancellationException
@@ -197,7 +200,6 @@ private fun SimpleLightScreen<Unit>.Surface(
     val back: () -> Unit = { if (route != Route.Home) goBack() }
     val setup: () -> Unit = { if (route != Route.Setup) open(controller, route, Route.Setup, voice) }
     var composing by remember(state.selectedSession, state.profileVersion) { mutableStateOf(false) }
-    var composerFocusRevision by remember(state.selectedSession, state.profileVersion) { mutableIntStateOf(0) }
     var attaching by remember(state.selectedSession, state.profileVersion) { mutableStateOf(false) }
     var choosingModel by remember(state.selectedSession, state.profileVersion) { mutableStateOf(false) }
     var pickerOwner by remember { mutableStateOf<Triple<String, Boolean, Int>?>(null) }
@@ -228,8 +230,8 @@ private fun SimpleLightScreen<Unit>.Surface(
         remember(state) { state.threadUi() }.copy(
             voiceLevel = voiceLevel,
             voicePartial = voicePartial,
-            composerFocusRevision = composerFocusRevision,
         )
+    val conversationFocus = rememberConversationWheelFocus(thread, state.profileVersion)
     LaunchedEffect(state.sessionsRequired) {
         if (state.sessionsRequired) {
             controller.sessionsShown()
@@ -298,6 +300,11 @@ private fun SimpleLightScreen<Unit>.Surface(
             },
             onAction = { action ->
                 if (action == "compose") {
+                    if (route == Route.Home) {
+                        conversationFocus.home.value = HomeWheelFocus.Composer
+                    } else {
+                        conversationFocus.thread.value = ThreadWheelFocus.Composer
+                    }
                     composing = true
                 } else if (action == "attach") {
                     attaching = true
@@ -374,7 +381,6 @@ private fun SimpleLightScreen<Unit>.Surface(
                     )
                 composing ->
                     ComposerEditor(thread, threadActions) {
-                        composerFocusRevision++
                         composing = false
                     }
                 route == Route.Setup || !state.configured -> SetupForm(state, controller, back)
@@ -398,6 +404,7 @@ private fun SimpleLightScreen<Unit>.Surface(
                             onLongBack = setup,
                             threadActions = threadActions,
                         ),
+                        wheelState = conversationFocus,
                     )
                 route == Route.Menu ->
                     MenuScreen(
@@ -489,7 +496,7 @@ private fun SimpleLightScreen<Unit>.Surface(
                         ),
                     )
                 }
-                route == Route.Thread -> ThreadScreen(thread, threadActions)
+                route == Route.Thread -> ThreadScreen(thread, threadActions, conversationFocus)
                 route == Route.Bots ->
                     BotsScreen(
                         BotsUi(

@@ -10,7 +10,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -34,6 +38,7 @@ import com.thelightphone.sdk.ui.lightClickable
 import dev.loosewire.hermeslight.ui.common.FRAMED_BLOCK_BORDER_WIDTH
 import dev.loosewire.hermeslight.ui.common.FRAMED_BLOCK_SHAPE
 import dev.loosewire.hermeslight.ui.common.HintLine
+import dev.loosewire.hermeslight.ui.common.wheelFocusMark
 
 /** Which drawn mark a control uses; no control depends on an emoji-font glyph. */
 private enum class ComposerGlyph {
@@ -66,7 +71,11 @@ fun MessageComposer(
     val colors = LightThemeTokens.colors
     val controls = composerControls(state.running, state.queued)
     val canSend = state.canSendDraft()
-    Column(modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+    val bringIntoView = remember { BringIntoViewRequester() }
+    LaunchedEffect(fieldFocused) {
+        if (fieldFocused) bringIntoView.bringIntoView()
+    }
+    Column(modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView).padding(horizontal = 6.dp)) {
         state.attachmentFeedback?.let { HintLine(it) }
         if (state.attachments.isNotEmpty()) {
             val photos = state.attachments.count { it.photo }
@@ -223,12 +232,11 @@ private fun ComposerField(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val focusColor = LightThemeTokens.colors.content
     Box(
         modifier =
             modifier
                 .height(COMPOSER_ICON_TARGET)
-                .drawBehind { if (focused) focusUnderline(focusColor) }
+                .wheelFocusMark(focused)
                 .lightClickable(
                     role = Role.Button,
                     onClickLabel = "Edit message",

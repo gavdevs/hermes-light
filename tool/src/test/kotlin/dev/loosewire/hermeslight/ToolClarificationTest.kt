@@ -141,7 +141,7 @@ class ToolClarificationTest {
                 val prose = message.copy(rowId = 43, role = "assistant", text = "Which should I pick up?", toolClarifications = emptyList())
                 val opened = state(message).copy(messages = listOf(message, prose), positionRow = 43, positionOffset = 80)
                 val thread = opened.threadUi()
-                val rows = thread.messages.readerRows(includeComposerControls = true)
+                val rows = thread.messages.readerRows()
                 val option = thread.messages.blockingDecisionFocusId()!!
                 for (saved in listOf(null, ThreadPosition("43", 80))) {
                     val target = threadRestoreTarget(rows, saved, option)!!

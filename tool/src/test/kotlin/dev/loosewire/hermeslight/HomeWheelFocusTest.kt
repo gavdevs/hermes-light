@@ -12,21 +12,20 @@ import kotlin.test.assertTrue
 
 class HomeWheelFocusTest {
     @Test
-    fun `populated Home transcript is a hard stop at both ends`() {
-        assertEquals(HomeWheelFocus.Thread, HomeWheelFocus.Thread.previous(hasMessages = true))
-        assertEquals(
-            HomeWheelFocus.Thread,
-            HomeWheelFocus.Thread.next(hasMessages = true, hasStatus = false),
-        )
-        assertEquals(
-            HomeWheelFocus.Thread,
-            HomeWheelFocus.Thread.next(hasMessages = true, hasStatus = true),
-        )
+    fun `Home composer thread composer round trip never wraps to the top`() {
+        for (hasStatus in listOf(false, true)) {
+            val thread = HomeWheelFocus.Composer.previous(hasMessages = true)
+            assertEquals(HomeWheelFocus.Thread, thread)
+            assertEquals(HomeWheelFocus.Thread, thread.previous(hasMessages = true))
+            val composer = thread.next(hasMessages = true, hasStatus = hasStatus)
+            assertEquals(HomeWheelFocus.Composer, composer)
+            assertEquals(HomeWheelFocus.Send, composer.next(hasMessages = true, hasStatus = hasStatus))
+        }
     }
 
     @Test
     fun `Home keeps its other states for explicit entry`() {
-        assertEquals(HomeWheelFocus.Attach, HomeWheelFocus.Composer.previous(hasMessages = true))
+        assertEquals(HomeWheelFocus.Thread, HomeWheelFocus.Composer.previous(hasMessages = true))
         assertEquals(HomeWheelFocus.Model, HomeWheelFocus.Send.previous(hasMessages = true))
         assertEquals(HomeWheelFocus.Stop, HomeWheelFocus.Send.previous(hasMessages = true, running = true))
         assertEquals(
@@ -41,7 +40,7 @@ class HomeWheelFocusTest {
     }
 
     @Test
-    fun `chrome row reaches the model picker and a conditional stop without leaving the thread ends`() {
+    fun `chrome row reaches the model picker and a conditional stop`() {
         assertEquals(HomeWheelFocus.Model, HomeWheelFocus.Attach.next(hasMessages = true, hasStatus = false))
         assertEquals(HomeWheelFocus.Send, HomeWheelFocus.Model.next(hasMessages = true, hasStatus = false))
         assertEquals(HomeWheelFocus.Stop, HomeWheelFocus.Model.next(hasMessages = true, hasStatus = false, running = true))
@@ -55,7 +54,7 @@ class HomeWheelFocusTest {
         assertEquals(ThreadWheelFocus.Stop, ThreadWheelFocus.Send.previous(hasMessages = true, running = true))
         val afterStop = ThreadWheelFocus.Stop.next(hasMessages = true, running = true)
         assertEquals(ThreadWheelFocus.Thread, afterStop.next(hasMessages = true, running = true))
-        assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Thread.next(hasMessages = true, running = true))
+        assertEquals(ThreadWheelFocus.Composer, ThreadWheelFocus.Thread.next(hasMessages = true, running = true))
     }
 
     @Test
@@ -98,11 +97,13 @@ class HomeWheelFocusTest {
     }
 
     @Test
-    fun `Thread screen transcript is a hard stop at both ends`() {
-        assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Thread.previous(hasMessages = true))
-        assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Thread.next(hasMessages = true))
-        assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Thread.previous(hasMessages = false))
-        assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Thread.next(hasMessages = false))
+    fun `Thread composer thread composer round trip stops at the oldest row`() {
+        val thread = ThreadWheelFocus.Composer.previous(hasMessages = true)
+        assertEquals(ThreadWheelFocus.Thread, thread)
+        assertEquals(ThreadWheelFocus.Thread, thread.previous(hasMessages = true))
+        val composer = thread.next(hasMessages = true)
+        assertEquals(ThreadWheelFocus.Composer, composer)
+        assertEquals(ThreadWheelFocus.Send, composer.next(hasMessages = true))
     }
 
     @Test
@@ -114,19 +115,19 @@ class HomeWheelFocusTest {
             ThreadWheelFocus.Composer,
             ThreadWheelFocus.Send.next(hasMessages = false),
         )
-        assertEquals(ThreadWheelFocus.Attach, ThreadWheelFocus.Composer.previous(hasMessages = true))
+        assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Composer.previous(hasMessages = true))
         assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Send.next(hasMessages = true))
     }
 
     @Test
-    fun `plus and attachment removal are wheel reachable without leaving transcript boundaries`() {
-        assertEquals(ThreadWheelFocus.Attachments, ThreadWheelFocus.Composer.previous(true, hasAttachments = true))
+    fun `plus and attachment removal stay reachable through the model chrome`() {
+        assertEquals(ThreadWheelFocus.Attachments, ThreadWheelFocus.Model.previous(true, hasAttachments = true))
         assertEquals(ThreadWheelFocus.Attach, ThreadWheelFocus.Attachments.previous(true, hasAttachments = true))
         assertEquals(ThreadWheelFocus.Thread, ThreadWheelFocus.Attach.previous(true))
         assertEquals(ThreadWheelFocus.Attach, ThreadWheelFocus.Attach.previous(false))
         assertEquals(ThreadWheelFocus.Attachments, ThreadWheelFocus.Attach.next(false, hasAttachments = true))
         assertEquals(ThreadWheelFocus.Model, ThreadWheelFocus.Attachments.next(false, hasAttachments = true))
-        assertEquals(HomeWheelFocus.Attachments, HomeWheelFocus.Composer.previous(true, hasAttachments = true))
+        assertEquals(HomeWheelFocus.Attachments, HomeWheelFocus.Model.previous(true, hasAttachments = true))
         assertEquals(HomeWheelFocus.Attach, HomeWheelFocus.Attachments.previous(true, hasAttachments = true))
         assertEquals(HomeWheelFocus.Thread, HomeWheelFocus.Attach.previous(true))
         assertEquals(HomeWheelFocus.Attachments, HomeWheelFocus.Attach.next(false, false, hasAttachments = true))

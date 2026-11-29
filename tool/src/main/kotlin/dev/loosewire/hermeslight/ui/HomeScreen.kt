@@ -28,17 +28,16 @@ import dev.loosewire.hermeslight.ui.common.rememberThreadReader
  * stay on [WheelScroll], so release and turn-to-cancel keep reaching their handlers.
  */
 @Composable
-fun HomeScreen(
+internal fun HomeScreen(
     state: HomeUi,
     actions: HomeActions,
+    wheelState: ConversationWheelFocus,
 ) {
     val colors = LightThemeTokens.colors
     val thread = state.thread
     val decisionFocusId = thread.messages.blockingDecisionFocusId()
-    var focus by remember(thread.sessionId) {
-        mutableStateOf(if (thread.messages.isEmpty()) HomeWheelFocus.Composer else HomeWheelFocus.Thread)
-    }
-    val rows = remember(thread.messages) { thread.messages.readerRows(includeComposerControls = true) }
+    var focus by wheelState.home
+    val rows = remember(thread.messages) { thread.messages.readerRows() }
     val reader =
         rememberThreadReader(
             sessionId = thread.sessionId,
@@ -46,13 +45,7 @@ fun HomeScreen(
             position = thread.position,
             onPositionChanged = actions.threadActions.onPositionChanged,
             onActivate = { message -> actions.onOpenThread(message.id) },
-            onAction = { action ->
-                if (action == COMPOSER_CONTROLS_ACTION) {
-                    focus = HomeWheelFocus.Model
-                } else {
-                    actions.threadActions.onAction(action)
-                }
-            },
+            onAction = actions.threadActions.onAction,
             initialFocusId = decisionFocusId,
         )
     val wheelFocus =
@@ -76,18 +69,13 @@ fun HomeScreen(
     LaunchedEffect(thread.attachments.isEmpty()) {
         if (thread.attachments.isEmpty() && focus == HomeWheelFocus.Attachments) focus = HomeWheelFocus.Composer
     }
-    // A saved editor draft, a completed voiced take, or a fresh draft focuses Send. Entering Home
-    // with no draft change keeps the reader's current focus.
+    // A completed voiced take or fresh draft focuses Send while Home is mounted. Editor return
+    // keeps the retained Composer selection, even when SAVE leaves a nonblank draft.
     var seenComposer by remember(thread.sessionId) { mutableStateOf(thread.composer) }
     LaunchedEffect(thread.composer) {
         if (thread.composer != seenComposer) {
             seenComposer = thread.composer
             if (decisionFocusId == null && thread.composer.isNotBlank()) focus = HomeWheelFocus.Send
-        }
-    }
-    LaunchedEffect(thread.composerFocusRevision) {
-        if (decisionFocusId == null && thread.composerFocusRevision > 0 && thread.composer.isNotBlank()) {
-            focus = HomeWheelFocus.Send
         }
     }
 
@@ -107,6 +95,9 @@ fun HomeScreen(
                 if (loadsOlderOnWheelUp(reader.moveUp(), thread.hasOlder)) {
                     actions.threadActions.onLoadOlder()
                 }
+            } else if (wheelFocus == HomeWheelFocus.Composer && thread.messages.isNotEmpty()) {
+                reader.focusLast()
+                focus = wheelFocus.previous(hasMessages = true)
             } else {
                 focus =
                     wheelFocus.previous(
@@ -120,7 +111,9 @@ fun HomeScreen(
             if (voiceActive) {
                 if (listening) actions.threadActions.onHoldCancel()
             } else if (wheelFocus == HomeWheelFocus.Thread) {
-                reader.moveDown()
+                if (!reader.moveDown()) {
+                    focus = wheelFocus.next(hasMessages = thread.messages.isNotEmpty(), hasStatus = state.statusStrip != null)
+                }
             } else {
                 focus =
                     wheelFocus.next(
@@ -200,7 +193,10 @@ fun HomeScreen(
                     stopFocused = wheelFocus == HomeWheelFocus.Stop,
                     attachFocused = wheelFocus == HomeWheelFocus.Attach,
                     attachmentsFocused = wheelFocus == HomeWheelFocus.Attachments,
-                    onOpenEditor = { actions.threadActions.onAction("compose") },
+                    onOpenEditor = {
+                        focus = HomeWheelFocus.Composer
+                        actions.threadActions.onAction("compose")
+                    },
                     onSend = { sendDraft() },
                     onStop = { actions.threadActions.onAction("stop") },
                     onAttach = { actions.threadActions.onAction("attach") },

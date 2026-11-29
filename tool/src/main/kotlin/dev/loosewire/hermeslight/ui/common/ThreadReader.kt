@@ -88,6 +88,13 @@ class ThreadReader internal constructor(
         focusId = id
     }
 
+    /** Explicit composer exit; never restore a stale earlier selection or page history. */
+    fun focusLast() {
+        val last = messages.lastOrNull() ?: return
+        focusId = last.id
+        scrollToBottom()
+    }
+
     /** Select the first option, but scroll from its question so the block is not clipped above. */
     internal fun focusDecision(id: String): Int? {
         val target = decisionRestoreTarget(messages, id) ?: return null

@@ -149,10 +149,13 @@ Cause: group 3 made the thread's bottom a hard stop to kill the wrap-and-rescrol
 only transition downward, so once the wheel moves focus out of the composer into the thread there is no
 route back.
 
+Group 15 supersedes group 3's thread-bottom hard stop and the group 12 Message controls row.
+Lists and the thread's oldest end remain bounded; composer chrome is reached through the composer.
+
 Focus model to implement (two zones, both exits explicit, no wrap, no reload):
 
-- [ ] 15.1 Thread → composer: a down-turn while the last message is focused moves focus to the composer (and scrolls it fully into view). It MUST NOT jump to the top of the thread and MUST NOT reload anything.
-- [ ] 15.2 Composer → thread: an up-turn while the composer is focused returns focus to the last message (scrolling it into view), then continues normally upward through messages.
-- [ ] 15.3 Thread top: an up-turn loads older only while there is more, then does nothing.
-- [ ] 15.4 The composer's focus state is visible (same focus ring used elsewhere), and tapping the composer sets that focus.
-- [ ] 15.5 Tests for the focus machine: composer→thread→composer round trip, no wrap, no reload, and no focus loss when the keyboard opens.
+- [x] 15.1 Thread → composer: a down-turn while the last message is focused moves focus to the composer (and scrolls it fully into view). It MUST NOT jump to the top of the thread and MUST NOT reload anything.
+- [x] 15.2 Composer → thread: an up-turn while the composer is focused returns focus to the last message (scrolling it into view), then continues normally upward through messages.
+- [x] 15.3 Thread top: an up-turn loads older only while there is more, then does nothing.
+- [x] 15.4 The composer's focus state is visible (same focus ring used elsewhere), and tapping the composer sets that focus.
+- [x] 15.5 Tests for the focus machine: composer→thread→composer round trip, no wrap, no reload, and no focus loss when the keyboard opens.

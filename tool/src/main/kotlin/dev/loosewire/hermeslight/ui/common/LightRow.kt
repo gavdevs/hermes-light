@@ -23,6 +23,16 @@ import com.thelightphone.sdk.ui.verticalGridUnitsAsDp
 private val FOCUS_RULE_WIDTH = 2.dp
 private val FOCUS_INSET_UNITS = 0.8f
 
+/** Shared wheel-focus mark for transcript rows and the composer field. */
+@Composable
+internal fun Modifier.wheelFocusMark(focused: Boolean): Modifier {
+    val color = LightThemeTokens.colors.content
+    val ruleWidthPx = with(LocalDensity.current) { FOCUS_RULE_WIDTH.toPx() }
+    return drawBehind {
+        if (focused) drawRect(color = color, size = Size(ruleWidthPx, size.height))
+    }
+}
+
 /**
  * One wheel-focusable row. Focus is a solid rule at the left edge, not an inverted card: on an
  * AMOLED panel the rule is the quietest mark that still reads at arm's length.
@@ -42,9 +52,6 @@ fun FocusRow(
         ),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val colors = LightThemeTokens.colors
-    val density = LocalDensity.current
-    val ruleWidthPx = with(density) { FOCUS_RULE_WIDTH.toPx() }
     Column(
         modifier =
             modifier
@@ -55,14 +62,8 @@ fun FocusRow(
                     } else {
                         Modifier
                     },
-                ).drawBehind {
-                    if (focused) {
-                        drawRect(
-                            color = colors.content,
-                            size = Size(ruleWidthPx, size.height),
-                        )
-                    }
-                }.padding(contentPadding),
+                ).wheelFocusMark(focused)
+                .padding(contentPadding),
         content = content,
     )
 }
