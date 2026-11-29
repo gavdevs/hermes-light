@@ -142,3 +142,17 @@ without scrolling up, the screen showed only the assistant's prose re-ask, which
 - [ ] 14.1 When a decision arrives (live event or recovered on open), scroll the thread so the decision block is fully visible and give it focus; never rely on the user finding it.
 - [ ] 14.2 If the block is already above the fold when the thread opens, mark it in the Home strip ("1 decision") and lead with it on open.
 - [ ] 14.3 Test: a thread whose last message is prose and whose decision block sits above scrolls to the block on open.
+
+## 15. Focus must come back to the composer (owner: "it won't ever scroll back into the composer")
+
+Cause: group 3 made the thread's bottom a hard stop to kill the wrap-and-rescroll. That removed the
+only transition downward, so once the wheel moves focus out of the composer into the thread there is no
+route back.
+
+Focus model to implement (two zones, both exits explicit, no wrap, no reload):
+
+- [ ] 15.1 Thread → composer: a down-turn while the last message is focused moves focus to the composer (and scrolls it fully into view). It MUST NOT jump to the top of the thread and MUST NOT reload anything.
+- [ ] 15.2 Composer → thread: an up-turn while the composer is focused returns focus to the last message (scrolling it into view), then continues normally upward through messages.
+- [ ] 15.3 Thread top: an up-turn loads older only while there is more, then does nothing.
+- [ ] 15.4 The composer's focus state is visible (same focus ring used elsewhere), and tapping the composer sets that focus.
+- [ ] 15.5 Tests for the focus machine: composer→thread→composer round trip, no wrap, no reload, and no focus loss when the keyboard opens.
