@@ -24,3 +24,16 @@ ktlint, colour guard, `scripts/check-square-corners.sh`, unit tests, assembleDeb
 - [ ] C1.1 A credential request renders a masked card: `password`/`token` question text, one `enter` action opening the SDK editor with masked display, `cancel` beside it.
 - [ ] C1.2 The value is submitted via `clarify.respond` and never rendered, logged, or included in Diagnostics; the transcript shows `•••• sent`.
 - [ ] C1.3 Tests: masking, no-leak assertion over the diagnostics buffer, submit payload, cancel discards.
+
+## D. Phone-created chats get a dead id (blocking device verification, seen while testing file cards)
+
+Evidence: a chat started from the phone showed `ERROR — Not found on the dashboard (HTTP 404)` and
+`· Retry transcript` while the dashboard clearly held the session
+(`20261129_125805_35a115 · "Write hello to /tmp/card-test.txt"`). So the app is requesting a different
+id than the one the session ended up with: the id from `session.create` is provisional and the dashboard
+settles on another (stored) id.
+
+- [ ] D1 After `session.create`, adopt the **stored_session_id** when the result provides one, and refresh the session list so the row and the thread agree.
+- [ ] D2 On a 404 from any session call, resolve `latest-descendant` for the held id, retry once with the result, and only then surface an error naming the id.
+- [ ] D3 If the held id is unknown to the dashboard entirely, list sessions and adopt the newest one whose title matches, instead of showing a dead thread.
+- [ ] D4 Tests: create returns stored id → adopted; 404 → descendant retry; unknown id → list-and-match adoption; no infinite retry.
