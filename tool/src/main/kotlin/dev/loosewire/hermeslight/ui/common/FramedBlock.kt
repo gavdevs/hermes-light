@@ -19,7 +19,9 @@ import com.thelightphone.sdk.ui.verticalGridUnitsAsDp
  * means a bordered field and a bordered tool row cannot drift apart.
  */
 internal val FRAMED_BLOCK_BORDER_WIDTH = 1.dp
-internal val FRAMED_BLOCK_CORNER_RADIUS = 12.dp
+
+/** Square corners by owner direction: the Light look is a hard-edged white rule, not a rounded card. */
+internal val FRAMED_BLOCK_CORNER_RADIUS = 0.dp
 
 internal val FRAMED_BLOCK_SHAPE = RoundedCornerShape(FRAMED_BLOCK_CORNER_RADIUS)
 
