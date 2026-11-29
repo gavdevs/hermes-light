@@ -25,6 +25,7 @@ import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.verticalGridUnitsAsDp
+import dev.loosewire.hermeslight.hw.WheelTurnSensitivity
 import dev.loosewire.hermeslight.ui.common.FocusRow
 import dev.loosewire.hermeslight.ui.common.HintLine
 import dev.loosewire.hermeslight.ui.common.RuleLine
@@ -98,6 +99,7 @@ fun MenuScreen(
         }
 
     WheelScroll(
+        turnSensitivity = WheelTurnSensitivity.Deliberate,
         onUp = { focusRow = wheelRowBefore(focusRow) },
         onDown = { focusRow = wheelRowAfter(focusRow, lastRow) },
         onClick = {

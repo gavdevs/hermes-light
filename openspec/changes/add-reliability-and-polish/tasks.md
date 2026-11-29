@@ -172,9 +172,9 @@ Cause: every notch is applied immediately. LightOS sends notches 35–60 ms apar
 turning, so a flick scrolls far further than it should — worst in the composer where each notch changes
 state.
 
-- [ ] 17.1 Coalesce a burst: notches arriving within 90 ms of each other count as ONE step (leading notch applies, the rest are absorbed); a notch after a pause applies as a new step.
-- [ ] 17.2 Per-zone step size: thread/list = 1 row per coalesced step; composer and other short lists = 1 step requires two notches (a deliberate turn), and never move more than one item per burst.
-- [ ] 17.3 Tests: burst of 10 notches in 300 ms = 1 step; two separated notches = 2 steps; composer ignores a single stray notch.
+- [x] 17.1 Coalesce a burst: notches arriving within 90 ms of each other count as ONE step (leading notch applies, the rest are absorbed); a notch after a pause applies as a new step.
+- [x] 17.2 Per-zone step size: thread/list = 1 row per coalesced step; composer and other short lists = 1 step requires two notches (a deliberate turn), and never move more than one item per burst.
+- [x] 17.3 Tests: burst of 10 notches in 300 ms = 1 step; two separated notches = 2 steps; composer ignores a single stray notch.
 
 ## 18. Model chip becomes an icon (owner: free the composer space for text)
 

@@ -128,8 +128,8 @@ class WheelTalk(
     private val onHoldEnd: () -> Unit = {},
     /** A turn while pressed: discard the press/take. The UP that follows acts on nothing. */
     private val onHoldCancel: () -> Unit = {},
-    /** A bare turn, or a pressed turn on a screen with voice disabled: +1 up, -1 down. */
-    private val onTurn: (steps: Int) -> Unit = {},
+    /** A bare turn: +1 up, -1 down; rotary distinguishes device notches from keyboard arrows. */
+    private val onTurn: (steps: Int, rotary: Boolean) -> Unit = { _, _ -> },
     private val scheduler: WheelScheduler = MainThreadWheelScheduler(),
     private val holdMs: Long = HOLD_MS,
     /** Monotonic milliseconds; injected so tests can hold time still while a callback is late. */
@@ -161,8 +161,8 @@ class WheelTalk(
     ): Boolean {
         when (keyOf(keyCode) ?: return false) {
             WheelKey.Click -> if (down) clickDown(repeatCount) else clickUp()
-            WheelKey.Up -> if (down) turn(up = true)
-            WheelKey.Down -> if (down) turn(up = false)
+            WheelKey.Up -> if (down) turn(up = true, rotary = keyCode == LightDeviceKeys.RotaryTurnUp.keyCode)
+            WheelKey.Down -> if (down) turn(up = false, rotary = keyCode == LightDeviceKeys.RotaryTurnDown.keyCode)
             WheelKey.Focus, WheelKey.Camera -> shutter(down, repeatCount)
         }
         return true
@@ -226,7 +226,10 @@ class WheelTalk(
         }
     }
 
-    private fun turn(up: Boolean) {
+    private fun turn(
+        up: Boolean,
+        rotary: Boolean,
+    ) {
         WheelDiagnostics.turnSeen()
         val step = if (up) 1 else -1
         if (voiceEnabled && (held || shutterHolding)) {
@@ -246,7 +249,7 @@ class WheelTalk(
             spent = true
             cancelTimeout()
         }
-        onTurn(step)
+        onTurn(step, rotary)
     }
 
     private fun shutter(

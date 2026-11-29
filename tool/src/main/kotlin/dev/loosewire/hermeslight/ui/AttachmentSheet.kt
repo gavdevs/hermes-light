@@ -22,6 +22,7 @@ import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
+import dev.loosewire.hermeslight.hw.WheelTurnSensitivity
 import dev.loosewire.hermeslight.ui.common.FocusRow
 import dev.loosewire.hermeslight.ui.common.WheelScroll
 
@@ -32,6 +33,7 @@ internal fun AttachmentSheet(
 ) {
     var focused by remember { mutableIntStateOf(0) }
     WheelScroll(
+        turnSensitivity = WheelTurnSensitivity.Deliberate,
         onUp = { focused = 0 },
         onDown = { focused = 1 },
         onClick = { onPick(focused == 0) },

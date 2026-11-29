@@ -19,6 +19,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import com.thelightphone.lp3Keyboard.ui.LightDeviceKeys
 import dev.loosewire.hermeslight.hw.ThreadWheelViewModel
+import dev.loosewire.hermeslight.hw.WheelTurnFilter
+import dev.loosewire.hermeslight.hw.WheelTurnSensitivity
 
 /** One SDK-owned handler, shared by native delivery and the Compose preview path. */
 internal val LocalScreenWheel = compositionLocalOf<ThreadWheelViewModel?> { null }
@@ -31,6 +33,7 @@ internal fun BindScreenWheel(
     onHoldStart: (() -> Unit)? = null,
     onHoldEnd: (() -> Unit)? = null,
     onHoldCancel: (() -> Unit)? = null,
+    onRotaryTurn: ((Int) -> Unit)? = null,
 ) {
     val wheel = LocalScreenWheel.current
     SideEffect {
@@ -39,7 +42,15 @@ internal fun BindScreenWheel(
             onHoldStart = onHoldStart,
             onHoldEnd = onHoldEnd,
             onHoldCancel = onHoldCancel,
-            onTurn = { steps -> if (steps > 0) onUp() else onDown() },
+            onTurn = { steps, rotary ->
+                if (rotary && onRotaryTurn != null) {
+                    onRotaryTurn(steps)
+                } else if (steps > 0) {
+                    onUp()
+                } else {
+                    onDown()
+                }
+            },
         )
     }
     DisposableEffect(wheel) {
@@ -90,12 +101,23 @@ fun WheelScroll(
     onHoldStart: (() -> Unit)? = null,
     onHoldEnd: (() -> Unit)? = null,
     onHoldCancel: (() -> Unit)? = null,
+    turnSensitivity: WheelTurnSensitivity = WheelTurnSensitivity.Row,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val wheel = LocalScreenWheel.current
-    BindScreenWheel(onClick, onUp, onDown, onHoldStart, onHoldEnd, onHoldCancel)
     val up = rememberUpdatedState(onUp)
     val down = rememberUpdatedState(onDown)
+    val sensitivity = rememberUpdatedState(turnSensitivity)
+    val filter = remember { WheelTurnFilter() }
+    val turn =
+        remember {
+            { step: Int ->
+                if (filter.accept(step, SystemClock.elapsedRealtime(), sensitivity.value)) {
+                    if (step > 0) up.value() else down.value()
+                }
+            }
+        }
+    BindScreenWheel(onClick, onUp, onDown, onHoldStart, onHoldEnd, onHoldCancel, onRotaryTurn = turn)
     val click = rememberUpdatedState(onClick)
     val back = rememberUpdatedState(onBack)
     val longBack = rememberUpdatedState(onLongBack)
@@ -118,14 +140,14 @@ fun WheelScroll(
                         wheel?.dispatch(native) == true -> true
                         isUpKey(keyCode) -> {
                             if (native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
-                                up.value()
+                                if (keyCode == ROTARY_UP) turn(1) else up.value()
                             }
                             true
                         }
 
                         isDownKey(keyCode) -> {
                             if (native.action == KeyEvent.ACTION_DOWN && native.repeatCount == 0) {
-                                down.value()
+                                if (keyCode == ROTARY_DOWN) turn(-1) else down.value()
                             }
                             true
                         }

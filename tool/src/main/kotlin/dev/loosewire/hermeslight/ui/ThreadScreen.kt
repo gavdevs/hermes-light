@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import dev.loosewire.hermeslight.blockingDecisionFocusId
+import dev.loosewire.hermeslight.hw.WheelTurnSensitivity
 import dev.loosewire.hermeslight.ui.common.HintLine
 import dev.loosewire.hermeslight.ui.common.ThreadNotices
 import dev.loosewire.hermeslight.ui.common.ThreadView
@@ -88,6 +89,12 @@ internal fun ThreadScreen(
     val wheelFocus = if (focus == ThreadWheelFocus.Stop && !state.running) ThreadWheelFocus.Send else focus
 
     WheelScroll(
+        turnSensitivity =
+            when {
+                voiceActive -> WheelTurnSensitivity.Immediate
+                wheelFocus == ThreadWheelFocus.Thread -> WheelTurnSensitivity.Row
+                else -> WheelTurnSensitivity.Deliberate
+            },
         onUp = {
             when {
                 voiceActive -> if (listening) actions.onHoldCancel()

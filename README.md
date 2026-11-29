@@ -103,6 +103,11 @@ Composer chrome remains wheel-reachable through Send, Model and Attach, includin
 
 Focus selects the whole composer row with a low-contrast wash and a thicker square frame.
 Transcript/list selection uses the same filled-frame treatment, not a left-edge divider.
+Wheel notches separated by at most 90 ms form one sliding-gap burst: a flick moves at most one
+row/reader step, even if it lasts longer than 90 ms. Composer chrome and fixed control lists
+(Menu, Setup, Attach, session actions and confirmations) require two same-direction notches in
+the same burst; a lone notch does nothing. A pause longer than 90 ms starts a new burst.
+Voice turn-to-cancel and keyboard navigation bypass this filter.
 
 Sends remain pending until gateway evidence, and rejected text returns to the draft with a retry
 row. Queued cancellation uses its admission receipt. Stop waits for gateway completion; a lost RPC

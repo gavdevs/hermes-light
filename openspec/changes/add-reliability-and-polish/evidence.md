@@ -619,3 +619,31 @@ origin `gavdevs/light-sdk`; pre-existing SDK edits untouched. Identity remains
 No adb/emulator, rendered screenshot, installation, signing release, publication or push.
 LP3 visual acceptance remains unverified, as required by this run's no-emulator constraint.
 Canonical vault unavailable (`Home.md` and `Projects/Projects.md` absent); no vault note changed.
+
+## 2026-11-28 — group 17: wheel burst filtering
+
+Owner report is app-side sensitivity, not BrightControl. A sliding gap of at most 90 ms joins
+notches into one burst, even across a long flick. Thread/data lists spend the leading notch;
+composer/chrome, Menu, Setup, Attach, session actions and model confirmations need a pair in
+the same direction within that burst. Isolated notches never accumulate across pauses.
+Once spent, a burst cannot move again after a reversal, recomposition or thread/composer zone
+transition. Tall-message paging remains intact, with at most one reader operation per burst.
+Diagnostics report text uses reader sensitivity; its action controls require a pair.
+
+`WheelScroll` shares one filter between native SDK delivery and the Compose fallback. Raw
+`WheelTalk` still sees every notch before filtering, preserving held-wheel/shutter cancellation,
+press spending, release and diagnostics counts. Keyboard arrows remain immediate and are
+distinguished from physical rotary keys. Live listening turn-to-cancel bypasses the filter.
+SDK editor bindings remain untouched.
+
+Tests cover 10 notches / 300 ms = one row, separated notches, stray composer input, one control
+per deliberate burst, direction reversal, exact 90 ms boundary, zone transitions, cancellation
+bypass and keyboard/rotary classification. README records the interaction contract.
+
+Final requested gates: `scripts/check-square-corners.sh` **ok**;
+`ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug` **BUILD SUCCESSFUL
+in 16s**, same requested build environment/JDK paths as group 16.
+JUnit XML: **434 tests / 43 classes; zero failures, errors or skips**.
+Local/development lane, SDK revision and package/version unchanged from group 16.
+APK: `tool/build/outputs/apk/debug/tool-debug.apk`. No adb/emulator, hardware-wheel timing
+measurement, screenshot, install, publication or push; on-device acceptance remains pending.

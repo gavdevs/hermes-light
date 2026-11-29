@@ -33,6 +33,7 @@ import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
+import dev.loosewire.hermeslight.hw.WheelTurnSensitivity
 import dev.loosewire.hermeslight.ui.common.BindScreenWheel
 import dev.loosewire.hermeslight.ui.common.FocusRow
 import dev.loosewire.hermeslight.ui.common.HintLine
@@ -64,6 +65,7 @@ internal fun SessionActionsSheet(
     }
 
     WheelScroll(
+        turnSensitivity = if (confirming) WheelTurnSensitivity.Row else WheelTurnSensitivity.Deliberate,
         onUp = {
             if (confirming) scope.launch { list.scrollBy(-120f) } else focus = 0
         },

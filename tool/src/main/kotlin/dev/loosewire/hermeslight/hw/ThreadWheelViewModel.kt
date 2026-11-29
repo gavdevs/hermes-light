@@ -23,7 +23,7 @@ class ThreadWheelViewModel(
     private var onHoldStart: (() -> Unit)? = null
     private var onHoldEnd: (() -> Unit)? = null
     private var onHoldCancel: (() -> Unit)? = null
-    private var onTurn: ((steps: Int) -> Unit)? = null
+    private var onTurn: ((steps: Int, rotary: Boolean) -> Unit)? = null
 
     private val wheel =
         WheelTalk(
@@ -31,7 +31,7 @@ class ThreadWheelViewModel(
             onHoldStart = { onHoldStart?.invoke() },
             onHoldEnd = { onHoldEnd?.invoke() },
             onHoldCancel = { onHoldCancel?.invoke() },
-            onTurn = { steps -> onTurn?.invoke(steps) },
+            onTurn = { steps, rotary -> onTurn?.invoke(steps, rotary) },
             scheduler = scheduler,
             holdMs = holdMs,
             voiceEnabled = false,
@@ -54,7 +54,7 @@ class ThreadWheelViewModel(
         onHoldStart: (() -> Unit)? = null,
         onHoldEnd: (() -> Unit)? = null,
         onHoldCancel: (() -> Unit)? = null,
-        onTurn: (steps: Int) -> Unit = {},
+        onTurn: (steps: Int, rotary: Boolean) -> Unit = { _, _ -> },
         voiceEnabled: Boolean = onHoldStart != null,
     ) {
         this.onClick = onClick

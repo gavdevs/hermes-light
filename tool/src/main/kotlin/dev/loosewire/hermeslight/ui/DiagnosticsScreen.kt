@@ -27,6 +27,7 @@ import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.verticalGridUnitsAsDp
 import dev.loosewire.hermeslight.DIAGNOSTICS_BUFFER_CAPACITY
+import dev.loosewire.hermeslight.hw.WheelTurnSensitivity
 import dev.loosewire.hermeslight.ui.common.FocusRow
 import dev.loosewire.hermeslight.ui.common.HintLine
 import dev.loosewire.hermeslight.ui.common.RuleLine
@@ -124,6 +125,7 @@ internal fun DiagnosticsScreen(
     }
 
     WheelScroll(
+        turnSensitivity = if (focus == DiagnosticsFocus.Events) WheelTurnSensitivity.Row else WheelTurnSensitivity.Deliberate,
         onUp = {
             when (focus) {
                 DiagnosticsFocus.Events -> {

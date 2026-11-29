@@ -23,6 +23,7 @@ import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightThemeTokens
 import dev.loosewire.hermeslight.ModelOption
 import dev.loosewire.hermeslight.ModelSelectorState
+import dev.loosewire.hermeslight.hw.WheelTurnSensitivity
 import dev.loosewire.hermeslight.ui.common.FocusRow
 import dev.loosewire.hermeslight.ui.common.HintLine
 import dev.loosewire.hermeslight.ui.common.WheelScroll
@@ -65,6 +66,7 @@ internal fun ModelSelectorSheet(
         if (list.layoutInfo.visibleItemsInfo.none { it.index == index }) list.scrollToItem(index)
     }
     WheelScroll(
+        turnSensitivity = if (confirmation != null) WheelTurnSensitivity.Deliberate else WheelTurnSensitivity.Row,
         onUp = { if (!busy) focused = (focused - 1).coerceAtLeast(0) },
         onDown = { if (!busy) focused = (focused + 1).coerceAtMost(last) },
         onClick = { activate() },

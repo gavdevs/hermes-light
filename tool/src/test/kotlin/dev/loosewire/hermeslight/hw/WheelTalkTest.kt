@@ -92,7 +92,7 @@ private class Harness(
             onHoldStart = { starts++ },
             onHoldEnd = { ends++ },
             onHoldCancel = { cancels++ },
-            onTurn = { turns += it },
+            onTurn = { steps, _ -> turns += steps },
             scheduler = scheduler,
             nowMs = { scheduler.now },
             voiceEnabled = voiceEnabled,
@@ -116,6 +116,23 @@ class WheelTalkTest {
         assertEquals(WheelKey.Down, WheelTalk.keyOf(LightDeviceKeys.RotaryTurnDown.keyCode))
         assertEquals(WheelKey.Focus, WheelTalk.keyOf(LightDeviceKeys.ShutterHalfPressed.keyCode))
         assertEquals(WheelKey.Camera, WheelTalk.keyOf(LightDeviceKeys.ShutterPressed.keyCode))
+    }
+
+    @Test
+    fun `keyboard arrows stay distinguishable from physical notches for sensitivity filtering`() {
+        val sources = mutableListOf<Pair<Int, Boolean>>()
+        val talk =
+            WheelTalk(
+                onClick = {},
+                onTurn = { step, rotary -> sources += step to rotary },
+                scheduler = FakeScheduler(),
+                voiceEnabled = false,
+            )
+        talk.dispatch(TURN_UP, down = true)
+        talk.dispatch(19, down = true)
+        talk.dispatch(TURN_DOWN, down = true)
+        talk.dispatch(20, down = true)
+        assertEquals(listOf(1 to true, 1 to false, -1 to true, -1 to false), sources)
     }
 
     @Test
