@@ -154,7 +154,7 @@ class ComposerAttachmentTest {
                         null
                     },
                 )
-            assertFailsWith<IllegalStateException> {
+            assertFailsWith<AttachmentBindException> {
                 runtime.submit("stored", "look", false) { target ->
                     prepareAttachments(target, "look", listOf(photo().copy(path = "/image", uploading = false))) { _, _ ->
                         buildJsonObject { put("attached", false) }
@@ -162,6 +162,86 @@ class ComposerAttachmentTest {
                 }
             }
             assertFalse(sent)
+        }
+
+    @Test
+    fun `a live send never uploads a pathless item and stops instead`() =
+        runBlocking {
+            var uploaded = false
+            val error =
+                assertFailsWith<AttachmentBindException> {
+                    prepareAttachments(
+                        session = "runtime",
+                        text = "look",
+                        attachments = listOf(photo().copy(path = null, uploading = false)),
+                        upload = null,
+                        request = { _, _ -> buildJsonObject { put("attached", true) } },
+                    )
+                }
+            assertFalse(uploaded)
+            assertEquals("photo.png: not uploaded", error.message)
+        }
+
+    @Test
+    fun `missing upload path is uploaded once and the new path is reported back`() =
+        runBlocking {
+            val stored = photo().copy(path = null, uploading = false)
+            val uploaded = mutableListOf<String>()
+            val paths = mutableListOf<Pair<String, String>>()
+            val prepared =
+                prepareAttachments(
+                    session = "runtime",
+                    text = "look",
+                    attachments = listOf(stored),
+                    upload = { item ->
+                        uploaded += item.id
+                        "/srv/images/uploaded.png"
+                    },
+                    onPath = { id, path -> paths += id to path },
+                    request = { method, _ ->
+                        assertEquals("image.attach", method)
+                        buildJsonObject { put("attached", true) }
+                    },
+                )
+            assertEquals(listOf("photo"), uploaded)
+            assertEquals(listOf("photo" to "/srv/images/uploaded.png"), paths)
+            assertEquals("look", prepared)
+        }
+
+    @Test
+    fun `upload failure during rebind stops the send instead of binding a stale path`() =
+        runBlocking {
+            var attached = false
+            val error =
+                assertFailsWith<AttachmentBindException> {
+                    prepareAttachments(
+                        session = "runtime",
+                        text = "look",
+                        attachments = listOf(photo().copy(path = null, uploading = false)),
+                        upload = { throw IllegalStateException("Dashboard unreachable — check address") },
+                        request = { _, _ ->
+                            attached = true
+                            buildJsonObject { put("attached", true) }
+                        },
+                    )
+                }
+            assertEquals("photo.png: Dashboard unreachable — check address", error.message)
+            assertFalse(attached)
+        }
+
+    @Test
+    fun `pathless attachment without an upload source is a bind failure`() =
+        runBlocking {
+            val error =
+                assertFailsWith<AttachmentBindException> {
+                    prepareAttachments(
+                        session = "runtime",
+                        text = "look",
+                        attachments = listOf(photo().copy(path = null, uploading = false)),
+                        request = { _, _ -> buildJsonObject { put("attached", true) } },
+                    )
+                }
+            assertEquals("photo.png: not uploaded", error.message)
         }
 
     @Test

@@ -82,6 +82,7 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
                         when {
                             conflict -> SESSION_CONFLICT_ERROR
                             prompt.error == QUEUED_START_FAILURE -> QUEUED_START_FAILURE
+                            prompt.error?.startsWith(ATTACHMENT_FAILURE_PREFIX) == true -> ATTACHMENT_FAILURE_PREFIX
                             else -> "rejected"
                         }
                     PromptStatus.UNKNOWN -> "outcome unknown — reconcile before resending"
@@ -89,7 +90,8 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
                 }
             val attachments =
                 prompt.attachments.takeIf { it.isNotEmpty() }?.joinToString(" · ") { item ->
-                    "${if (item.photo) "photo" else "file"}: ${item.name}"
+                    val upload = if (item.uploading) " uploading" else ""
+                    "${if (item.photo) "photo" else "file"}: ${item.name}$upload"
                 }
             if (prompt.status == PromptStatus.STARTED) {
                 line("prompt:${prompt.id}", prompt.text, kind = ThreadMessageKind.User, mediaLabel = attachments)

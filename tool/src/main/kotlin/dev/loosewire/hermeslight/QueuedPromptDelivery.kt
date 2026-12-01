@@ -35,7 +35,10 @@ internal class QueuedPromptDelivery(
     private val update: ((Conversation) -> Conversation) -> Unit,
     private val poll: suspend () -> Boolean?,
     private val cancel: suspend (PendingPrompt) -> Boolean,
-    private val submit: suspend (String) -> JsonElement?,
+    /** Binds the row's attachments before submit and surfaces a rebind failure as a row error. */
+    private val prepare: suspend (PendingPrompt) -> Unit,
+    /** `prompt.submit` with the row's own text; it never sends bare text for a failed bind. */
+    private val submit: suspend (PendingPrompt) -> JsonElement?,
     private val waitForCheck: suspend () -> Unit = { delay(WAIT_MILLIS) },
 ) {
     /**
@@ -136,27 +139,45 @@ internal class QueuedPromptDelivery(
             }
             if (!promoted) return
 
-            deliverDirect(id, text)
+            deliverDirect(id)
             return
         }
     }
 
-    /** Sends the promoted text once with `queued = false` and records the exact RPC outcome. */
-    private suspend fun deliverDirect(
-        id: String,
-        text: String,
-    ) {
+    /**
+     * Sends the promoted row once with `queued = false` and records the exact RPC outcome. Its
+     * attachments are bound by [prepare]; a bind failure stops here with a visible row error
+     * instead of submitting bare text.
+     */
+    private suspend fun deliverDirect(id: String) {
         // Everything between cancellation and this point is synchronous, but a gateway event on
         // another thread may still have won; never send unless the in-place promotion is intact.
         val ready = prompt(id) ?: return
         if (ready.status != PromptStatus.PENDING || ready.queued || !ready.promoted) return
 
+        // Bind first: a failure here proves nothing was submitted, so an interruption is not unknown.
+        try {
+            prepare(ready)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: AttachmentBindException) {
+            markBindFailed(id, error.message ?: ATTACHMENT_FAILURE_PREFIX)
+            return
+        } catch (error: Exception) {
+            markBindFailed(id, error.message ?: ATTACHMENT_FAILURE_PREFIX)
+            return
+        }
+
         val result =
             try {
-                submit(text)
+                submit(ready)
             } catch (error: CancellationException) {
                 markUnknown(id, UNKNOWN_SUBMIT)
                 throw error
+            } catch (error: AttachmentBindException) {
+                // A second bind happened inside the submit; nothing was sent.
+                markBindFailed(id, error.message ?: ATTACHMENT_FAILURE_PREFIX)
+                return
             } catch (error: GatewayRpcException) {
                 if (error.kind == RpcFailureKind.TIMEOUT || error.kind == RpcFailureKind.CONNECTION_LOST) {
                     markUnknown(id, error.message ?: UNKNOWN_SUBMIT)
@@ -321,6 +342,19 @@ internal class QueuedPromptDelivery(
                         }
                     },
             )
+        }
+    }
+
+    /**
+     * A resend stopped because an attachment could not be bound: nothing was submitted, so the row
+     * keeps its text and attachments and says which attachment failed.
+     */
+    private fun markBindFailed(
+        id: String,
+        reason: String,
+    ) {
+        updateLive(id) { current ->
+            current.bindFailed(id, "$ATTACHMENT_FAILURE_PREFIX: $reason")
         }
     }
 

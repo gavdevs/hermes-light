@@ -137,8 +137,10 @@ fun Conversation.submit(
     text: String,
     afterRowId: Int? = null,
     attachments: List<ComposerAttachment> = this.attachments,
+    /** A retry/resend uploads and binds missing attachments itself, so a stale pick is not a refusal. */
+    rebind: Boolean = false,
 ): Conversation {
-    if (attachments.any { !it.ready }) return this
+    if (!rebind && attachments.any { !it.ready }) return this
     val queued = running
     val prompt =
         PendingPrompt(
@@ -243,6 +245,82 @@ fun Conversation.submitUnknown(
                 )
             },
         error = note,
+    )
+
+/**
+ * Marks a resend that stopped because an attachment could not be bound. Nothing was submitted;
+ * the text and the attachments stay on the row so Retry can bind them again.
+ */
+fun Conversation.bindFailed(
+    id: String,
+    error: String,
+): Conversation =
+    copy(
+        prompts =
+            prompts.replace(id) {
+                it.copy(
+                    queued = false,
+                    status = PromptStatus.FAILED,
+                    error = error,
+                    admissionId = null,
+                    outcomeUnknown = false,
+                    rejectionCode = null,
+                    recovering = false,
+                )
+            },
+        error = error,
+    )
+
+/** Shows that the named attachments are being uploaded again by a rebind. */
+fun Conversation.attachmentsUploading(
+    id: String,
+    attachmentIds: Set<String>,
+): Conversation =
+    copy(
+        prompts =
+            prompts.replace(id) { prompt ->
+                prompt.copy(
+                    attachments =
+                        prompt.attachments.map {
+                            if (it.id in attachmentIds) it.copy(uploading = true, error = null) else it
+                        },
+                )
+            },
+    )
+
+/** Records which attachment failed to bind, so the row names the item instead of only a state. */
+fun Conversation.attachmentsUploadFailure(
+    id: String,
+    error: String,
+): Conversation =
+    copy(
+        prompts =
+            prompts.replace(id) { prompt ->
+                prompt.copy(
+                    attachments =
+                        prompt.attachments.map {
+                            if (it.uploading) it.copy(uploading = false, error = error) else it.copy(uploading = false)
+                        },
+                )
+            },
+    )
+
+/** Keeps a path obtained during a rebind so the next resend does not upload it again. */
+fun Conversation.attachmentPath(
+    id: String,
+    attachmentId: String,
+    path: String,
+): Conversation =
+    copy(
+        prompts =
+            prompts.replace(id) { prompt ->
+                prompt.copy(
+                    attachments =
+                        prompt.attachments.map {
+                            if (it.id == attachmentId) it.copy(path = path, uploading = false, error = null) else it
+                        },
+                )
+            },
     )
 
 /** Marks a queued prompt as cancellation in flight; the row remains until the RPC result. */

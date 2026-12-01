@@ -9,11 +9,13 @@ package dev.loosewire.hermeslight
 import dev.loosewire.hermeslight.net.GatewayEvent
 import dev.loosewire.hermeslight.net.GatewayRpcException
 import dev.loosewire.hermeslight.net.RpcFailureKind
+import dev.loosewire.hermeslight.net.SessionRuntime
 import dev.loosewire.hermeslight.ui.ThreadMessageKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -466,6 +468,178 @@ class QueuedPromptDeliveryTest {
         assertTrue(fixture.conversation.liveRows().any { it.action == "retry:p1" })
     }
 
+    // ── Attachment rebind ────────────────────────────────────────────────
+
+    @Test
+    fun `promoted resend rebinds its attachments before submitting the prepared text`() {
+        val fixture = Fixture(queuedConversation(attachments = listOf(readyPhoto())))
+        fixture.polls += listOf(false, true)
+        fixture.onPrepare = { current, row ->
+            // The prepare step is the only path that may surface the bound text.
+            current.conversation =
+                current.conversation.copy(
+                    prompts = current.conversation.prompts.map { it.copy(wireText = "${row.text} + photo") },
+                )
+        }
+        fixture.onSubmit = { _, row -> row.wireText?.let { buildJsonObject { put("status", "accepted") } } }
+
+        fixture.run()
+
+        assertEquals(listOf(listOf(readyPhoto())), fixture.prepareCalls)
+        assertEquals(listOf("hello"), fixture.submitCalls)
+        assertEquals(PromptStatus.ACCEPTED, fixture.prompt()!!.status)
+    }
+
+    @Test
+    fun `promoted resend runs the real attach then submit with the prepared text`() =
+        runBlocking {
+            val calls = mutableListOf<String>()
+            val submitted = mutableListOf<String>()
+            val runtime =
+                SessionRuntime(
+                    resolve = { it },
+                    resumeSession = { "resumed-runtime" },
+                    request = { params ->
+                        submitted += params["text"]?.jsonPrimitive?.content.orEmpty()
+                        buildJsonObject { put("status", "accepted") }
+                    },
+                )
+            val fixture = Fixture(queuedConversation(attachments = listOf(readyPhoto())))
+            fixture.polls += listOf(false, true)
+            fixture.onPrepare = { current, row ->
+                val wire =
+                    prepareAttachments(
+                        session = "resumed-runtime",
+                        text = row.text,
+                        attachments = row.attachments,
+                        request = { method, params ->
+                            calls += "$method:${params["path"]?.jsonPrimitive?.content}"
+                            buildJsonObject { put("attached", true) }
+                        },
+                    )
+                current.conversation =
+                    current.conversation.copy(
+                        prompts = current.conversation.prompts.map { it.copy(wireText = wire) },
+                    )
+            }
+            fixture.onSubmit = { _, row -> runtime.submit("stored", row.wireText ?: row.text, false) }
+
+            fixture.run()
+
+            assertEquals(listOf("image.attach:/srv/images/photo.png"), calls)
+            assertEquals(listOf("hello"), submitted)
+            assertEquals(1, fixture.prepareCalls.size)
+        }
+
+    @Test
+    fun `resend with a missing upload path retries the upload and binds the new path`() {
+        val fixture = Fixture(queuedConversation(attachments = listOf(readyPhoto(path = null))))
+        fixture.polls += listOf(false, true)
+        var uploads = 0
+        fixture.onPrepare = { current, row ->
+            uploads++
+            current.conversation = current.conversation.attachmentPath(row.id, "photo", "/srv/images/retried.png")
+        }
+
+        fixture.run()
+
+        assertEquals(1, uploads)
+        val prepared = fixture.prepareCalls.single().single()
+        assertEquals("photo", prepared.id)
+        val bound = requireNotNull(fixture.prompt())
+        assertEquals("/srv/images/retried.png", bound.attachments.single().path)
+        assertEquals(PromptStatus.ACCEPTED, bound.status)
+        assertTrue(
+            fixture.conversation
+                .liveRows()
+                .any { it.mediaLabel == "photo: photo.png" },
+        )
+    }
+
+    @Test
+    fun `resend with an unbound path stops with the attach error and sends no text`() {
+        val rejected = Fixture(queuedConversation(attachments = listOf(readyPhoto(path = null))))
+        rejected.polls += false
+        rejected.onPrepare = { _, _ -> throw AttachmentBindException("photo.png: Dashboard unreachable") }
+
+        rejected.run()
+
+        assertTrue(rejected.submitCalls.isEmpty())
+        val prompt = rejected.prompt()!!
+        assertEquals(PromptStatus.FAILED, prompt.status)
+        assertEquals("attachment not sent: photo.png: Dashboard unreachable", prompt.error)
+        assertEquals(listOf("photo"), prompt.attachments.map { it.id })
+        val rows = rejected.conversation.liveRows()
+        assertTrue(rows.any { it.body.startsWith("$ATTACHMENT_FAILURE_PREFIX: hello") })
+        assertTrue(rows.any { it.action == "retry:p1" })
+    }
+
+    @Test
+    fun `resend that cannot bind never reports an unknown outcome`() {
+        val fixture = Fixture(queuedConversation(attachments = listOf(readyPhoto())))
+        fixture.polls += listOf(false, true)
+        fixture.onPrepare = { _, _ ->
+            throw AttachmentBindException("photo.png: photo was not accepted")
+        }
+
+        fixture.run()
+
+        assertTrue(fixture.submitCalls.isEmpty())
+        val prompt = fixture.prompt()!!
+        assertFalse(prompt.outcomeUnknown)
+        assertNull(prompt.admissionId)
+        assertEquals(PromptStatus.FAILED, prompt.status)
+    }
+
+    @Test
+    fun `queued row without attachments still binds once and submits unchanged`() {
+        val fixture = Fixture(queuedConversation())
+        fixture.polls += listOf(false, true)
+
+        fixture.run()
+
+        assertEquals(listOf(emptyList<ComposerAttachment>()), fixture.prepareCalls)
+        assertEquals(listOf("hello"), fixture.submitCalls)
+        assertEquals(PromptStatus.ACCEPTED, fixture.prompt()!!.status)
+    }
+
+    @Test
+    fun `queued row restored across a restart rebinds its attachments after promotion`() {
+        val restored = queuedConversation(attachments = listOf(readyPhoto()))
+        // A restart keeps the row and its attachments; every live closure and upload object is gone.
+        val fixture = Fixture(restored)
+        fixture.polls += listOf(false, true)
+
+        fixture.run()
+
+        assertEquals(1, fixture.cancelCalls.size)
+        assertEquals(listOf(readyPhoto()), fixture.prepareCalls.single())
+        assertEquals(listOf("hello"), fixture.submitCalls)
+        assertEquals(PromptStatus.ACCEPTED, fixture.prompt()!!.status)
+        assertEquals(listOf("photo"), fixture.prompt()!!.attachments.map { it.id })
+    }
+
+    @Test
+    fun `queued row restored into fresh state still binds its attachments on resume`() {
+        val before = queuedConversation(attachments = listOf(readyPhoto()))
+        // A restart keeps the rows and drops every delivery object and every live closure.
+        val restored =
+            before.copy(
+                prompts =
+                    before.prompts.map {
+                        it.copy(promoted = true, queued = false, status = PromptStatus.ACCEPTED, admissionId = null)
+                    },
+            )
+        val fixture = Fixture(restored)
+        fixture.polls += true
+
+        fixture.run()
+
+        assertTrue(fixture.submitCalls.isEmpty())
+        assertEquals(listOf(readyPhoto()), fixture.prompt()!!.attachments)
+        assertEquals(PromptStatus.ACCEPTED, fixture.prompt()!!.status)
+    }
+
     // ── Fixture ──────────────────────────────────────────────────────────
 
     private class Fixture(
@@ -476,9 +650,19 @@ class QueuedPromptDeliveryTest {
         val polls = mutableListOf<Boolean?>()
         var onPoll: (suspend (Fixture) -> Boolean?)? = null
         var onCancel: suspend (Fixture, PendingPrompt) -> Boolean = { _, _ -> true }
-        var onSubmit: suspend (Fixture, String) -> JsonElement? = { _, _ -> acceptedResult() }
+        var onSubmit: suspend (Fixture, PendingPrompt) -> JsonElement? = { _, _ -> acceptedResult() }
+        var onPrepare: suspend (Fixture, PendingPrompt) -> Unit = { current, row ->
+            // Mirrors AppController.bindAttachments: upload a missing path once, keep it on the row.
+            if (row.attachments.any { it.path == null }) {
+                current.conversation =
+                    row.attachments.fold(current.conversation) { conversation, item ->
+                        conversation.attachmentPath(row.id, item.id, "/srv/images/${item.id}.png")
+                    }
+            }
+        }
         val cancelCalls = mutableListOf<PendingPrompt>()
         val submitCalls = mutableListOf<String>()
+        val prepareCalls = mutableListOf<List<ComposerAttachment>>()
         var pollCalls = 0
             private set
 
@@ -501,9 +685,13 @@ class QueuedPromptDeliveryTest {
                     cancelCalls += prompt
                     onCancel(this, prompt)
                 },
-                submit = { text ->
-                    submitCalls += text
-                    onSubmit(this, text)
+                prepare = { row ->
+                    prepareCalls += row.attachments
+                    onPrepare(this, row)
+                },
+                submit = { row ->
+                    submitCalls += row.text
+                    onSubmit(this, row)
                 },
                 waitForCheck = wait,
             )
@@ -559,7 +747,33 @@ private fun acceptedResult(admission: String? = null): JsonElement =
         admission?.let { put("admission_id", it) }
     }
 
-private fun queuedConversation(admission: String? = "adm-1"): Conversation =
-    Conversation(running = true)
-        .submit("p1", "hello", afterRowId = 0)
-        .submitResult("p1", queuedResult(admission))
+private fun queuedConversation(
+    admission: String? = "adm-1",
+    attachments: List<ComposerAttachment> = emptyList(),
+): Conversation {
+    val queued =
+        Conversation(running = true)
+            .submit("p1", "hello", afterRowId = 0)
+            .submitResult("p1", queuedResult(admission))
+    // Rows are written straight onto the prompt: a restored row can own an item whose path is gone.
+    return if (attachments.isEmpty()) {
+        queued
+    } else {
+        queued.copy(prompts = queued.prompts.map { it.copy(attachments = attachments) })
+    }
+}
+
+/** An uploaded photo already owned by a queued row; [path] is what a restart could lose. */
+private fun readyPhoto(
+    id: String = "photo",
+    path: String? = "/srv/images/photo.png",
+): ComposerAttachment =
+    ComposerAttachment(
+        id = id,
+        name = "photo.png",
+        mimeType = "image/png",
+        photo = true,
+        open = { byteArrayOf(1, 2, 3).inputStream() },
+        path = path,
+        uploading = false,
+    )

@@ -458,6 +458,84 @@ class ConversationRowsTest {
     }
 
     @Test
+    fun `a queued row shows its attachment chip until the resend completes`() {
+        val photo =
+            ComposerAttachment(
+                id = "photo",
+                name = "photo.png",
+                mimeType = "image/png",
+                photo = true,
+                open = { byteArrayOf(1, 2, 3).inputStream() },
+                path = "/srv/images/photo.png",
+                uploading = false,
+            )
+        val queued =
+            Conversation(running = true)
+                .attach(photo)
+                .submit("p", "look")
+                .submitResult(
+                    "p",
+                    buildJsonObject {
+                        put("status", "queued")
+                        put("admission_id", "a1")
+                    },
+                )
+
+        val row = queued.liveRows().single { it.id == "prompt:p" }
+        assertEquals("queued: look", row.body)
+        assertEquals("photo: photo.png", row.mediaLabel)
+
+        val uploading = queued.attachmentsUploading("p", setOf("photo"))
+        assertEquals("photo: photo.png uploading", uploading.liveRows().single { it.id == "prompt:p" }.mediaLabel)
+
+        val started = queued.copy(prompts = queued.prompts.map { it.copy(status = PromptStatus.STARTED) })
+        assertEquals("photo: photo.png", started.liveRows().single { it.id == "prompt:p" }.mediaLabel)
+    }
+
+    @Test
+    fun `a bind failure names the attachment and never claims a text-only send`() {
+        val photo =
+            ComposerAttachment(
+                id = "photo",
+                name = "photo.png",
+                mimeType = "image/png",
+                photo = true,
+                open = { byteArrayOf(1, 2, 3).inputStream() },
+                path = null,
+                uploading = false,
+            )
+        // A restored row owns the item while its path is gone, which is exactly what a restart leaves.
+        val conversation =
+            Conversation(running = true)
+                .attach(photo)
+                .submit("p", "look")
+                .copy(
+                    prompts =
+                        listOf(
+                            PendingPrompt(
+                                id = "p",
+                                text = "look",
+                                queued = true,
+                                status = PromptStatus.QUEUED,
+                                attachments = listOf(photo),
+                            ),
+                        ),
+                )
+
+        val failed = conversation.bindFailed("p", "$ATTACHMENT_FAILURE_PREFIX: photo.png: Dashboard unreachable")
+        val rows = failed.liveRows()
+        assertTrue(rows.any { it.body == "$ATTACHMENT_FAILURE_PREFIX: look" })
+        assertTrue(
+            rows.any {
+                it.kind == ThreadMessageKind.Error &&
+                    it.body == "$ATTACHMENT_FAILURE_PREFIX: photo.png: Dashboard unreachable"
+            },
+        )
+        assertTrue(rows.any { it.action == "retry:p" })
+        assertTrue(rows.none { it.kind == ThreadMessageKind.User })
+    }
+
+    @Test
     fun `queue cancellation needs a receipt and streamed caret waits for gateway completion`() {
         val queued =
             Conversation(running = true)

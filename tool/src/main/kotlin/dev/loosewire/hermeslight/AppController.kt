@@ -986,7 +986,7 @@ internal class AppController(
                             if (startup) finishStartup(Route.Thread)
                             onOpened(id)
                         },
-                        submit = ::submit,
+                        submit = { session, text -> submitForRecovery(session, text) },
                         verified = ::verifiedWindow,
                     )
                 try {
@@ -1974,6 +1974,18 @@ internal class AppController(
         }
     }
 
+    /** Recovery owns attachments that lost their upload path; it binds them like a resend. */
+    private fun submitForRecovery(
+        session: String,
+        text: String,
+    ) {
+        val attachments =
+            mutable.value.conversations[session]
+                ?.attachments
+                .orEmpty()
+        submitPrompt(session, text, attachments, rebind = attachments.isNotEmpty())
+    }
+
     fun submit(
         session: String,
         text: String,
@@ -1990,6 +2002,8 @@ internal class AppController(
         session: String,
         text: String,
         attachments: List<ComposerAttachment>,
+        /** A Retry of a row whose attachments were already owned uploads a missing path again. */
+        rebind: Boolean = false,
         onSubmitted: (Boolean) -> Unit = {},
     ) {
         val saved = profile
@@ -2010,7 +2024,7 @@ internal class AppController(
                     ?.rowId ?: 0
             }
         updateConversation(session) { current ->
-            val submitted = current.submit(id, text, baseline, attachments)
+            val submitted = current.submit(id, text, baseline, attachments, rebind = rebind)
             val next =
                 submitted.copy(
                     prompts = submitted.prompts.map { if (it.id == id) it.copy(status = PromptStatus.PREPARING) else it },
@@ -2053,7 +2067,7 @@ internal class AppController(
                             },
                     )
                 }
-                val result = submitAttached(runtime, session, text, queued, attachments, id)
+                val result = submitAttached(runtime, session, text, queued, attachments, id, uploadable = rebind)
                 if (epoch != connectionEpoch) {
                     throw GatewayRpcException("Dashboard connection changed — reconcile before resending", RpcFailureKind.CONNECTION_LOST)
                 }
@@ -2074,6 +2088,8 @@ internal class AppController(
                         it.submitResult(id, null, error.message ?: "Prompt rejected", rejectionCode = error.code)
                     }
                 }
+            } catch (error: AttachmentBindException) {
+                updateConversation(session) { it.bindFailed(id, error.message ?: "attachment was not sent") }
             } catch (error: Exception) {
                 updateConversation(session) { it.submitResult(id, null, error.message ?: "Prompt was not sent") }
             } finally {
@@ -2089,23 +2105,96 @@ internal class AppController(
         queued: Boolean,
         attachments: List<ComposerAttachment>,
         promptId: String,
+        /** A resend/retry uploads any missing path before binding; a live send already uploaded. */
+        uploadable: Boolean = false,
+        /** Binding already done for this resend; a refreshed runtime id still binds again. */
+        prepared: AttachmentBinding? = null,
     ) = runtime.submit(
         session,
         text,
         queued,
         prepare =
-            if (attachments.isEmpty()) {
+            if (attachments.isEmpty() && prepared == null) {
                 null
             } else {
                 { target ->
-                    val prepared = prepareAttachments(target, text, attachments) { method, params -> sessionRequest(method, params) }
-                    updateConversation(session) { current ->
-                        current.copy(prompts = current.prompts.map { if (it.id == promptId) it.copy(wireText = prepared) else it })
+                    if (prepared != null && prepared.target == target) {
+                        prepared.wire
+                    } else {
+                        val current = prepared?.attachments ?: attachments
+                        bindAttachments(session, target, promptId, text, current, uploadable).wire
                     }
-                    prepared
                 }
             },
     )
+
+    /**
+     * Binds a row's attachments to [target] and records the exact wire text. On a resend a missing
+     * upload path is retried from the live source; any failure raises [AttachmentBindException] so
+     * the caller stops instead of submitting text-only.
+     */
+    private suspend fun bindAttachments(
+        session: String,
+        target: String,
+        promptId: String,
+        text: String,
+        attachments: List<ComposerAttachment>,
+        uploadable: Boolean,
+    ): AttachmentBinding {
+        val missing = attachments.filter { it.path == null }.map { it.id }.toSet()
+        if (missing.isNotEmpty()) updateConversation(session) { it.attachmentsUploading(promptId, missing) }
+        val resolved = mutableMapOf<String, String>()
+        val prepared =
+            try {
+                prepareAttachments(
+                    session = target,
+                    text = text,
+                    attachments = attachments,
+                    upload = if (uploadable) { item -> uploadForRebind(session, item) } else null,
+                    onPath = { attachmentId, path ->
+                        resolved[attachmentId] = path
+                        updateConversation(session) { it.attachmentPath(promptId, attachmentId, path) }
+                    },
+                    request = { method, params -> sessionRequest(method, params) },
+                )
+            } catch (error: AttachmentBindException) {
+                updateConversation(session) { it.attachmentsUploadFailure(promptId, error.message ?: "attachment was not sent") }
+                throw error
+            }
+        updateConversation(session) {
+            it.copy(
+                prompts =
+                    it.prompts.map { prompt ->
+                        if (prompt.id == promptId) {
+                            prompt.copy(wireText = prepared, attachments = prompt.attachments.map { item -> item.copy(uploading = false) })
+                        } else {
+                            prompt
+                        }
+                    },
+            )
+        }
+        return AttachmentBinding(
+            target = target,
+            wire = prepared,
+            attachments = attachments.map { item -> resolved[item.id]?.let { item.copy(path = it, uploading = false) } ?: item },
+        )
+    }
+
+    /** Uploads one already-owned attachment again for a resend; the caller keeps its source. */
+    private suspend fun uploadForRebind(
+        session: String,
+        item: ComposerAttachment,
+    ): String {
+        val saved = profile ?: throw AttachmentBindException("${item.name}: not connected to the dashboard")
+        val epoch = connectionEpoch
+        val upload = AttachmentUpload(client, tokenProvider = { saved.takeIf { it.authMode == AuthMode.TOKEN }?.token })
+        val path =
+            withContext(Dispatchers.IO) {
+                upload.upload(Endpoint.parse(saved.endpoint), sessionProfile(session), item.photo, item.name, item.mimeType, item.open)
+            }
+        check(epoch == connectionEpoch) { "Dashboard connection changed — attach again" }
+        return path
+    }
 
     private fun resumeQueuedChecks() {
         val runtime = sessionRuntime ?: return
@@ -2134,6 +2223,7 @@ internal class AppController(
         ) {
             return
         }
+        var latestBinding: AttachmentBinding? = null
         queuedChecks[id] =
             scope.launch {
                 try {
@@ -2166,15 +2256,41 @@ internal class AppController(
                                 status in CANCELLED_STATUSES || outcome in CANCELLED_STATUSES
                             }
                         },
-                        submit = { text ->
+                        prepare = { row ->
+                            if (row.attachments.isNotEmpty()) {
+                                check(epoch == connectionEpoch && foreground) {
+                                    "Dashboard connection changed — prompt was not sent"
+                                }
+                                val binding =
+                                    bindAttachments(
+                                        session = session,
+                                        target = runtime.resume(session),
+                                        promptId = id,
+                                        text = row.text,
+                                        attachments = row.attachments,
+                                        uploadable = true,
+                                    )
+                                check(epoch == connectionEpoch) {
+                                    throw GatewayRpcException(
+                                        "Dashboard connection changed — prompt was not sent",
+                                        RpcFailureKind.CONNECTION_LOST,
+                                    )
+                                }
+                                latestBinding = binding
+                            }
+                        },
+                        submit = { row ->
                             check(epoch == connectionEpoch && foreground) { "Dashboard connection changed — prompt was not sent" }
-                            val attachments =
-                                mutable.value.conversations[session]
-                                    ?.prompts
-                                    ?.firstOrNull { it.id == id }
-                                    ?.attachments
-                                    .orEmpty()
-                            val result = submitAttached(runtime, session, text, queued = false, attachments = attachments, promptId = id)
+                            val result =
+                                submitAttached(
+                                    runtime = runtime,
+                                    session = session,
+                                    text = row.text,
+                                    queued = false,
+                                    attachments = row.attachments,
+                                    promptId = id,
+                                    prepared = latestBinding,
+                                )
                             if (epoch != connectionEpoch) {
                                 throw GatewayRpcException(
                                     "Dashboard connection changed — reconcile before resending",
@@ -2214,7 +2330,7 @@ internal class AppController(
                         it.id == id && it.status == PromptStatus.FAILED && it.rejectionCode != SESSION_CONFLICT_CODE
                     } ?: return
                 updateConversation(session) { it.copy(prompts = it.prompts.filterNot { row -> row.id == id }) }
-                submitPrompt(session, prompt.text, prompt.attachments)
+                submitPrompt(session, prompt.text, prompt.attachments, rebind = true)
             }
             action.startsWith("cancel:") -> cancelQueued(session, action.removePrefix("cancel:"))
             action.startsWith("clarify:tool:") -> activateToolClarify(session, action)
