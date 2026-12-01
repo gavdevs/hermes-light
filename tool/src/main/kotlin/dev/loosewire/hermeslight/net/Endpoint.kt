@@ -38,6 +38,9 @@ class Endpoint private constructor(
 ) {
     val secure: Boolean get() = url.isHttps
 
+    /** The host this endpoint points at; a port/scheme change on the same host keeps credentials. */
+    val host: String get() = url.host
+
     /** Warning for cleartext HTTP; null for HTTPS. */
     val cleartextWarning: String? get() = if (url.isHttps) null else CLEARTEXT_WARNING
 

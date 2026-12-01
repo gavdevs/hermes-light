@@ -452,7 +452,15 @@ internal class AppController(
             scope.launch {
                 val candidate =
                     try {
-                        val endpoint = Endpoint.parse(rawEndpoint).baseUrl
+                        val target = Endpoint.parse(rawEndpoint)
+                        val endpoint = target.baseUrl
+                        // Carry the stored credential across a port/scheme change on the SAME host.
+                        // Without this, editing only the address dropped the token, the connect failed,
+                        // and the failed connect never persisted — so the old endpoint stayed saved.
+                        val carried =
+                            profile?.takeIf {
+                                Endpoint.parseOrNull(it.endpoint)?.host == target.host
+                            }
                         val previous =
                             profile?.takeIf { it.endpoint == endpoint }
                                 ?: Profile(
@@ -461,9 +469,14 @@ internal class AppController(
                                 )
                         previous.copy(
                             authMode = if (passwordMode) AuthMode.PASSWORD else AuthMode.TOKEN,
-                            token = token.trim().takeIf { !passwordMode && it.isNotEmpty() },
-                            username = username.trim().takeIf { passwordMode && it.isNotEmpty() },
-                            password = password.takeIf { passwordMode && it.isNotEmpty() },
+                            token = if (passwordMode) null else token.trim().takeIf { it.isNotEmpty() } ?: carried?.token,
+                            username =
+                                if (passwordMode) {
+                                    username.trim().takeIf { it.isNotEmpty() } ?: carried?.username
+                                } else {
+                                    null
+                                },
+                            password = if (passwordMode) password.takeIf { it.isNotEmpty() } ?: carried?.password else null,
                         )
                     } catch (error: IllegalArgumentException) {
                         mutable.update { it.copy(status = "error: ${error.message}", connecting = false) }

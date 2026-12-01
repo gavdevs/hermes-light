@@ -688,7 +688,9 @@ private fun SetupForm(
             onTokenChange = { token = it },
             onPasswordChange = { password = it },
             onTestConnection = { controller.connect(endpoint, password, token, username, mode == AuthModeUi.Password) },
-            onReconnect = controller::reconnect,
+            // Setup's Reconnect must honour the address on screen: wiring it to controller::reconnect
+            // re-ran the SAVED profile, so an edited Server silently reverted to the old endpoint.
+            onReconnect = { controller.connect(endpoint, password, token, username, mode == AuthModeUi.Password) },
             onBack = back,
         ),
     )

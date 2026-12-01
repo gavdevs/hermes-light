@@ -29,7 +29,7 @@ class SetupEndpointTest {
                 controller.resume()
                 val state = withTimeout(2_000) { controller.state.first { it.initialized } }
                 val form = SetupUi(endpoint = state.endpoint)
-                assertEquals("http://127.0.0.1:9121/", Endpoint.parse(form.endpoint).baseUrl)
+                assertEquals("https://127.0.0.1:9120/", Endpoint.parse(form.endpoint).baseUrl)
                 assertFalse(state.configured)
                 assertNull(store.load())
             } finally {
@@ -41,7 +41,7 @@ class SetupEndpointTest {
     @Test
     fun `Setup default is an editable address and explicit deletion is still invalid`() {
         val form = SetupUi()
-        assertEquals("http://127.0.0.1:9121/", Endpoint.parse(form.endpoint).baseUrl)
+        assertEquals("https://127.0.0.1:9120/", Endpoint.parse(form.endpoint).baseUrl)
         val edited = form.copy(endpoint = "https://hermes.example/dashboard")
         assertEquals("https://hermes.example/dashboard/", Endpoint.parse(edited.endpoint).baseUrl)
         assertFailsWith<IllegalArgumentException> { Endpoint.parse(form.copy(endpoint = "").endpoint) }
