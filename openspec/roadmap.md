@@ -64,6 +64,11 @@ the first row. Host gates pass (654 tests). Default-network delivery uses an add
 callback API; LP3 visual/physical-wheel and Android callback acceptance remain unverified
 (no adb/emulator in this task).
 
+`add-session-ordering-and-return-refresh` follows without a version bump (**0.6.1 / code 124**):
+explicit pinned/activity/id ordering across merged Sessions pages, first-page refresh on Thread
+return and foreground Sessions, and fresh index-zero entry after replacement. Bots keep roster
+order. LP3 visual and physical-wheel acceptance remain excluded by the no-adb/no-emulator rule.
+
 ## Standing constraints
 
 - Six screens maximum: Home (conditional strip + thread), Menu (status + destinations + recents),

@@ -777,10 +777,10 @@ class Api(
                     messageCount = item.message_count.asIntOrNull(),
                     status = item.status,
                     updatedAtEpochMs =
-                        item.last_active.asEpochMillisOrNull()
-                            ?: item.last_activity_at.asEpochMillisOrNull()
-                            ?: item.session_started.asEpochMillisOrNull()
-                            ?: item.started_at.asEpochMillisOrNull(),
+                        item.last_activity_at.asEpochMillisOrNull()
+                            ?: item.last_active.asEpochMillisOrNull()
+                            ?: item.started_at.asEpochMillisOrNull()
+                            ?: item.session_started.asEpochMillisOrNull(),
                     createdAtEpochMs =
                         item.created_at.asEpochMillisOrNull()
                             ?: item.session_started.asEpochMillisOrNull()

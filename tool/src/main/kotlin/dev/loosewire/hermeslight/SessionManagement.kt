@@ -89,7 +89,8 @@ internal class SessionManagement(
                 return
             }
         if (token != searchGeneration || state().sessionsQuery != query) return
-        update { it.copy(sessionsSearch = page, sessionsSearchLoading = false) }
+        val ordered = page.copy(sessions = page.sessions.orderedSessions())
+        update { it.copy(sessionsSearch = ordered, sessionsSearchLoading = false) }
     }
 
     fun showActions(id: String) {

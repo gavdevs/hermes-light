@@ -939,3 +939,61 @@ Rendered LP3 first-paint/layout, actual Android callback delivery and physical-w
 remain unverified; host tests exercise production state and navigation, not rendered pixels.
 Canonical Obsidian vault was unavailable. Intended durable update:
 `local://hermes-light-061-vault-update.md`; no canonical note or hub was changed.
+
+## 2026-11-30 — explicit session ordering and refresh on return (0.6.1 / 124)
+
+OpenSpec: `openspec/changes/add-session-ordering-and-return-refresh/`; implemented requirements
+synced into `openspec/specs/connection-and-scroll/spec.md`.
+
+Sessions now sort every first-page replacement and complete pagination merge client-side:
+pinned first, latest activity descending, then id descending. `last_activity_at` takes precedence
+over the legacy activity field; absent activity falls back to start time. Incoming overlapping
+rows replace previous timestamps and pins before sorting. Search snapshots use the same order.
+Bots retain roster order.
+
+The SDK Sessions show hook reloads the first page on return from Thread or another destination.
+Foreground reconnect already reloads that page, so its active connection job suppresses a second
+show-hook request. Stack return also refreshes an active search. Refreshed first pages renew the
+index-zero viewport revision; pagination preserves it. Session-navigation requests retain a
+separate consumption acknowledgement, avoiding a duplicate load before navigation.
+
+Regression coverage exercises merged pages, pins, refreshed overlapping activity, start fallback,
+present zero activity, modern-field precedence, timestamp/id ties, changed activity on refresh,
+unchanged bot roster, exactly one first-page request after Thread, foreground reload without
+duplication, and refreshed search snapshots.
+
+Package/version unchanged: `dev.loosewire.hermeslight`, **0.6.1 / code 124**.
+SDK: local/development `../light-sdk`, `main`, `e7efa62bd29d001a29a261c4b5f188ebfb12eca3`,
+origin `gavdevs/light-sdk`; pre-existing dirty SDK files untouched. No dependency, permission,
+signing or SDK changes in this task; no official-builder compatibility claim.
+
+No adb/emulator, installation, screenshot, live gateway action, publication or push.
+Rendered LP3/physical-wheel acceptance remains unverified by request. The canonical Obsidian vault
+is unavailable; intended update: `local://hermes-light-session-ordering-vault-update.md`.
+No canonical note or hub changed.
+
+### Verification
+
+Initial requested full gate run: square/color guards and debug assembly passed; ktlint found a
+chain-wrap issue in the new test, and **659 of 661 tests passed**. Both failures were new-fixture
+startup races: one observed the bot roster before loading, and one searched before profile
+initialization. New fixtures now await the settled startup route, and the bot assertion awaits
+the actual roster. No production changes were needed after that run.
+
+After the final test edit:
+
+```sh
+export ANDROID_HOME="$HOME/.local/share/light-tern-toolchain/android-sdk"
+export JAVA_HOME="$HOME/.local/opt/temurin21"
+export PATH="$JAVA_HOME/bin:$PATH"
+scripts/check-square-corners.sh && ./gradlew -Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21" ktlintCheck checkColorLiterals :tool:testDebugUnitTest --tests '*StartupRoutingTest.merged pages*' --tests '*StartupRoutingTest.absent activity*' --tests '*StartupRoutingTest.refresh uses changed*' --tests '*StartupRoutingTest.returning from a thread*' --tests '*StartupRoutingTest.foreground on Sessions*' --tests '*StartupRoutingTest.return to Sessions*' --tests '*SessionManagementTest' --tests '*ScrollPositionsTest' --tests '*VoicePanelTest' --tests '*ProfileRosterTest' --tests '*ApiTest' --tests '*SessionResolverTest' :tool:assembleDebug --continue --console=plain
+```
+
+**Square-corner guard: ok. BUILD SUCCESSFUL in 20s.**
+Final scoped JUnit XML: **92 tests / 7 classes; zero failures, errors or skips**. Includes all six
+new controller scenarios and the search/order, scroll-entry, navigation/draft, roster, REST and
+session-resolution callers. The complete suite was not rerun after the test-only fixes.
+Existing SDK publication and compile-SDK/AGP warnings remain.
+
+APK: `tool/build/outputs/apk/debug/tool-debug.apk`. Generated output metadata confirms
+`dev.loosewire.hermeslight`, **versionCode 124 / versionName 0.6.1**.

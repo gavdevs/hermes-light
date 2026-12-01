@@ -18,6 +18,25 @@ import kotlin.test.assertTrue
 
 class SessionManagementTest {
     @Test
+    fun `search snapshots use pin activity and id order and refreshed timestamps replace old keys`() =
+        runBlocking {
+            val pinned = session("pin", "Chat pin").copy(pinned = true, updatedAtEpochMs = 1)
+            val revived = session("revived", "Chat revived").copy(updatedAtEpochMs = 100)
+            val a = session("a", "Chat a").copy(updatedAtEpochMs = 200)
+            val z = session("z", "Chat z").copy(updatedAtEpochMs = 200)
+            var rows = listOf(revived, a, pinned, z)
+            val fixture = Fixture(AppState(), searchCall = { searchPage(rows) })
+            fixture.management.search("Chat")
+            fixture.management.loadSearch("Chat")
+            assertEquals(listOf("pin", "z", "a", "revived"), fixture.state.visibleSessions().map { it.id })
+
+            rows = listOf(a, revived.copy(updatedAtEpochMs = 300), z, pinned)
+            fixture.management.search("Chat")
+            fixture.management.loadSearch("Chat")
+            assertEquals(listOf("pin", "revived", "z", "a"), fixture.state.visibleSessions().map { it.id })
+        }
+
+    @Test
     fun `session failure stays on its row while the healthy thread renders no error`() {
         val missing = "Not found on the dashboard (HTTP 404)"
         val state =

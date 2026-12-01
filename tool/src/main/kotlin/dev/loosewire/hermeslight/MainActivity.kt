@@ -144,6 +144,7 @@ private class DestinationScreen(
         position.shownRevision++
         controller.resume()
         if (route == Route.Menu) controller.menuShown()
+        if (route == Route.Sessions) controller.sessionsShown()
         if (route == Route.Thread) controller.threadShown()
     }
 
@@ -267,7 +268,7 @@ private fun SimpleLightScreen<Unit>.Surface(
     val conversationFocus = rememberConversationWheelFocus(thread, state.profileVersion)
     LaunchedEffect(state.sessionsRequired) {
         if (state.sessionsRequired) {
-            controller.sessionsShown()
+            controller.consumeSessionsRequest()
             open(controller, route, Route.Sessions, voice)
         }
     }
@@ -607,7 +608,7 @@ private fun SimpleLightScreen<Unit>.Surface(
                             onBack = back,
                             onLongBack = setup,
                         ),
-                        entryRevision = position.shownRevision,
+                        entryRevision = position.shownRevision + state.sessionsRefreshRevision,
                     )
                 }
                 route == Route.Thread -> ThreadScreen(thread, threadActions, conversationFocus)

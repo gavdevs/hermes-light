@@ -41,6 +41,182 @@ import kotlin.test.assertTrue
 
 class StartupRoutingTest {
     @Test
+    fun `return to Sessions also refreshes the active search rather than keeping its old order`() =
+        runBlocking {
+            val rows = AtomicReference(listOf(orderingRow("old", activity = 100), orderingRow("new", activity = 200)))
+            Fixture(prefs = Prefs(), sessionRows = { rows.get() }).use { fixture ->
+                fixture.start()
+                fixture.awaitSettledStartup(Route.Sessions)
+                fixture.consumeStartup()
+                fixture.call { searchSessions("Chat") }
+                withTimeout(3_000) {
+                    fixture.controller.state.first { it.sessionsSearch != null && !it.sessionsSearchLoading }
+                }
+                assertEquals(
+                    listOf("new", "old"),
+                    fixture.controller.state.value
+                        .visibleSessions()
+                        .map { it.id },
+                )
+                val before = fixture.sessionListQueries.size
+
+                rows.set(listOf(orderingRow("old", activity = 300), orderingRow("new", activity = 200)))
+                fixture.call { sessionsShown() }
+                val refreshed =
+                    withTimeout(3_000) {
+                        fixture.controller.state.first {
+                            !it.sessionsLoading && !it.sessionsSearchLoading && it.sessionsSearch != null &&
+                                it.visibleSessions().map { row -> row.id } == listOf("old", "new")
+                        }
+                    }
+                assertEquals("Chat", refreshed.sessionsQuery)
+                assertEquals(before + 2, fixture.sessionListQueries.size)
+                assertTrue(fixture.sessionListQueries.takeLast(2).all { it["offset"] == "0" })
+            }
+        }
+
+    @Test
+    fun `merged pages sort the whole history with pins first and fresh overlapping activity`() =
+        runBlocking {
+            Fixture(
+                prefs = Prefs(),
+                sessionPageSize = 2,
+                sessionRows = {
+                    listOf(
+                        orderingRow("old", activity = 100),
+                        orderingRow("tie-a", activity = 300),
+                        orderingRow("pin-old", activity = 5, pinned = true),
+                        orderingRow("new", activity = 400),
+                        orderingRow("tie-z", activity = 300),
+                        orderingRow("pin-new", activity = 50, pinned = true),
+                        orderingRow("old", activity = 500),
+                    )
+                },
+            ).use { fixture ->
+                fixture.start()
+                fixture.awaitSettledStartup(Route.Sessions)
+                fixture.consumeStartup()
+                fixture.awaitSessions("tie-a", "old")
+                fixture.call { loadSessions() }
+                fixture.awaitSessions("pin-old", "new", "tie-a", "old")
+                fixture.call { loadSessions() }
+                fixture.awaitSessions("pin-new", "pin-old", "new", "tie-z", "tie-a", "old")
+                fixture.call { loadSessions() }
+                val state = fixture.awaitSessions("pin-new", "pin-old", "old", "new", "tie-z", "tie-a")
+                assertFalse(state.sessionsHaveMore)
+                assertEquals(listOf("0", "2", "4", "6"), fixture.sessionListQueries.map { it["offset"] })
+            }
+        }
+
+    @Test
+    fun `absent activity falls back to start while present activity including zero wins`() =
+        runBlocking {
+            Fixture(
+                prefs = Prefs(),
+                sessionRows = {
+                    listOf(
+                        orderingRow("missing-a"),
+                        orderingRow("zero", activity = 0, started = 1000),
+                        orderingRow("activity", activity = 100, started = 900, legacyActivity = 999),
+                        orderingRow("start", started = 200),
+                        orderingRow("missing-z"),
+                    )
+                },
+            ).use { fixture ->
+                fixture.start()
+                fixture.awaitSettledStartup(Route.Sessions)
+                fixture.consumeStartup()
+                val state = fixture.awaitSessions("start", "activity", "zero", "missing-z", "missing-a")
+                assertEquals(200_000L, state.sessions.first().updatedAtEpochMs)
+                assertEquals(100_000L, state.sessions[1].updatedAtEpochMs)
+                assertEquals(0L, state.sessions[2].updatedAtEpochMs)
+            }
+        }
+
+    @Test
+    fun `refresh uses changed activity and keeps ties deterministic regardless of response order`() =
+        runBlocking {
+            val rows =
+                AtomicReference(
+                    listOf(
+                        orderingRow("revived", activity = 100),
+                        orderingRow("a", activity = 200),
+                        orderingRow("z", activity = 200),
+                    ),
+                )
+            Fixture(prefs = Prefs(), sessionRows = { rows.get() }).use { fixture ->
+                fixture.start()
+                fixture.awaitSettledStartup(Route.Sessions)
+                fixture.consumeStartup()
+                fixture.awaitSessions("z", "a", "revived")
+                val initial = withTimeout(3_000) { fixture.controller.state.first { !it.botsLoading && it.bots.size == 2 } }
+                assertEquals(listOf("profile:default", "profile:chef"), initial.bots.map { it.id })
+
+                rows.set(
+                    listOf(
+                        orderingRow("a", activity = 200),
+                        orderingRow("revived", activity = 300),
+                        orderingRow("z", activity = 200),
+                    ),
+                )
+                fixture.call { loadSessions(reset = true) }
+                val refreshed = fixture.awaitSessions("revived", "z", "a")
+                assertEquals(initial.bots, refreshed.bots)
+            }
+        }
+
+    @Test
+    fun `returning from a thread triggers exactly one first page refresh`() =
+        runBlocking {
+            val rows = AtomicReference(listOf(orderingRow("old", activity = 100), orderingRow("new", activity = 200)))
+            Fixture(prefs = Prefs(), sessionRows = { rows.get() }).use { fixture ->
+                fixture.start()
+                fixture.awaitSettledStartup(Route.Sessions)
+                fixture.consumeStartup()
+                fixture.call { sessionsShown() }
+                fixture.awaitSessions("new", "old")
+                val before = fixture.sessionListQueries.size
+                fixture.call {
+                    openSession("old")
+                    threadShown()
+                }
+                fixture.awaitSelected("old-tip")
+                rows.set(listOf(orderingRow("old", activity = 300), orderingRow("new", activity = 200)))
+                fixture.call {
+                    threadHidden()
+                    resume()
+                    sessionsShown()
+                }
+                fixture.awaitSessions("old", "new")
+                assertEquals(before + 1, fixture.sessionListQueries.size)
+                assertEquals("0", fixture.sessionListQueries.last()["offset"])
+            }
+        }
+
+    @Test
+    fun `foreground on Sessions refreshes once through reconnect and reorders outside activity`() =
+        runBlocking {
+            val rows = AtomicReference(listOf(orderingRow("old", activity = 100), orderingRow("new", activity = 200)))
+            Fixture(prefs = Prefs(), sessionRows = { rows.get() }, webSocketConnections = 2).use { fixture ->
+                fixture.start()
+                fixture.awaitSettledStartup(Route.Sessions)
+                fixture.consumeStartup()
+                fixture.call { sessionsShown() }
+                fixture.awaitSessions("new", "old")
+                val before = fixture.sessionListQueries.size
+                fixture.call { pause() }
+                rows.set(listOf(orderingRow("old", activity = 300), orderingRow("new", activity = 200)))
+                fixture.call {
+                    resume()
+                    sessionsShown()
+                }
+                fixture.awaitSessions("old", "new")
+                assertEquals(before + 1, fixture.sessionListQueries.size)
+                assertEquals("0", fixture.sessionListQueries.last()["offset"])
+            }
+        }
+
+    @Test
     fun `new session startup creates once and routes to the thread`() =
         runBlocking {
             Fixture(
@@ -657,6 +833,7 @@ class StartupRoutingTest {
         private val createdHidden: Boolean = false,
         private val titleSessionKey: String? = null,
         private val sessionRows: (String?) -> List<String> = ::defaultSessionRows,
+        private val sessionPageSize: Int = 25,
         private val sessionStatus: (String) -> Int = { 200 },
         webSocketConnections: Int = 1,
         val canonicalSession: AtomicReference<String?> = AtomicReference(null),
@@ -781,12 +958,16 @@ class StartupRoutingTest {
                             200,
                             """{"profiles":[{"name":"default","is_default":true},{"name":"chef"}]}""",
                         )
-                    path == "/api/sessions" -> {
+                    path == "/api/sessions" || path == "/api/sessions/search" -> {
                         sessionListQueries += query
-                        val rows = sessionRows(profile)
+                        val all = sessionRows(profile)
+                        val offset = query["offset"]?.toInt() ?: 0
+                        val limit = minOf(query["limit"]?.toInt() ?: 25, sessionPageSize)
+                        val rows = all.drop(offset).take(limit)
+                        val hasMore = offset + rows.size < all.size
                         request.respondJson(
                             200,
-                            """{"sessions":[${rows.joinToString(",")}],"total":${rows.size},"has_more":false}""",
+                            """{"sessions":[${rows.joinToString(",")}],"total":${all.size},"has_more":$hasMore}""",
                         )
                     }
                     path.startsWith("/api/sessions/") -> {
@@ -904,6 +1085,11 @@ class StartupRoutingTest {
 
         suspend fun call(action: AppController.() -> Unit) = withContext(dispatcher) { controller.action() }
 
+        suspend fun awaitSessions(vararg ids: String): AppState =
+            withTimeout(3_000) {
+                controller.state.first { !it.connecting && !it.sessionsLoading && it.sessions.map { row -> row.id } == ids.toList() }
+            }
+
         /** Finish initial background reads before a test deliberately disconnects its client. */
         private suspend fun awaitIdle() {
             withTimeout(3_000) {
@@ -963,4 +1149,21 @@ private fun sessionRow(
 ): String {
     val stored = storedSessionId?.let { ",\"stored_session_id\":\"$it\"" } ?: ""
     return """{"id":"$id","title":"$title","profile":"$profile","message_count":$messageCount,"last_active":$updatedAt$stored}"""
+}
+
+private fun orderingRow(
+    id: String,
+    activity: Long? = null,
+    started: Long? = null,
+    pinned: Boolean = false,
+    legacyActivity: Long? = null,
+): String {
+    val fields =
+        listOfNotNull(
+            activity?.let { "\"last_activity_at\":$it" },
+            started?.let { "\"started_at\":$it" },
+            legacyActivity?.let { "\"last_active\":$it" },
+        )
+    val timestamps = if (fields.isEmpty()) "" else "," + fields.joinToString(",")
+    return """{"id":"$id","title":"Chat $id","pinned":$pinned$timestamps}"""
 }

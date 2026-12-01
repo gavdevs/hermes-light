@@ -107,6 +107,7 @@ internal data class AppState(
     val sessions: List<SessionSummary> = emptyList(),
     val sessionsLoading: Boolean = false,
     val sessionsHaveMore: Boolean = false,
+    val sessionsRefreshRevision: Int = 0,
     val sessionsQuery: String = "",
     val sessionsSearch: SessionPage? = null,
     val sessionsSearchLoading: Boolean = false,
@@ -924,7 +925,8 @@ internal class AppController(
                     sessionsOffset = offset + page.sessions.size
                     mutable.update {
                         it.copy(
-                            sessions = ((if (reset) emptyList() else it.sessions) + page.sessions).distinctBy { row -> row.id },
+                            sessions = mergeSessionPage(if (reset) emptyList() else it.sessions, page.sessions),
+                            sessionsRefreshRevision = it.sessionsRefreshRevision + if (reset) 1 else 0,
                             sessionsHaveMore = page.hasMore,
                         )
                     }
@@ -1680,8 +1682,16 @@ internal class AppController(
         }
     }
 
-    fun sessionsShown() {
+    fun consumeSessionsRequest() {
         mutable.update { it.copy(sessionsRequired = false) }
+    }
+
+    /** Foreground reconnect already owns a first-page load; stack returns need their own. */
+    fun sessionsShown() {
+        if (!foreground || connectionJob?.isActive == true) return
+        loadSessions(reset = true)
+        val query = mutable.value.sessionsQuery
+        if (query.isNotEmpty()) searchSessions(query)
     }
 
     fun searchSessions(query: String) {
