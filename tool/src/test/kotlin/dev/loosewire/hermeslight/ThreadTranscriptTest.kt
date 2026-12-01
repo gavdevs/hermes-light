@@ -237,8 +237,6 @@ class ThreadTranscriptTest {
             fixture.state =
                 fixture.state.copy(
                     conversations = mapOf("session" to Conversation(composer = "keep this draft")),
-                    positionRow = 99,
-                    positionOffset = 20,
                 )
             fixture.tip = "tip"
             fixture.onResolve = { fixture.latest = window(10, 11) }
@@ -250,8 +248,6 @@ class ThreadTranscriptTest {
             assertEquals(listOf(10, 11), fixture.state.messages.map { it.rowId })
             assertEquals("keep this draft", fixture.state.conversations["tip"]?.composer)
             assertFalse("session" in fixture.state.conversations)
-            assertNull(fixture.state.positionRow)
-            assertEquals(0, fixture.state.positionOffset)
             assertEquals(listOf("session" to "tip"), fixture.adoptions)
         }
 

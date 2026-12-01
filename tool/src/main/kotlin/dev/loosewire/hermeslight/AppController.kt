@@ -29,10 +29,10 @@ import dev.loosewire.hermeslight.net.SessionFence
 import dev.loosewire.hermeslight.net.SessionResolver
 import dev.loosewire.hermeslight.net.SessionRuntime
 import dev.loosewire.hermeslight.net.SignInResult
-import dev.loosewire.hermeslight.net.TicketResult
 import dev.loosewire.hermeslight.net.WsAuthParam
 import dev.loosewire.hermeslight.net.defaultHttpClient
 import dev.loosewire.hermeslight.net.isSessionNotFound
+import dev.loosewire.hermeslight.net.refreshLiveCredential
 import dev.loosewire.hermeslight.ui.DEFAULT_ENDPOINT
 import dev.loosewire.hermeslight.ui.SessionActionUi
 import dev.loosewire.hermeslight.voice.Listener
@@ -130,8 +130,6 @@ internal data class AppState(
     val threadLoading: Boolean = false,
     val threadHasOlder: Boolean = false,
     val threadHasNewer: Boolean = false,
-    val positionRow: Int? = null,
-    val positionOffset: Int = 0,
     val liveSessions: Set<String> = emptySet(),
     val desktopNotices: Map<String, List<DesktopNotice>> = emptyMap(),
     val conversations: Map<String, Conversation> = emptyMap(),
@@ -283,7 +281,6 @@ internal class AppController(
                                 refreshAttention()
                             }
                         }
-                        is GatewayState.AuthFailed -> handshake?.completeExceptionally(IllegalStateException(state.message))
                         else -> Unit
                     }
                 }
@@ -343,6 +340,19 @@ internal class AppController(
                 connectionJob = scope.launch { connectProfile(saved) }
             }
         }
+    }
+
+    fun reconnect() {
+        if (!foreground) return
+        if (connectionJob?.isActive == true || mutable.value.configured) {
+            gateway.reconnect()
+        } else {
+            profile?.let { saved -> connectionJob = scope.launch { connectProfile(saved) } }
+        }
+    }
+
+    fun onNetworkAvailable() {
+        gateway.onNetworkAvailable()
     }
 
     fun threadShown() {
@@ -509,63 +519,70 @@ internal class AppController(
         val restoreLast = mutable.value.prefs.startupMode == StartupMode.LastUsedSession
         if (!persist && (!startupPending || restoreLast)) mutable.value.selectedSession?.let(::refreshLatest)
         try {
-            withTimeout(25_000) {
+            run {
                 val endpoint = Endpoint.parse(candidate.endpoint)
                 var authenticated = candidate
-                val probe = auth.probe(endpoint)
-                mutable.update {
-                    it.copy(
-                        authProviders = (probe as? ProbeResult.Gated)?.providers.orEmpty(),
-                        passwordMode = probe is ProbeResult.Gated,
-                    )
-                }
                 val credential =
-                    when (probe) {
-                        is ProbeResult.Failed -> error(probe.error.message)
-                        is ProbeResult.Open -> {
-                            val token = if (persist) candidate.token ?: probe.token else probe.token ?: candidate.token
-                            if (token.isNullOrBlank()) error("Dashboard did not provide a token; paste one in Setup")
-                            authenticated =
-                                candidate.copy(
-                                    authMode = AuthMode.TOKEN,
-                                    token = token,
-                                    password = null,
-                                    username = null,
-                                    provider = null,
-                                )
-                            WsAuthParam.TOKEN to token
+                    withTimeout(25_000) {
+                        val probe = auth.probe(endpoint)
+                        mutable.update {
+                            it.copy(
+                                authProviders = (probe as? ProbeResult.Gated)?.providers.orEmpty(),
+                                passwordMode = probe is ProbeResult.Gated,
+                            )
                         }
-                        is ProbeResult.Gated -> {
-                            if (candidate.authMode != AuthMode.PASSWORD || candidate.password.isNullOrEmpty()) {
-                                error("Password required — select Sign in in Setup")
+                        when (probe) {
+                            is ProbeResult.Failed -> error(probe.error.message)
+                            is ProbeResult.Open -> {
+                                val token = if (persist) candidate.token ?: probe.token else probe.token ?: candidate.token
+                                if (token.isNullOrBlank()) error("Dashboard did not provide a token; paste one in Setup")
+                                authenticated =
+                                    candidate.copy(
+                                        authMode = AuthMode.TOKEN,
+                                        token = token,
+                                        password = null,
+                                        username = null,
+                                        provider = null,
+                                    )
+                                WsAuthParam.TOKEN to token
                             }
-                            val provider =
-                                probe.providers.firstOrNull { it.supportsPassword }?.name
-                                    ?: error("Dashboard has no supported password sign-in provider")
-                            val login = auth.signIn(endpoint, candidate.username.orEmpty(), candidate.password, provider)
-                            authenticated = candidate.copy(authMode = AuthMode.PASSWORD, token = null, provider = provider)
-                            when (login) {
-                                is SignInResult.Failed -> error(login.error.message)
-                                is SignInResult.Success -> WsAuthParam.TICKET to login.ticket
+                            is ProbeResult.Gated -> {
+                                if (candidate.authMode != AuthMode.PASSWORD || candidate.password.isNullOrEmpty()) {
+                                    error("Password required — select Sign in in Setup")
+                                }
+                                val provider =
+                                    probe.providers.firstOrNull { it.supportsPassword }?.name
+                                        ?: error("Dashboard has no supported password sign-in provider")
+                                val login = auth.signIn(endpoint, candidate.username.orEmpty(), candidate.password, provider)
+                                authenticated = candidate.copy(authMode = AuthMode.PASSWORD, token = null, provider = provider)
+                                when (login) {
+                                    is SignInResult.Failed -> error(login.error.message)
+                                    is SignInResult.Success -> WsAuthParam.TICKET to login.ticket
+                                }
                             }
                         }
                     }
                 handshake = CompletableDeferred()
-                var firstTicket: String? = credential.second
+                var firstCredential: String? = credential.second
                 gateway.onForeground(true)
                 gateway.connect(
                     GatewayConnection(endpoint, credential.first, credential.second) {
-                        if (credential.first == WsAuthParam.TOKEN) {
-                            credential.second
+                        val first = firstCredential
+                        if (first != null) {
+                            firstCredential = null
+                            first
                         } else {
-                            val first = firstTicket
-                            if (first != null) {
-                                firstTicket = null
-                                first
-                            } else {
-                                when (val ticket = auth.mintWsTicket(endpoint)) {
-                                    is TicketResult.Success -> ticket.ticket
-                                    is TicketResult.Failed -> error(ticket.error.message)
+                            val saved =
+                                if (persist && handshake != null) {
+                                    authenticated
+                                } else {
+                                    withContext(Dispatchers.IO) { store.load() }
+                                        ?.takeIf { it.endpoint == candidate.endpoint } ?: authenticated
+                                }
+                            refreshLiveCredential(auth, endpoint, credential.first, saved).also { refreshed ->
+                                if (credential.first == WsAuthParam.TOKEN) {
+                                    authenticated = authenticated.copy(token = refreshed)
+                                    profile = profile?.takeIf { it.endpoint == candidate.endpoint }?.copy(token = refreshed)
                                 }
                             }
                         }
@@ -999,7 +1016,6 @@ internal class AppController(
         modelFenceEpoch = -1
         confirmedSessionModel = null
         confirmedSessionModelSession = null
-        val row = saved.readPositions[id]
         val summaryModel =
             (
                 mutable.value.sessions
@@ -1017,11 +1033,9 @@ internal class AppController(
             it.copy(
                 selectedSession = id,
                 messages = if (it.selectedSession == id) it.messages else emptyList(),
-                positionRow = row,
                 threadHasOlder = if (it.selectedSession == id) it.threadHasOlder else false,
                 threadHasNewer = if (it.selectedSession == id) it.threadHasNewer else false,
                 sessionsRequired = false,
-                positionOffset = saved.readOffsets[id] ?: 0,
                 threadLoading = true,
                 operationError = null,
                 modelSelector =
@@ -1037,17 +1051,7 @@ internal class AppController(
         threadJob =
             scope.launch {
                 try {
-                    val target =
-                        try {
-                            transcript(saved, epoch).open(id, row)
-                        } finally {
-                            // A stale reading anchor must not prevent a latest-window refresh.
-                            if (row != null && foreground && epoch == connectionEpoch) {
-                                mutable.value.selectedSession
-                                    ?.takeIf { it == storedId(id) }
-                                    ?.let(::refreshLatest)
-                            }
-                        }
+                    val target = transcript(saved, epoch).open(id, null)
                     if (epoch != connectionEpoch || mutable.value.selectedSession != target) return@launch
                     checkNotNull(runtime) { "Not connected to the dashboard — session was not resumed" }.resume(target)
                     if (epoch == connectionEpoch && mutable.value.selectedSession == target) {
@@ -1236,7 +1240,6 @@ internal class AppController(
                 sessionsLoading = false,
                 sessionsHaveMore = true,
                 messages = emptyList(),
-                positionRow = null,
                 sessionsQuery = "",
                 sessionsSearch = null,
                 sessionsSearchLoading = false,
@@ -1627,14 +1630,6 @@ internal class AppController(
     }
 
     private fun jsonInt(element: JsonElement?): Int? = (element as? JsonPrimitive)?.content?.toIntOrNull()
-
-    fun refreshReadPosition() {
-        val saved = profile ?: return
-        val session = mutable.value.selectedSession ?: return
-        mutable.update {
-            it.copy(positionRow = saved.readPositions[session], positionOffset = saved.readOffsets[session] ?: 0)
-        }
-    }
 
     fun rememberPosition(
         sessionId: String,

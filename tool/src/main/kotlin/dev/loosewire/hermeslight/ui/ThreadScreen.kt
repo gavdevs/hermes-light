@@ -20,7 +20,7 @@ import dev.loosewire.hermeslight.blockingDecisionFocusId
 import dev.loosewire.hermeslight.hw.WheelTurnSensitivity
 import dev.loosewire.hermeslight.ui.common.HintLine
 import dev.loosewire.hermeslight.ui.common.ThreadNotices
-import dev.loosewire.hermeslight.ui.common.ThreadView
+import dev.loosewire.hermeslight.ui.common.ThreadPane
 import dev.loosewire.hermeslight.ui.common.WheelScroll
 import dev.loosewire.hermeslight.ui.common.rememberThreadReader
 
@@ -51,7 +51,6 @@ internal fun ThreadScreen(
         rememberThreadReader(
             sessionId = state.sessionId,
             messages = rows,
-            position = state.position,
             onPositionChanged = actions.onPositionChanged,
             onAction = actions.onAction,
             initialFocusId = decisionFocusId,
@@ -88,7 +87,12 @@ internal fun ThreadScreen(
         if (state.canSendDraft()) actions.onSubmit(state.composer)
     }
     // A stop target that no longer exists never keeps focus: fall back to Send immediately.
-    val wheelFocus = if (focus == ThreadWheelFocus.Stop && !state.running) ThreadWheelFocus.Send else focus
+    val wheelFocus =
+        when {
+            focus == ThreadWheelFocus.Stop && !state.running -> ThreadWheelFocus.Send
+            focus == ThreadWheelFocus.Latest && !reader.showLatest -> ThreadWheelFocus.Composer
+            else -> focus
+        }
 
     val openFile = reader.openFile?.file
     val fileState by rememberFileReadState(openFile?.path, actions.readFile)
@@ -139,6 +143,7 @@ internal fun ThreadScreen(
                             hasMessages = state.messages.isNotEmpty(),
                             hasAttachments = state.attachments.isNotEmpty(),
                             running = state.running,
+                            hasLatest = reader.showLatest,
                         )
             }
         },
@@ -162,6 +167,10 @@ internal fun ThreadScreen(
                     ThreadWheelFocus.Stop -> actions.onAction("stop")
                     ThreadWheelFocus.Composer -> actions.onAction("compose")
                     ThreadWheelFocus.Send -> sendDraft()
+                    ThreadWheelFocus.Latest -> {
+                        reader.jumpToLatest()
+                        focus = ThreadWheelFocus.Composer
+                    }
                 }
             }
         },
@@ -207,7 +216,7 @@ internal fun ThreadScreen(
                 }
 
                 ThreadNotices(notices = state.notices)
-                ThreadView(
+                ThreadPane(
                     messages = rows,
                     emptyText = state.emptyText,
                     reader = reader,
@@ -218,6 +227,11 @@ internal fun ThreadScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 0.3f.gridUnitsAsDp()),
                     showFocus = focus == ThreadWheelFocus.Thread,
+                    latestFocused = wheelFocus == ThreadWheelFocus.Latest,
+                    onLatest = {
+                        reader.jumpToLatest()
+                        if (focus == ThreadWheelFocus.Latest) focus = ThreadWheelFocus.Composer
+                    },
                 )
                 MessageComposer(
                     state = state,

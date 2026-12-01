@@ -136,8 +136,6 @@ internal fun AppState.adoptThreadSession(
         selectedSession = tip,
         createdSession = if (createdSession == source) tip else createdSession,
         messages = emptyList(),
-        positionRow = null,
-        positionOffset = 0,
         threadHasOlder = false,
         threadHasNewer = false,
         conversations = (conversations - source).let { if (conversation == null) it else it + (tip to conversation) },

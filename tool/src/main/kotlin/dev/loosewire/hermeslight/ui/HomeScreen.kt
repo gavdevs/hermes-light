@@ -17,7 +17,7 @@ import com.thelightphone.sdk.ui.gridUnitsAsDp
 import dev.loosewire.hermeslight.blockingDecisionFocusId
 import dev.loosewire.hermeslight.hw.WheelTurnSensitivity
 import dev.loosewire.hermeslight.ui.common.HintLine
-import dev.loosewire.hermeslight.ui.common.ThreadView
+import dev.loosewire.hermeslight.ui.common.ThreadPane
 import dev.loosewire.hermeslight.ui.common.WheelScroll
 import dev.loosewire.hermeslight.ui.common.rememberThreadReader
 
@@ -43,7 +43,6 @@ internal fun HomeScreen(
         rememberThreadReader(
             sessionId = thread.sessionId,
             messages = rows,
-            position = thread.position,
             onPositionChanged = actions.threadActions.onPositionChanged,
             onActivate = { message -> actions.onOpenThread(message.id) },
             onAction = actions.threadActions.onAction,
@@ -53,6 +52,7 @@ internal fun HomeScreen(
         when {
             focus == HomeWheelFocus.Status && state.statusStrip == null -> HomeWheelFocus.Menu
             focus == HomeWheelFocus.Stop && !thread.running -> HomeWheelFocus.Send
+            focus == HomeWheelFocus.Latest && !reader.showLatest -> HomeWheelFocus.Composer
             else -> focus
         }
     LaunchedEffect(state.statusStrip == null, thread.running) {
@@ -138,6 +138,7 @@ internal fun HomeScreen(
                         hasStatus = state.statusStrip != null,
                         hasAttachments = thread.attachments.isNotEmpty(),
                         running = thread.running,
+                        hasLatest = reader.showLatest,
                     )
             }
         },
@@ -151,6 +152,10 @@ internal fun HomeScreen(
                     HomeWheelFocus.Stop -> actions.threadActions.onAction("stop")
                     HomeWheelFocus.Composer -> actions.threadActions.onAction("compose")
                     HomeWheelFocus.Send -> sendDraft()
+                    HomeWheelFocus.Latest -> {
+                        reader.jumpToLatest()
+                        focus = HomeWheelFocus.Composer
+                    }
                     HomeWheelFocus.Menu -> actions.onOpenMenu()
                     HomeWheelFocus.Status -> state.statusStrip?.let { actions.onOpenStatus(it.sessionId) }
                 }
@@ -190,7 +195,7 @@ internal fun HomeScreen(
                     focused = wheelFocus == HomeWheelFocus.Status,
                     onOpen = actions.onOpenStatus,
                 )
-                ThreadView(
+                ThreadPane(
                     messages = rows,
                     emptyText = thread.emptyText,
                     reader = reader,
@@ -201,6 +206,11 @@ internal fun HomeScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 0.3f.gridUnitsAsDp()),
                     showFocus = wheelFocus == HomeWheelFocus.Thread,
+                    latestFocused = wheelFocus == HomeWheelFocus.Latest,
+                    onLatest = {
+                        reader.jumpToLatest()
+                        if (focus == HomeWheelFocus.Latest) focus = HomeWheelFocus.Composer
+                    },
                 )
                 thread.voiceFeedback?.let { HintLine(it) }
                 MessageComposer(

@@ -862,3 +862,80 @@ No adb/emulator, installation, screenshot, live gateway action, publication or p
 Rendered LP3 layout and physical-wheel acceptance remain unverified by request.
 Canonical Obsidian vault unavailable; intended update:
 `local://hermes-light-038-vault-update.md`. No canonical note or hub was changed.
+
+## 2026-11-30 — reconnect recovery and scroll entry (0.6.1 / 124)
+
+OpenSpec: `openspec/changes/fix-reconnect-and-scroll/`, implemented A before B; synced requirements
+in `openspec/specs/connection-and-scroll/spec.md`.
+
+### A — Connection recovery
+
+Shared and isolated clients now have the same 20-second WebSocket heartbeat, with REST timeouts
+unchanged (connect 10 seconds, read/write 20 seconds). A missed pong follows ordinary transport
+failure, generation invalidation and bounded redial. Sign-in rejection retries after 30, 60, 120,
+then 300 seconds repeatedly. Every replacement dial re-probes the dashboard and reads the current
+token or mints a fresh ticket; expired gated cookies trigger saved-password sign-in. Missing
+credentials never fall back to a spent ticket. Handshake success resets both retry ladders.
+
+The controller no longer turns an initially rejected handshake into a manual disconnect or lets
+the initial preparation watchdog cancel the slow retry ladder. Foreground and default-network
+availability redial immediately, while manual disconnect, background and missing-target guards
+remain intact. Menu and Setup expose wheel/touch Reconnect; rejected sign-in remains a visible
+`sign-in rejected — retrying` warning.
+
+Default-network notifications require an additive local SDK API:
+`../light-sdk/sdk/client/src/main/kotlin/com/thelightphone/sdk/LightConnectivity.kt`,
+`observeDefaultNetworkAvailable()`. It uses `registerDefaultNetworkCallback`, emits every
+`onAvailable` (including same-status handovers), and unregisters on collector cancellation.
+No Android context escape, existing status-observer behavior change, dependency or protocol change.
+`ACCESS_NETWORK_STATE` is declared in `tool/lighttool.toml` through the SDK permission allowlist.
+
+### B — Scroll entry and latest control
+
+Thread opens fetch the latest window, not the persisted read-marker window. The reader requests
+the final row before layout and reveals content after bottom alignment, avoiding a visible top
+entry. Refresh, streaming growth and completion follow the tail while attached; scrolling away
+retains the reading anchor. Unchanged rows while typing do not reset the viewport. Tail following
+also advances wheel selection to the latest row, so downward scrolling does not jump to an older
+off-screen selection.
+
+Home and Thread share a 44 dp square-framed SDK arrow control beside the composer when detached.
+Touch or an explicit wheel step after Send jumps to latest and resumes following; appearing never
+requests keyboard or wheel focus. Sessions and Bots use fresh index-zero viewports on each SDK
+screen-show revision, never a selected-row or saved-list anchor. Search-sheet local anchoring is
+preserved within an open Sessions screen; list/thread boundaries remain non-wrapping.
+
+### Final verification
+
+```sh
+export ANDROID_HOME="$HOME/.local/share/light-tern-toolchain/android-sdk"
+export JAVA_HOME="$HOME/.local/opt/temurin21"
+export PATH="$JAVA_HOME/bin:$PATH"
+scripts/check-square-corners.sh && ./gradlew -Porg.gradle.java.installations.paths="$HOME/.local/share/light-tern-toolchain/jdk17,$HOME/.local/opt/temurin21" ktlintCheck checkColorLiterals :tool:testDebugUnitTest :tool:assembleDebug --continue --console=plain
+```
+
+After the last code/test edit: **Square-corner guard: ok. BUILD SUCCESSFUL in 1m 16s.**
+JUnit XML: **654 tests / 67 classes; zero failures, errors or skips**.
+Coverage includes heartbeat and missed pong, 4401/4403 and HTTP 401/403 recovery, the repeated
+authentication ladder, handshake reset, foreground/network recovery, manual disconnect across
+both ladders, current token reads, expired-cookie renewal, detached/attached refresh, jump
+activation, composer navigation, non-wrapping boundaries and list re-entry at zero.
+
+Targeted classes: GatewayRecovery (12), GatewayLifecycle (2), GatewayTransport (18),
+ConnectionRecovery (3), LiveCredentialProvider (3), ScrollPositions (5), ConversationRows (20),
+ConversationWheelFocus (3), ThreadRefresh (4), ThreadTranscript (22), all passing.
+Earlier verification caught formatting, protected-context access, a removed footer index, and a
+JUnit expression-body return type; all were corrected before the final green run.
+
+APK: `tool/build/outputs/apk/debug/tool-debug.apk`. Generated output metadata confirms
+`dev.loosewire.hermeslight`, **versionCode 124 / versionName 0.6.1**.
+SDK base: local/development `../light-sdk`, `main`, `e7efa62bd29d001a29a261c4b5f188ebfb12eca3`,
+origin `gavdevs/light-sdk`. Existing dirty SDK changes were preserved. The new callback API is
+required to rebuild this app; this is not an upstream-approved or official-builder compatibility
+claim. Existing SDK publication, compile-SDK/AGP and unrelated Kotlin warnings remain.
+
+No adb/emulator, installation, screenshot, live gateway action, publication or push.
+Rendered LP3 first-paint/layout, actual Android callback delivery and physical-wheel acceptance
+remain unverified; host tests exercise production state and navigation, not rendered pixels.
+Canonical Obsidian vault was unavailable. Intended durable update:
+`local://hermes-light-061-vault-update.md`; no canonical note or hub was changed.

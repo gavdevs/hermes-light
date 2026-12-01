@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -17,7 +16,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import com.thelightphone.sdk.ui.LightBarButton
@@ -33,8 +31,7 @@ import dev.loosewire.hermeslight.ui.common.FocusRow
 import dev.loosewire.hermeslight.ui.common.HintLine
 import dev.loosewire.hermeslight.ui.common.StatusLine
 import dev.loosewire.hermeslight.ui.common.WheelScroll
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.filter
+import dev.loosewire.hermeslight.ui.common.rememberTopListState
 
 private const val RETRY_THROTTLE_MS = 250L
 internal val IGNORE_BOT_HOLD: () -> Unit = {}
@@ -47,21 +44,16 @@ internal val IGNORE_BOT_HOLD: () -> Unit = {}
 fun BotsScreen(
     state: BotsUi,
     actions: BotsActions,
+    entryRevision: Int = 0,
 ) {
     val colors = LightThemeTokens.colors
-    val listState = rememberLazyListState()
+    val listState = rememberTopListState(state.profileId, entryRevision)
     val currentState by rememberUpdatedState(state)
     val currentActions by rememberUpdatedState(actions)
     val retryIndex = state.bots.size
     val showRetry = state.loadError != null || (!state.loading && state.bots.isEmpty())
-    val initialMaxRow = if (showRetry) retryIndex else state.bots.lastIndex.coerceAtLeast(0)
-    var focusRow by remember(state.profileId) {
-        mutableIntStateOf(
-            (state.position?.index ?: state.bots.indexOfFirst { it.id == state.selectedBotId })
-                .coerceIn(0, initialMaxRow),
-        )
-    }
-    var initialApplied by remember(state.profileId) { mutableStateOf(false) }
+    var focusRow by remember(state.profileId, entryRevision) { mutableIntStateOf(0) }
+    var initialApplied by remember(state.profileId, entryRevision) { mutableStateOf(false) }
     var lastRetryAt by remember(state.profileId) { mutableStateOf(0L) }
 
     fun retry() {
@@ -72,15 +64,10 @@ fun BotsScreen(
         }
     }
 
-    LaunchedEffect(state.profileId, state.bots.size, state.loading, state.loadError) {
+    LaunchedEffect(state.profileId, entryRevision, state.bots.size, state.loading, state.loadError) {
         if (!initialApplied && state.bots.isNotEmpty()) {
-            val index =
-                (
-                    state.position?.index
-                        ?: state.bots.indexOfFirst { it.id == state.selectedBotId }
-                ).coerceIn(0, state.bots.lastIndex)
-            focusRow = index
-            listState.scrollToItem(index, state.position?.offsetPx ?: 0)
+            focusRow = 0
+            listState.scrollToItem(0, 0)
             initialApplied = true
         }
         val maxRow = if (showRetry) state.bots.size else state.bots.lastIndex.coerceAtLeast(0)
@@ -94,23 +81,6 @@ fun BotsScreen(
         ) {
             listState.animateScrollToItem(focusRow)
         }
-    }
-
-    LaunchedEffect(listState, state.bots.size, initialApplied) {
-        if (!initialApplied) return@LaunchedEffect
-        snapshotFlow {
-            Triple(
-                listState.firstVisibleItemIndex,
-                listState.firstVisibleItemScrollOffset,
-                listState.isScrollInProgress,
-            )
-        }.filter { !it.third }
-            .collect { (index, offset, _) ->
-                val bots = currentState.bots
-                if (bots.isEmpty()) return@collect
-                val clamped = index.coerceIn(0, bots.lastIndex)
-                currentActions.onPositionChanged(ListPosition(clamped, offset))
-            }
     }
 
     WheelScroll(

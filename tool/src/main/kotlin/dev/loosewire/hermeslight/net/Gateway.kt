@@ -50,9 +50,15 @@ sealed interface GatewayState {
         val lastError: String? = null,
     ) : GatewayState
 
-    /** The dashboard rejected the credential; automatic retries stop until the app reconnects. */
+    /**
+     * The dashboard rejected the credential. This is recoverable: the Gateway keeps retrying on
+     * the sign-in ladder and re-runs the credential provider on every dial, so [message] is
+     * context for diagnostics, not a terminal error.
+     */
     data class AuthFailed(
         val message: String,
+        val attempt: Int = 1,
+        val delayMillis: Long = 0L,
     ) : GatewayState
 }
 
@@ -73,6 +79,11 @@ data class GatewayConfig(
     val maxBackoffMillis: Long = 30_000L,
     val factor: Double = 2.0,
     val handshakeTimeoutMillis: Long = 15_000L,
+    /**
+     * Sign-in rejection retries. The ladder is walked in order and its last entry repeats for
+     * every later attempt: 30s, 60s, 120s, then 300s forever.
+     */
+    val authRetryDelaysMillis: List<Long> = listOf(30_000L, 60_000L, 120_000L, 300_000L),
 ) {
     init {
         require(initialBackoffMillis > 0) { "initialBackoffMillis must be positive" }
@@ -81,8 +92,26 @@ data class GatewayConfig(
         }
         require(factor >= 1.0) { "Backoff factor must be at least 1" }
         require(handshakeTimeoutMillis > 0) { "handshakeTimeoutMillis must be positive" }
+        require(authRetryDelaysMillis.isNotEmpty()) { "authRetryDelaysMillis must not be empty" }
+        require(authRetryDelaysMillis.all { it > 0 }) { "authRetryDelaysMillis entries must be positive" }
     }
 }
+
+/**
+ * Delay before the next sign-in retry. [attempt] is 1-based and saturates at [MAX_RETRY_STEPS] so
+ * a long outage cannot overflow; the final ladder entry repeats for every later attempt.
+ */
+internal fun authRetryDelayMillis(
+    config: GatewayConfig,
+    attempt: Int,
+): Long {
+    require(attempt >= 1) { "attempt must be at least 1" }
+    val delays = config.authRetryDelaysMillis
+    return delays[minOf(attempt - 1, MAX_RETRY_STEPS, delays.lastIndex)]
+}
+
+/** Retry counters saturate here: far beyond any real outage, small enough to stay overflow-safe. */
+private const val MAX_RETRY_STEPS = 1_000_000
 
 private const val MAX_BACKOFF_STEPS = 64
 
@@ -230,8 +259,11 @@ private fun addLiteralRedactions(
  * prompts surface as events and are answered with explicit `approval.respond` / `clarify.respond`
  * calls through [request].
  *
- * Reconnects back off exponentially while the app is foregrounded and the scope is alive. Listener
- * callbacks are dispatched on [scope], so a main-dispatcher scope keeps UI state on the main thread.
+ * Reconnects back off exponentially while the app is foregrounded and the scope is alive. A
+ * rejected sign-in is recoverable and uses a slower ladder (30/60/120/300s, then 300s), and every
+ * dial re-runs [GatewayConnection.credentialProvider] so a refresh can replace a dead credential.
+ * Listener callbacks are dispatched on [scope], so a main-dispatcher scope keeps UI state on the
+ * main thread.
  *
  * [request] sends one command and waits for its correlated reply id. Commands are never replayed:
  * a replacement connection, backgrounding, disconnect, or transport failure fails outstanding
@@ -262,6 +294,8 @@ class Gateway(
     private var generation: Int = 0
     private var stateVersion: Int = 0
     private var attempt: Int = 0
+    private var authAttempt: Int = 0
+    private var authRetryActive: Boolean = false
     private var reconnectToken: Int = 0
     private var reconnectJob: Job? = null
     private var handshakeJob: Job? = null
@@ -280,6 +314,8 @@ class Gateway(
             target = connection
             manualDisconnect = false
             attempt = 0
+            authAttempt = 0
+            authRetryActive = false
             connected = false
             generation += 1
             reconnectToken += 1
@@ -304,15 +340,50 @@ class Gateway(
         }
     }
 
+    /**
+     * Explicit user reconnect: clears the manual stop and redials at once. Automatic recovery
+     * ([onNetworkAvailable], foregrounding, and the retry ladders) never clears a manual stop.
+     */
     fun reconnect() {
-        val connection =
-            synchronized(lock) {
-                if (target == null) return
-                manualDisconnect = false
-                target
-            } ?: return
-        if (!foreground) return
+        val connection: GatewayConnection
+        synchronized(lock) {
+            if (!foreground) return
+            connection = target ?: return
+            manualDisconnect = false
+        }
         connect(connection)
+    }
+
+    /**
+     * The default network came back. If a target is stored, the app is foregrounded, the user did
+     * not disconnect manually, and no socket is up yet, redial immediately with both retry counters
+     * reset. Otherwise this is a no-op: a connected gateway is not disturbed and a backgrounded or
+     * manually disconnected app stays down.
+     */
+    fun onNetworkAvailable() {
+        val outstanding: List<PendingCall>
+        val previous: WebSocket?
+        synchronized(lock) {
+            if (!foreground || manualDisconnect || target == null || connected) return
+            attempt = 0
+            authAttempt = 0
+            authRetryActive = false
+            generation += 1
+            reconnectToken += 1
+            reconnectJob?.cancel()
+            reconnectJob = null
+            handshakeJob?.cancel()
+            handshakeJob = null
+            dialJob?.cancel()
+            dialJob = null
+            outstanding = takePendingCallsLocked()
+            previous = socket
+            socket = null
+        }
+        failPendingCalls(outstanding, "a network change")
+        previous?.cancel()
+        setState(GatewayState.Connecting)
+        openSocket()
     }
 
     /**
@@ -544,11 +615,22 @@ class Gateway(
             if (value) {
                 closeSocket = null
                 outstanding = emptyList()
-                resume =
-                    target != null &&
-                    !manualDisconnect &&
-                    !connected &&
-                    state !is GatewayState.AuthFailed
+                // Foregrounding resumes any stored target that was not manually stopped, even
+                // after a sign-in rejection: both ladders restart from their first attempt.
+                resume = target != null && !manualDisconnect && !connected
+                if (resume) {
+                    attempt = 0
+                    authAttempt = 0
+                    authRetryActive = false
+                    generation += 1
+                    reconnectToken += 1
+                    reconnectJob?.cancel()
+                    reconnectJob = null
+                    handshakeJob?.cancel()
+                    handshakeJob = null
+                    dialJob?.cancel()
+                    dialJob = null
+                }
             } else {
                 generation += 1
                 reconnectToken += 1
@@ -587,16 +669,27 @@ class Gateway(
         setState(GatewayState.Connecting)
         val job =
             scope.launch(start = CoroutineStart.LAZY) {
+                // Every dial invokes the provider. A provider that returns null/blank is a failed
+                // dial, never a reason to replay the connection's original (possibly stale)
+                // credential.
+                val provider = connection.credentialProvider
                 val credential =
-                    try {
-                        connection.credentialProvider?.invoke() ?: connection.credential
-                    } catch (exception: CancellationException) {
-                        throw exception
-                    } catch (_: Exception) {
-                        null
+                    if (provider != null) {
+                        try {
+                            provider.invoke()
+                        } catch (exception: CancellationException) {
+                            throw exception
+                        } catch (_: Exception) {
+                            null
+                        }
+                    } else {
+                        connection.credential
                     }
                 if (!isCurrent(socketGeneration)) return@launch
                 if (credential.isNullOrBlank()) {
+                    // A provider that cannot produce a credential is a dial failure, not proof the
+                    // dashboard rejected it: an unreachable dashboard must keep the transport
+                    // backoff. Only a dial already on the sign-in ladder keeps the slow cadence.
                     handleTransportFailure(
                         generation = socketGeneration,
                         message = "Could not obtain a live session credential",
@@ -659,7 +752,10 @@ class Gateway(
         synchronized(lock) {
             if (socketGeneration != generation) return
             connected = true
+            // A completed handshake is the success signal for both ladders.
             attempt = 0
+            authAttempt = 0
+            authRetryActive = false
             handshakeJob?.cancel()
             handshakeJob = null
         }
@@ -696,6 +792,14 @@ class Gateway(
         webSocket.send(frame)
     }
 
+    /**
+     * One failed dial. Every pending call is failed and the socket dropped. A sign-in rejection, or
+     * any failure while the sign-in ladder is already active, stays on that slow ladder so a
+     * dashboard that keeps rejecting sign-in keeps the slow cadence. Everything else, including a
+     * credential that could not be obtained, uses the transport backoff: an unreachable dashboard
+     * is not a rejected sign-in. Both paths re-run the credential provider, so recovery never
+     * replays a stale credential.
+     */
     private fun handleTransportFailure(
         generation: Int,
         message: String,
@@ -703,6 +807,7 @@ class Gateway(
     ) {
         val socketToCancel: WebSocket?
         val outstanding: List<PendingCall>
+        val keepAuthRetry: Boolean
         synchronized(lock) {
             if (generation != this.generation) return
             this.generation += 1
@@ -716,25 +821,54 @@ class Gateway(
             reconnectJob = null
             dialJob?.cancel()
             dialJob = null
+            keepAuthRetry = authRetryActive
         }
         failPendingCalls(outstanding, "the connection closing")
         socketToCancel?.cancel()
-        if (authFailure) {
-            setState(GatewayState.AuthFailed(message))
+        if (authFailure || keepAuthRetry) {
+            scheduleAuthRetry(message)
         } else {
             scheduleReconnect(message)
         }
     }
 
+    /**
+     * Transport recovery: exponential backoff bounded by [GatewayConfig.maxBackoffMillis], reset
+     * only by a completed handshake, an explicit reconnect/network recovery, or foreground resume.
+     */
     private fun scheduleReconnect(lastError: String) {
         val attemptNumber: Int
         val delayMillis: Long
+        synchronized(lock) {
+            if (manualDisconnect || !foreground || target == null) return
+            attempt = (attempt + 1).coerceAtMost(MAX_RETRY_STEPS)
+            attemptNumber = attempt
+            authRetryActive = false
+            delayMillis = backoffDelayMillis(config, attempt)
+        }
+        scheduleRetry(delayMillis, GatewayState.Reconnecting(attemptNumber, delayMillis, lastError))
+    }
+
+    /** Sign-in recovery: 30/60/120/300s, then 300s repeatedly, until a handshake succeeds. */
+    private fun scheduleAuthRetry(message: String) {
+        val attemptNumber: Int
+        val delayMillis: Long
+        synchronized(lock) {
+            if (manualDisconnect || !foreground || target == null) return
+            authAttempt = (authAttempt + 1).coerceAtMost(MAX_RETRY_STEPS)
+            attemptNumber = authAttempt
+            authRetryActive = true
+            delayMillis = authRetryDelayMillis(config, attemptNumber)
+        }
+        scheduleRetry(delayMillis, GatewayState.AuthFailed(message, attemptNumber, delayMillis))
+    }
+
+    private fun scheduleRetry(
+        delayMillis: Long,
+        state: GatewayState,
+    ) {
         val token: Int
         synchronized(lock) {
-            if (manualDisconnect || !foreground || target == null || state is GatewayState.AuthFailed) return
-            attempt += 1
-            attemptNumber = attempt
-            delayMillis = backoffDelayMillis(config, attempt)
             token = ++reconnectToken
             reconnectJob?.cancel()
             reconnectJob =
@@ -752,13 +886,7 @@ class Gateway(
                     if (shouldOpen) openSocket()
                 }
         }
-        setState(
-            GatewayState.Reconnecting(
-                attempt = attemptNumber,
-                delayMillis = delayMillis,
-                lastError = lastError,
-            ),
-        )
+        setState(state)
     }
 
     private fun isCurrent(socketGeneration: Int): Boolean =

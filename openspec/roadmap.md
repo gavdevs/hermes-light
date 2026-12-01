@@ -57,6 +57,13 @@ The composer shares the row focus mark; opening the SDK keyboard retains wheel s
 Message controls reader row is superseded by direct composer access. Group 14 decision attention
 remains unchanged. No adb/emulator is allowed; physical-wheel and visual acceptance remain pending.
 
+`fix-reconnect-and-scroll` delivers **0.6.1 / code 124**, reconnect recovery before scroll entry:
+heartbeat and bounded sign-in retries, fresh credentials, foreground/default-network recovery,
+explicit Reconnect, thread entry at latest, detached jump-to-latest, and Sessions/Bots entry at
+the first row. Host gates pass (654 tests). Default-network delivery uses an additive local SDK
+callback API; LP3 visual/physical-wheel and Android callback acceptance remain unverified
+(no adb/emulator in this task).
+
 ## Standing constraints
 
 - Six screens maximum: Home (conditional strip + thread), Menu (status + destinations + recents),

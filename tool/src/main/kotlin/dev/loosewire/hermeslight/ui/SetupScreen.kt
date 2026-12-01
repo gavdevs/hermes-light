@@ -54,6 +54,7 @@ private enum class SetupRow {
     Password,
     PastePassword,
     Test,
+    Reconnect,
 }
 
 private enum class SetupEditor {
@@ -73,6 +74,7 @@ private fun rowsFor(mode: AuthModeUi): List<SetupRow> =
             SetupRow.Token,
             SetupRow.PasteToken,
             SetupRow.Test,
+            SetupRow.Reconnect,
         )
     } else {
         listOf(
@@ -85,6 +87,7 @@ private fun rowsFor(mode: AuthModeUi): List<SetupRow> =
             SetupRow.Password,
             SetupRow.PastePassword,
             SetupRow.Test,
+            SetupRow.Reconnect,
         )
     }
 
@@ -170,6 +173,7 @@ fun SetupScreen(
             SetupRow.Password -> editing = SetupEditor.Password
             SetupRow.PastePassword -> paste(row, SetupEditor.Password)
             SetupRow.Test -> if (!state.testing) actions.onTestConnection()
+            SetupRow.Reconnect -> actions.onReconnect()
             null -> Unit
         }
     }
@@ -369,6 +373,11 @@ fun SetupScreen(
                                     text = "GET api/status",
                                     variant = LightTextVariant.Superfine,
                                 )
+                            }
+                        }
+                        SetupRow.Reconnect -> {
+                            FocusRow(focused = focused, onClick = actions.onReconnect) {
+                                LightText("Reconnect", LightTextVariant.Copy)
                             }
                         }
                     }

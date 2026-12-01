@@ -58,17 +58,16 @@ data class MenuActions(
     val onSettings: () -> Unit = {},
     val onOpenSession: (String) -> Unit = {},
     val onBack: () -> Unit = {},
+    val onReconnect: () -> Unit = {},
 )
 
-private const val DESTINATION_ROWS = 5
+private const val DESTINATION_ROWS = 6
 
 private enum class MenuExpansion { Cron, About }
 
 /**
- * Menu: connection/model/count status block, five destinations with live counts, and the three
- * most recent sessions. Cron and About expand in place — they are facts about this install, not
- * screens worth a full page. Recents open their thread directly; Back walks Thread → Sessions →
- * Menu → Home from there.
+ * Menu destinations and expandable facts about this install. Reconnect remains available even
+ * when sign-in was rejected; it never requires editing the saved connection.
  */
 @Composable
 fun MenuScreen(
@@ -105,6 +104,7 @@ fun MenuScreen(
                 focusRow == 2 -> expansion = expansion.toggle(MenuExpansion.Cron)
                 focusRow == 3 -> actions.onSettings()
                 focusRow == 4 -> expansion = expansion.toggle(MenuExpansion.About)
+                focusRow == 5 -> actions.onReconnect()
                 else -> Unit
             }
         },
@@ -219,6 +219,14 @@ fun MenuScreen(
                             )
                         }
                     }
+                }
+                item(key = "menu-reconnect") {
+                    MenuRow(
+                        focused = focusRow == 5,
+                        title = "Reconnect",
+                        detail = "Retry the saved dashboard connection",
+                        onClick = actions.onReconnect,
+                    )
                 }
             }
         }

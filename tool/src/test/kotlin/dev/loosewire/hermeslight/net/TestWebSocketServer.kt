@@ -41,6 +41,10 @@ internal class TestWebSocketServer(
             Thread(runnable, "hermes-test-ws").apply { isDaemon = true }
         }
 
+    /** Connections accepted so far, scripted or not. */
+    val connectionCount: Int
+        get() = accepted.get()
+
     init {
         workers.execute {
             while (!server.isClosed) {
@@ -131,6 +135,29 @@ internal class TestWebSocket private constructor(
     }
 
     fun sendText(text: String) = writeFrame(OPCODE_TEXT, text.encodeToByteArray())
+
+    /** Server-initiated close with a code and reason, as a rejecting dashboard sends. */
+    fun sendClose(
+        code: Int,
+        reason: String,
+    ) {
+        val reasonBytes = reason.toByteArray()
+        val payload = ByteArray(2 + reasonBytes.size)
+        payload[0] = ((code shr 8) and 0xFF).toByte()
+        payload[1] = (code and 0xFF).toByte()
+        reasonBytes.copyInto(payload, 2)
+        writeFrame(OPCODE_CLOSE, payload)
+    }
+
+    /**
+     * Keep answering pings until the client closes, so a healthy socket survives the test's
+     * assertions instead of looking like a transport failure.
+     */
+    fun stayOpen() {
+        while (awaitText(60_000) != null) {
+            // Frames are ignored; awaitText answers pings for us.
+        }
+    }
 
     /** Wait without reading, so a frame sent meanwhile stays queued for [awaitText]. */
     fun pause(millis: Long) {

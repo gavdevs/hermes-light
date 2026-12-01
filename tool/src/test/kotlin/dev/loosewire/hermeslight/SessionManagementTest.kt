@@ -212,8 +212,6 @@ class SessionManagementTest {
                         threadLoading = true,
                         threadHasOlder = true,
                         threadHasNewer = true,
-                        positionRow = 9,
-                        positionOffset = 40,
                         conversations = mapOf("a" to Conversation(), "b" to Conversation()),
                         desktopNotices = mapOf("a" to emptyList()),
                         liveSessions = setOf("a"),
@@ -232,8 +230,6 @@ class SessionManagementTest {
             assertFalse(fixture.state.threadLoading)
             assertFalse(fixture.state.threadHasOlder)
             assertFalse(fixture.state.threadHasNewer)
-            assertNull(fixture.state.positionRow)
-            assertEquals(0, fixture.state.positionOffset)
             assertEquals(setOf("b"), fixture.state.conversations.keys)
             assertTrue(fixture.state.desktopNotices.isEmpty())
             assertTrue(fixture.state.liveSessions.isEmpty())

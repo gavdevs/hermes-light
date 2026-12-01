@@ -23,7 +23,7 @@ class SessionCreationTest {
     fun `create opens an empty thread with composer focus and an already live identity`() =
         runBlocking {
             val fixture = Fixture()
-            fixture.state = fixture.state.copy(threadHasOlder = true, threadHasNewer = true, positionRow = 50, positionOffset = 70)
+            fixture.state = fixture.state.copy(threadHasOlder = true, threadHasNewer = true)
             fixture.creation().start()
             val thread = fixture.state.threadUi()
             val source = fixture.state.conversations.getValue("old")
@@ -34,8 +34,6 @@ class SessionCreationTest {
             assertEquals("", thread.composer)
             assertFalse(fixture.state.threadHasOlder)
             assertFalse(fixture.state.threadHasNewer)
-            assertNull(fixture.state.positionRow)
-            assertEquals(0, fixture.state.positionOffset)
             assertFalse(fixture.state.creatingSession)
             assertEquals(fixture.text, source.composer)
             assertEquals("new/session", fixture.runtime.resume("new/session"))

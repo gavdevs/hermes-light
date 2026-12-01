@@ -9,7 +9,6 @@ import dev.loosewire.hermeslight.net.ParsedFrame
 import dev.loosewire.hermeslight.net.hermesJson
 import dev.loosewire.hermeslight.ui.ThreadMessageKind
 import dev.loosewire.hermeslight.ui.ThreadMessageUi
-import dev.loosewire.hermeslight.ui.ThreadPosition
 import dev.loosewire.hermeslight.ui.common.ThreadReader
 import dev.loosewire.hermeslight.ui.common.threadRestoreTarget
 import dev.loosewire.hermeslight.ui.readerRows
@@ -405,7 +404,7 @@ class ConversationRowsTest {
     }
 
     @Test
-    fun `restoring a thread prioritises the blocking decision over the saved position`() {
+    fun `thread entry starts at latest even when an earlier decision is blocking`() {
         val earlier =
             listOf(
                 ThreadMessageUi("1", ThreadMessageKind.User, body = "earlier"),
@@ -414,16 +413,8 @@ class ConversationRowsTest {
         val rows = (earlier + Conversation().reduce(approval(listOf("once", "deny"))).liveRows()).readerRows()
         val focusId = rows.blockingDecisionFocusId()
         assertEquals("approval:request:with:colons:once", focusId)
-        val blocking = threadRestoreTarget(rows, ThreadPosition("1"), focusId)
-        assertEquals(focusId, blocking?.id)
-        assertEquals(rows.indexOfFirst { it.kind == ThreadMessageKind.Approval }, blocking?.index)
-
-        val saved = threadRestoreTarget(rows, ThreadPosition("1"))
-        assertEquals("1", saved?.id)
-        // A stale action id (for example, answered between composition and restore) falls back.
-        val stale = threadRestoreTarget(rows, ThreadPosition("1"), "approval:gone:once")
-        assertEquals("1", stale?.id)
-        val newest = threadRestoreTarget(rows, null)
+        val newest = threadRestoreTarget(rows)
+        assertEquals(rows.lastIndex, newest?.index)
         assertEquals(rows.last().id, newest?.id)
         assertTrue(newest?.alignBottom == true)
     }

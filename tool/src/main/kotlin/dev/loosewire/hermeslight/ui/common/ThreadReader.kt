@@ -1,6 +1,7 @@
 package dev.loosewire.hermeslight.ui.common
 
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -26,6 +26,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextOverflow
 import com.thelightphone.sdk.ui.LightText
@@ -59,9 +60,40 @@ class ThreadReader internal constructor(
     var focusId by mutableStateOf<String?>(null)
         private set
 
-    /** True once the session's saved position or blocking decision focus has been applied. */
+    /** Content is revealed only after the initial bottom alignment has completed. */
     var restorationCompleted by mutableStateOf(false)
         private set
+
+    var followingLatest by mutableStateOf(true)
+        private set
+
+    private var atBottom by mutableStateOf(true)
+    val showLatest: Boolean get() = messages.isNotEmpty() && !followingLatest && !atBottom
+    private var positioning = 0
+
+    internal fun updateMessages(value: List<ThreadMessageUi>) {
+        if (messages == value) return
+        messages = value
+        if (followingLatest && value.isNotEmpty()) {
+            focusId = value.lastOrNull { it.wheelFocusable }?.id
+            listState.requestScrollToItem(value.lastIndex)
+        } else {
+            ensureFocus()
+        }
+    }
+
+    internal fun observeScroll(
+        atBottom: Boolean,
+        scrolling: Boolean,
+    ) {
+        this.atBottom = atBottom
+        if (positioning > 0) return
+        if (atBottom || scrolling) followingLatest = atBottom
+    }
+
+    internal fun detach() {
+        followingLatest = false
+    }
 
     /** Retained with the reader, so covering the transcript never loses its card or scroll anchor. */
     var openFile by mutableStateOf<ThreadMessageUi?>(null)
@@ -148,10 +180,12 @@ class ThreadReader internal constructor(
         if (index < 0) return false
         val info = visibleInfo(index)
         if (info == null) {
+            detach()
             scope.launch { listState.scrollToItem(index) }
             return true
         }
         if (info.offset < -1) {
+            detach()
             val distance = minOf(pagePixels(), -info.offset)
             scope.launch { listState.scrollBy(-distance.toFloat()) }
             return true
@@ -189,6 +223,7 @@ class ThreadReader internal constructor(
         var next = index + step
         while (next in current.indices && !current[next].wheelFocusable) next += step
         if (next !in current.indices) return false
+        if (!forward) followingLatest = false
         focusId = current[next].id
         scope.launch { scrollToAligned(current, next, alignBottom = !forward) }
         return true
@@ -230,26 +265,35 @@ class ThreadReader internal constructor(
         return true
     }
 
-    internal suspend fun restore(
-        position: ThreadPosition?,
-        initialFocusId: String? = null,
-    ) {
-        val current = messages
-        val target = threadRestoreTarget(current, position, initialFocusId) ?: return
+    internal suspend fun restore() {
+        val target = threadRestoreTarget(messages) ?: return
         focusId = target.id
-        if (target.alignBottom) {
-            scrollToBottomInternal()
-        } else {
-            listState.scrollToItem(target.index, target.offsetPx)
-        }
+        alignLatest()
     }
 
     internal fun markRestorationCompleted() {
         restorationCompleted = true
     }
 
+    fun jumpToLatest() {
+        followingLatest = true
+        focusId = messages.lastOrNull { it.wheelFocusable }?.id
+        if (messages.isNotEmpty()) listState.requestScrollToItem(messages.lastIndex)
+        scrollToBottom()
+    }
+
     internal fun scrollToBottom() {
-        scope.launch { scrollToBottomInternal() }
+        followingLatest = true
+        scope.launch { alignLatest() }
+    }
+
+    internal suspend fun alignLatest() {
+        positioning++
+        try {
+            scrollToBottomInternal()
+        } finally {
+            positioning--
+        }
     }
 
     private fun visibleInfo(index: Int) = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
@@ -287,18 +331,10 @@ class ThreadReader internal constructor(
         val current = messages
         if (current.isEmpty()) return
         scrollToAligned(current, current.lastIndex, alignBottom = true)
+        listState.scrollBy(listState.layoutInfo.afterContentPadding.toFloat())
     }
 }
 
-private fun sameRow(
-    left: String,
-    right: String,
-): Boolean = left == right || left.substringBefore(':') == right.substringBefore(':')
-
-/**
- * Where an opening transcript starts. A blocking approval/clarify action outranks the saved
- * reading position so the first wheel click answers the oldest decision, not a scrolled-away row.
- */
 internal data class ThreadRestoreTarget(
     /** Scroll anchor; a decision starts at its caption/question, not its first option. */
     val index: Int,
@@ -322,67 +358,45 @@ internal fun decisionRestoreTarget(
     return ThreadRestoreTarget(header, id)
 }
 
-internal fun threadRestoreTarget(
-    messages: List<ThreadMessageUi>,
-    position: ThreadPosition?,
-    initialFocusId: String? = null,
-): ThreadRestoreTarget? {
-    if (messages.isEmpty()) return null
-    val initial = initialFocusId?.let { id -> messages.indexOfFirst { it.id == id && it.wheelFocusable } } ?: -1
-    if (initial >= 0) {
-        return decisionRestoreTarget(messages, messages[initial].id) ?: ThreadRestoreTarget(initial, messages[initial].id)
+internal fun threadRestoreTarget(messages: List<ThreadMessageUi>): ThreadRestoreTarget? =
+    if (messages.isEmpty()) {
+        null
+    } else {
+        ThreadRestoreTarget(messages.lastIndex, messages.lastOrNull { it.wheelFocusable }?.id, alignBottom = true)
     }
-    val index =
-        position?.let { saved ->
-            messages.indexOfFirst { it.id == saved.messageId }.takeIf { it >= 0 }
-                ?: messages.indexOfFirst { sameRow(it.id, saved.messageId) }
-        } ?: -1
-    val lastFocusable = messages.lastOrNull { it.wheelFocusable }?.id
-    if (index >= 0 && position != null) {
-        val focus = messages[index].takeIf { it.wheelFocusable }?.id ?: lastFocusable
-        return ThreadRestoreTarget(index, focus, position.offsetPx.coerceAtLeast(0))
-    }
-    return ThreadRestoreTarget(messages.lastIndex, lastFocusable, alignBottom = true)
-}
 
 @Composable
 fun rememberThreadReader(
     sessionId: String?,
     messages: List<ThreadMessageUi>,
-    position: ThreadPosition?,
     onPositionChanged: (ThreadPosition) -> Unit,
     onActivate: ((ThreadMessageUi) -> Unit)? = null,
     onAction: (String) -> Unit = {},
     initialFocusId: String? = null,
 ): ThreadReader {
-    val listState = rememberLazyListState()
+    val listState = remember(sessionId) { LazyListState(messages.lastIndex.coerceAtLeast(0)) }
     val scope = rememberCoroutineScope()
     val heights = remember(sessionId) { mutableMapOf<String, Int>() }
     val reader = remember(sessionId) { ThreadReader(listState, scope, heights) }
     val currentMessages = rememberUpdatedState(messages)
-    val currentPosition = rememberUpdatedState(position)
     val currentPositionCallback = rememberUpdatedState(onPositionChanged)
     val currentActivate = rememberUpdatedState(onActivate)
     val currentAction = rememberUpdatedState(onAction)
-    val currentInitialFocus = rememberUpdatedState(initialFocusId)
     var restored by remember(sessionId) { mutableStateOf(false) }
     var restoreSettled by remember(sessionId) { mutableStateOf(false) }
     var anchorId by remember(sessionId) { mutableStateOf<String?>(null) }
     var anchorOffset by remember(sessionId) { mutableStateOf(0) }
     var knownFirstId by remember(sessionId) { mutableStateOf<String?>(null) }
-    var atBottom by remember(sessionId) { mutableStateOf(false) }
     var seenDecisionId by remember(sessionId) { mutableStateOf<String?>(null) }
 
     SideEffect {
-        reader.messages = currentMessages.value
-        reader.ensureFocus()
+        reader.updateMessages(currentMessages.value)
         reader.onPositionChanged = currentPositionCallback.value
         reader.onActivate = currentActivate.value
         reader.onAction = currentAction.value
     }
 
-    // Restoration, decision arrival and prepends share one scroll owner. A prepend must never
-    // restore the old prose anchor after a newly recovered decision has taken attention.
+    // One scroll owner handles entry, tail replacement, decisions and prepends.
     LaunchedEffect(sessionId, messages, initialFocusId) {
         if (messages.isEmpty()) return@LaunchedEffect
         val previousFirst = knownFirstId
@@ -390,12 +404,17 @@ fun rememberThreadReader(
         val decisionChanged = initialFocusId != seenDecisionId
         seenDecisionId = initialFocusId
         if (!restored) {
-            reader.restore(currentPosition.value, currentInitialFocus.value)
+            reader.restore()
             restored = true
             reader.markRestorationCompleted()
             restoreSettled = true
         } else if (decisionChanged && initialFocusId != null) {
-            reader.focusDecision(initialFocusId)?.let { listState.scrollToItem(it) }
+            reader.focusDecision(initialFocusId)?.let {
+                reader.observeScroll(atBottom = false, scrolling = true)
+                listState.scrollToItem(it)
+            }
+        } else if (reader.followingLatest) {
+            reader.alignLatest()
         } else if (previousFirst != null && messages.first().id != previousFirst) {
             val index = messages.indexOfFirst { it.id == anchorId }
             if (index >= 0) listState.scrollToItem(index, anchorOffset)
@@ -432,27 +451,17 @@ fun rememberThreadReader(
             }
     }
 
-    LaunchedEffect(listState, messages) {
+    LaunchedEffect(listState, sessionId) {
         snapshotFlow {
-            val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()
-            last != null &&
-                last.index == messages.lastIndex &&
-                last.offset + last.size <= info.viewportEndOffset + 1
-        }.collect { atBottom = it }
+            !listState.canScrollForward to listState.isScrollInProgress
+        }.collect { (atBottom, scrolling) ->
+            reader.observeScroll(atBottom, scrolling)
+        }
     }
 
-    var latestId by remember(sessionId) { mutableStateOf<String?>(null) }
-    var latestLiveText by remember(sessionId) { mutableStateOf<String?>(null) }
-    val liveText = messages.firstOrNull { it.id == "live:assistant" }?.body
-    LaunchedEffect(messages.lastOrNull()?.id, liveText) {
-        val id = messages.lastOrNull()?.id ?: return@LaunchedEffect
-        val previous = latestId
-        latestId = id
-        val grew = latestLiveText != null && latestLiveText != liveText
-        latestLiveText = liveText
-        if (currentInitialFocus.value == null && previous != null && (previous != id || grew) && atBottom) {
-            reader.scrollToBottom()
+    LaunchedEffect(listState, sessionId) {
+        listState.interactionSource.interactions.collect {
+            if (it is DragInteraction.Start) reader.detach()
         }
     }
 
@@ -552,7 +561,7 @@ fun ThreadView(
 
     LazyColumn(
         state = reader.listState,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().alpha(if (reader.restorationCompleted) 1f else 0f),
         contentPadding =
             PaddingValues(
                 start = 0.2f.gridUnitsAsDp(),

@@ -9,7 +9,6 @@ import dev.loosewire.hermeslight.ui.ThreadMessageKind
 import dev.loosewire.hermeslight.ui.ThreadMessageUi
 import dev.loosewire.hermeslight.ui.ThreadNoticeKind
 import dev.loosewire.hermeslight.ui.ThreadNoticeUi
-import dev.loosewire.hermeslight.ui.ThreadPosition
 import dev.loosewire.hermeslight.ui.ThreadUi
 import dev.loosewire.hermeslight.ui.VoicePhase
 import dev.loosewire.hermeslight.ui.detectFileResult
@@ -26,6 +25,7 @@ internal fun AppState.statusUi(): StatusLineModel =
             status == "connected" -> StatusTone.Ok
             status.startsWith("connecting") -> StatusTone.Busy
             status.startsWith("reconnecting") -> StatusTone.Warn
+            status == "sign-in rejected — retrying" -> StatusTone.Warn
             else -> StatusTone.Idle
         },
     )
@@ -294,7 +294,6 @@ internal fun AppState.threadUi(): ThreadUi {
         botName = threadBotName(selectedSummary?.profile, selectedBot, bots),
         messages = threadMessages,
         notices = notices,
-        position = positionRow?.let { ThreadPosition(it.toString(), positionOffset) },
         hasOlder = threadHasOlder,
         hasNewer = threadHasNewer,
         loading = threadLoading && messages.isEmpty(),

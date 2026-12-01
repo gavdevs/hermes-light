@@ -10,7 +10,6 @@ import dev.loosewire.hermeslight.ui.ConversationWheelFocus
 import dev.loosewire.hermeslight.ui.HomeWheelFocus
 import dev.loosewire.hermeslight.ui.ThreadMessageKind
 import dev.loosewire.hermeslight.ui.ThreadMessageUi
-import dev.loosewire.hermeslight.ui.ThreadPosition
 import dev.loosewire.hermeslight.ui.ThreadUi
 import dev.loosewire.hermeslight.ui.ThreadWheelFocus
 import dev.loosewire.hermeslight.ui.common.ThreadReader
@@ -94,17 +93,16 @@ class ConversationWheelFocusTest {
             reader.focusOn(expired.id)
             assertEquals(after.id, reader.focusId)
             assertEquals("Which?\nexpired — answer on desktop", reader.messages[1].body)
-            val saved = threadRestoreTarget(rows, ThreadPosition(expired.id))
-            assertEquals(1, saved?.index)
-            assertEquals(after.id, saved?.id)
-            assertEquals(after.id, threadRestoreTarget(rows, null)?.id)
+            val newest = threadRestoreTarget(rows)
+            assertEquals(rows.lastIndex, newest?.index)
+            assertEquals(after.id, newest?.id)
 
             reader.messages = listOf(expired)
             reader.ensureFocus()
             assertNull(reader.focusId)
             assertNull(reader.focusedMessage())
             assertFalse(reader.activate())
-            assertNull(threadRestoreTarget(reader.messages, null)?.id)
+            assertNull(threadRestoreTarget(reader.messages)?.id)
         } finally {
             scope.cancel()
         }

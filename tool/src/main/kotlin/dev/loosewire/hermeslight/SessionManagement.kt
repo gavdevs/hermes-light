@@ -261,8 +261,6 @@ internal fun AppState.deletedSession(id: String): AppState {
         threadLoading = if (wasSelected) false else threadLoading,
         threadHasOlder = if (wasSelected) false else threadHasOlder,
         threadHasNewer = if (wasSelected) false else threadHasNewer,
-        positionRow = if (wasSelected) null else positionRow,
-        positionOffset = if (wasSelected) 0 else positionOffset,
         conversations = conversations - id,
         desktopNotices = desktopNotices - id,
         sessionErrors = sessionErrors - id,

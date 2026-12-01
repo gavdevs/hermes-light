@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.thelightphone.sdk.InitialScreen
+import com.thelightphone.sdk.LightConnectivity
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
@@ -39,7 +40,6 @@ import dev.loosewire.hermeslight.ui.HomeActions
 import dev.loosewire.hermeslight.ui.HomeScreen
 import dev.loosewire.hermeslight.ui.HomeUi
 import dev.loosewire.hermeslight.ui.HomeWheelFocus
-import dev.loosewire.hermeslight.ui.ListPosition
 import dev.loosewire.hermeslight.ui.MenuActions
 import dev.loosewire.hermeslight.ui.MenuScreen
 import dev.loosewire.hermeslight.ui.MenuUi
@@ -90,7 +90,6 @@ class MainActivity(
     override fun willShow() {
         position.shownRevision++
         controller.resume()
-        controller.refreshReadPosition()
         controller.threadShown()
     }
 
@@ -110,13 +109,12 @@ class MainActivity(
     override fun onScreenDestroy() = controller.close()
 
     @Composable
-    override fun Content() = Surface(controller, Route.Home, position, viewModel, voice) { lightContext.appAccess.apps }
+    override fun Content() =
+        Surface(controller, Route.Home, position, viewModel, voice, lightContext.connectivity) { lightContext.appAccess.apps }
 }
 
 /** Kept by the SDK screen instance while a child covers its composition. */
-private class PositionCapture(
-    var list: ListPosition? = null,
-) {
+private class PositionCapture {
     var shownRevision by mutableIntStateOf(0)
 }
 
@@ -145,7 +143,6 @@ private class DestinationScreen(
     override fun willShow() {
         position.shownRevision++
         controller.resume()
-        controller.refreshReadPosition()
         if (route == Route.Menu) controller.menuShown()
         if (route == Route.Thread) controller.threadShown()
     }
@@ -166,7 +163,8 @@ private class DestinationScreen(
     }
 
     @Composable
-    override fun Content() = Surface(controller, route, position, viewModel, voice) { lightContext.appAccess.apps }
+    override fun Content() =
+        Surface(controller, route, position, viewModel, voice, lightContext.connectivity) { lightContext.appAccess.apps }
 }
 
 private fun SimpleLightScreen<Unit>.open(
@@ -192,9 +190,15 @@ private fun SimpleLightScreen<Unit>.Surface(
     position: PositionCapture,
     wheel: ThreadWheelViewModel,
     voice: VoiceAccessState,
+    connectivity: LightConnectivity,
     appList: () -> LightAppList,
 ) {
     val state by controller.state.collectAsState()
+    LaunchedEffect(controller, position.shownRevision) {
+        connectivity.observeDefaultNetworkAvailable().collect {
+            controller.onNetworkAvailable()
+        }
+    }
     val diagnosticsRevision by controller.diagnostics.revision.collectAsState()
     val appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
     var diagnosticsOpen by remember { mutableStateOf(false) }
@@ -550,6 +554,7 @@ private fun SimpleLightScreen<Unit>.Surface(
                                 open(controller, route, Route.Thread, voice)
                             },
                             onBack = back,
+                            onReconnect = controller::reconnect,
                         ),
                     )
                 route == Route.Sessions -> {
@@ -562,7 +567,6 @@ private fun SimpleLightScreen<Unit>.Surface(
                             sessions = rows,
                             profileId = state.selectedBot,
                             selectedSessionId = state.selectedSession,
-                            position = position.list,
                             hasMore = state.sessionsSearch == null && state.sessionsHaveMore,
                             loading = state.sessionsSearchLoading || (state.sessionsSearch == null && state.sessionsLoading),
                             loadError = state.operationError,
@@ -590,7 +594,6 @@ private fun SimpleLightScreen<Unit>.Surface(
                             },
                             onOpenBots = { open(controller, route, Route.Bots, voice) },
                             onLoadMore = { controller.loadSessions(reset = state.sessions.isEmpty()) },
-                            onPositionChanged = { position.list = it },
                             onQueryChange = controller::searchSessions,
                             onShowActions = controller::showSessionActions,
                             onBeginRename = controller::beginSessionRename,
@@ -604,6 +607,7 @@ private fun SimpleLightScreen<Unit>.Surface(
                             onBack = back,
                             onLongBack = setup,
                         ),
+                        entryRevision = position.shownRevision,
                     )
                 }
                 route == Route.Thread -> ThreadScreen(thread, threadActions, conversationFocus)
@@ -622,7 +626,6 @@ private fun SimpleLightScreen<Unit>.Surface(
                                     )
                                 },
                             selectedBotId = state.selectedBot,
-                            position = position.list,
                             loading = state.botsLoading,
                             openingBotId = state.openingBot,
                             loadError = state.operationError?.takeIf { state.botErrors.isEmpty() },
@@ -633,10 +636,10 @@ private fun SimpleLightScreen<Unit>.Surface(
                                 controller.openBot(it) { open(controller, route, Route.Thread, voice) }
                             },
                             onLoadBots = controller::loadBots,
-                            onPositionChanged = { position.list = it },
                             onBack = back,
                             onLongBack = setup,
                         ),
+                        entryRevision = position.shownRevision,
                     )
             }
         }
@@ -684,6 +687,7 @@ private fun SetupForm(
             onTokenChange = { token = it },
             onPasswordChange = { password = it },
             onTestConnection = { controller.connect(endpoint, password, token, username, mode == AuthModeUi.Password) },
+            onReconnect = controller::reconnect,
             onBack = back,
         ),
     )

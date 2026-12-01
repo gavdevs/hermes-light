@@ -17,7 +17,7 @@ internal fun connectionLabel(state: GatewayState): String =
         GatewayState.Connecting -> "connecting…"
         GatewayState.Connected -> "connected"
         is GatewayState.Reconnecting -> "reconnecting (${state.attempt})"
-        is GatewayState.AuthFailed -> "error: ${state.message}"
+        is GatewayState.AuthFailed -> "sign-in rejected — retrying"
     }
 
 /** Identity comes from the frame, optionally mapped to its stored id, never the open screen. */

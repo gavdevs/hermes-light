@@ -9,9 +9,8 @@ import dev.loosewire.hermeslight.net.DashboardFile
  * The complete, immutable surface the screens need from the application layer.
  *
  * Screens never reach into networking, storage or the SDK. The parent screen/wrapper owns all
- * state and supplies one of these models plus the matching actions. All positions are in the
- * units named by the property: list positions are indices into the supplied row list, thread
- * positions are a message id plus a pixel offset.
+ * state and supplies one of these models plus the matching actions. Reported thread positions
+ * identify the first visible message and pixel offset; they are read markers, not entry anchors.
  */
 
 /** Tone of the one connection line shown on every screen. */
@@ -27,12 +26,6 @@ enum class StatusTone {
 data class StatusLineModel(
     val text: String,
     val tone: StatusTone = StatusTone.Idle,
-)
-
-/** A position in a wheel-driven list. [index] is an index into the screen's row list. */
-data class ListPosition(
-    val index: Int,
-    val offsetPx: Int = 0,
 )
 
 // -- Home -----------------------------------------------------------------------------------------
@@ -88,8 +81,6 @@ data class SessionsUi(
     val sessions: List<SessionRowUi> = emptyList(),
     val profileId: String? = null,
     val selectedSessionId: String? = null,
-    /** Restore point. [ListPosition.index] indexes [sessions]. */
-    val position: ListPosition? = null,
     val hasMore: Boolean = true,
     val loading: Boolean = false,
     val loadError: String? = null,
@@ -111,7 +102,6 @@ data class SessionsActions(
     val onOpenBots: () -> Unit = {},
     val onLoadMore: () -> Unit = {},
     val onNewSession: () -> Unit = {},
-    val onPositionChanged: (ListPosition) -> Unit = {},
     val onQueryChange: (String) -> Unit = {},
     val onShowActions: (String) -> Unit = {},
     val onBeginRename: () -> Unit = {},
@@ -211,7 +201,7 @@ data class ThreadNoticeUi(
     val detail: String? = null,
 )
 
-/** Restore point for a read-only transcript. [messageId] is the first visible row. */
+/** Read marker for a transcript. [messageId] is the first visible row, never a restored entry. */
 data class ThreadPosition(
     val messageId: String,
     val offsetPx: Int = 0,
@@ -232,8 +222,6 @@ data class ThreadUi(
     val messages: List<ThreadMessageUi> = emptyList(),
     /** Awaiting-desktop approval/clarify notices, newest last. Never actionable. */
     val notices: List<ThreadNoticeUi> = emptyList(),
-    /** Restore point supplied by the application; null starts at the bottom. */
-    val position: ThreadPosition? = null,
     val hasOlder: Boolean = true,
     /** A restored window can sit in the middle of history; newer rows load on wheel-down. */
     val hasNewer: Boolean = false,
@@ -297,8 +285,6 @@ data class BotsUi(
     val bots: List<BotRowUi> = emptyList(),
     val profileId: String? = null,
     val selectedBotId: String? = null,
-    /** Restore point. [ListPosition.index] indexes [bots]. */
-    val position: ListPosition? = null,
     val loading: Boolean = false,
     val openingBotId: String? = null,
     val loadError: String? = null,
@@ -309,7 +295,6 @@ data class BotsUi(
 data class BotsActions(
     val onOpenBot: (String) -> Unit = {},
     val onLoadBots: () -> Unit = {},
-    val onPositionChanged: (ListPosition) -> Unit = {},
     val onBack: () -> Unit = {},
     val onLongBack: () -> Unit = {},
 )
@@ -348,6 +333,7 @@ data class SetupActions(
     val onUsernameChange: (String) -> Unit = {},
     val onPasswordChange: (String) -> Unit = {},
     val onTestConnection: () -> Unit = {},
+    val onReconnect: () -> Unit = {},
     val onBack: () -> Unit = {},
     val onLongBack: () -> Unit = {},
 )

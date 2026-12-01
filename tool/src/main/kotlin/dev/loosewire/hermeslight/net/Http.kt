@@ -35,35 +35,31 @@ val hermesJson: Json =
  * Single shared client so Auth, Api, and Gateway see the same cookie jar. Gated password login
  * stores its session cookie here and the REST client attaches it automatically; loopback mode
  * instead authenticates REST with a bearer token supplied to [Api].
+ *
+ * Every Hermes client carries the same REST timeouts and the WebSocket heartbeat: a socket whose
+ * peer stops answering pings must fail and reconnect instead of hanging silently.
  */
 object HermesHttp {
     val cookies: MemoryCookieJar = MemoryCookieJar()
 
-    val client: OkHttpClient =
-        OkHttpClient
-            .Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
-            .pingInterval(20, TimeUnit.SECONDS)
-            .cookieJar(cookies)
-            .retryOnConnectionFailure(true)
-            .build()
+    val client: OkHttpClient = hermesClientBuilder().cookieJar(cookies).build()
 }
 
 /** The shared app client. Tests may use [newHttpClient] for an isolated cookie jar. */
 fun defaultHttpClient(): OkHttpClient = HermesHttp.client
 
 /** A fresh client with its own memory cookie jar. */
-fun newHttpClient(): OkHttpClient =
+fun newHttpClient(): OkHttpClient = hermesClientBuilder().cookieJar(MemoryCookieJar()).build()
+
+/** REST timeouts and the 20-second WebSocket heartbeat shared by every Hermes client. */
+private fun hermesClientBuilder(): OkHttpClient.Builder =
     OkHttpClient
         .Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
-        .cookieJar(MemoryCookieJar())
+        .pingInterval(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
-        .build()
 
 /**
  * Cookie jar for the dashboard session cookie. In memory only: the credential the app persists is

@@ -2,12 +2,21 @@ package dev.loosewire.hermeslight
 
 import dev.loosewire.hermeslight.net.ApprovalKind
 import dev.loosewire.hermeslight.net.GatewayEvent
+import dev.loosewire.hermeslight.net.GatewayState
+import dev.loosewire.hermeslight.ui.StatusTone
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class HonestyTest {
+    @Test
+    fun `rejected sign-in remains a visible retrying warning`() {
+        val status = connectionLabel(GatewayState.AuthFailed("rejected"))
+        assertEquals("sign-in rejected — retrying", status)
+        assertEquals(StatusTone.Warn, AppState(status = status).statusUi().tone)
+    }
+
     @Test
     fun `runtime pushes update the stored conversation without changing reply identity`() {
         val started = reduceGatewayEvent(AppState(), GatewayEvent.MessageStart("turn", "runtime/leaf"), "stored/root")

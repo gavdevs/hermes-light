@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,6 +32,7 @@ import dev.loosewire.hermeslight.ui.common.FocusRow
 import dev.loosewire.hermeslight.ui.common.HintLine
 import dev.loosewire.hermeslight.ui.common.StatusLine
 import dev.loosewire.hermeslight.ui.common.WheelScroll
+import dev.loosewire.hermeslight.ui.common.rememberTopListState
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filter
 
@@ -43,9 +43,10 @@ private const val PAGING_THROTTLE_MS = 250L
 fun SessionsScreen(
     state: SessionsUi,
     actions: SessionsActions,
+    entryRevision: Int = 0,
 ) {
     val colors = LightThemeTokens.colors
-    val listState = rememberLazyListState()
+    val listState = rememberTopListState(state.profileId, entryRevision)
     val currentState by rememberUpdatedState(state)
     val currentActions by rememberUpdatedState(actions)
     var searching by remember(state.profileId) { mutableStateOf(false) }
@@ -54,13 +55,8 @@ fun SessionsScreen(
     var visibleSessionId by remember(state.profileId) { mutableStateOf<String?>(null) }
     var visibleOffset by remember(state.profileId) { mutableIntStateOf(0) }
     val footerIndex = state.sessions.size
-    var focusRow by remember(state.profileId) {
-        mutableIntStateOf(
-            (state.position?.index ?: state.sessions.indexOfFirst { it.id == state.selectedSessionId })
-                .coerceIn(-1, footerIndex),
-        )
-    }
-    var initialApplied by remember(state.profileId) { mutableStateOf(false) }
+    var focusRow by remember(state.profileId, entryRevision) { mutableIntStateOf(0) }
+    var initialApplied by remember(state.profileId, entryRevision) { mutableStateOf(false) }
     var lastPagingAt by remember(state.profileId) { mutableStateOf(0L) }
 
     fun moveFocus(index: Int) {
@@ -80,18 +76,13 @@ fun SessionsScreen(
         }
     }
 
-    LaunchedEffect(state.profileId, state.sessions, state.query, searching, state.action) {
+    LaunchedEffect(state.profileId, entryRevision, state.sessions, state.query, searching, state.action) {
         if (searching || state.action != null) return@LaunchedEffect
         val clearing = displayedQuery.isNotEmpty() && state.query.isEmpty()
         displayedQuery = state.query
         if (!initialApplied && state.sessions.isNotEmpty()) {
-            val index =
-                (
-                    state.position?.index
-                        ?: state.sessions.indexOfFirst { it.id == state.selectedSessionId }
-                ).coerceIn(-1, state.sessions.lastIndex)
-            moveFocus(index)
-            if (index >= 0) listState.scrollToItem(index, state.position?.offsetPx ?: 0)
+            moveFocus(0)
+            listState.scrollToItem(0, 0)
             initialApplied = true
         }
         val visible = state.sessions.indexOfFirst { it.id == visibleSessionId }
@@ -127,7 +118,6 @@ fun SessionsScreen(
                 val clamped = index.coerceIn(0, sessions.lastIndex)
                 visibleSessionId = sessions[clamped].id
                 visibleOffset = offset
-                currentActions.onPositionChanged(ListPosition(clamped, offset))
             }
     }
 

@@ -39,6 +39,7 @@ internal enum class HomeWheelFocus {
     Stop,
     Composer,
     Send,
+    Latest,
     Menu,
     Status,
     ;
@@ -61,6 +62,7 @@ internal enum class HomeWheelFocus {
                     else -> Attach
                 }
             Send -> if (running) Stop else Model
+            Latest -> Send
             Menu -> Send
             Status -> Menu
         }
@@ -70,6 +72,7 @@ internal enum class HomeWheelFocus {
         hasStatus: Boolean,
         hasAttachments: Boolean = false,
         running: Boolean = false,
+        hasLatest: Boolean = false,
     ): HomeWheelFocus =
         when (this) {
             Thread -> Composer
@@ -78,7 +81,8 @@ internal enum class HomeWheelFocus {
             Model -> if (running) Stop else Send
             Stop -> Send
             Composer -> Send
-            Send -> Menu
+            Send -> if (hasLatest) Latest else Menu
+            Latest -> Menu
             Menu ->
                 when {
                     hasStatus -> Status
@@ -98,6 +102,7 @@ internal enum class ThreadWheelFocus {
     Stop,
     Composer,
     Send,
+    Latest,
     ;
 
     fun previous(
@@ -118,12 +123,14 @@ internal enum class ThreadWheelFocus {
                     else -> Attach
                 }
             Send -> if (running) Stop else Model
+            Latest -> Send
         }
 
     fun next(
         hasMessages: Boolean,
         hasAttachments: Boolean = false,
         running: Boolean = false,
+        hasLatest: Boolean = false,
     ): ThreadWheelFocus =
         when (this) {
             Thread -> Composer
@@ -132,7 +139,15 @@ internal enum class ThreadWheelFocus {
             Model -> if (running) Stop else Send
             Stop -> Send
             Composer -> Send
-            Send -> if (hasMessages) Thread else Composer
+            Send ->
+                if (hasLatest) {
+                    Latest
+                } else if (hasMessages) {
+                    Thread
+                } else {
+                    Composer
+                }
+            Latest -> if (hasMessages) Thread else Composer
         }
 }
 

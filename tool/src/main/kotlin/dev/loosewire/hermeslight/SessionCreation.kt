@@ -106,8 +106,6 @@ internal fun AppState.openCreatedSession(
         threadLoading = false,
         threadHasOlder = false,
         threadHasNewer = false,
-        positionRow = null,
-        positionOffset = 0,
         sessionsRequired = false,
         operationError = null,
         sessionErrors = sessionErrors - id,
