@@ -293,7 +293,7 @@ data class BotsUi(
 )
 
 data class BotsActions(
-    val onOpenBot: (String) -> Unit = {},
+    val onOpenBotSessions: (String) -> Unit = {},
     val onLoadBots: () -> Unit = {},
     val onBack: () -> Unit = {},
     val onLongBack: () -> Unit = {},

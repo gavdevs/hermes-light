@@ -172,6 +172,13 @@ internal class AppController(
     private var menuVisible = false
     private var positionSaveJob: Job? = null
     private var sessionsOffset = 0
+
+    /**
+     * Profile filter for the session list itself. Unlike [AppState.selectedBot], it is only set
+     * when the user explicitly opens a profile's session picker, so ordinary bot-thread startup
+     * still performs the unscoped list lookup.
+     */
+    private var sessionsBotProfile: String? = null
     private var connectionEpoch = 0
     private var historyJob: Job? = null
     private var sessionsSearchJob: Job? = null
@@ -242,9 +249,14 @@ internal class AppController(
             },
             searchRequest = { query ->
                 val saved = profile ?: error("Not connected to the dashboard")
+                val botProfile =
+                    mutable.value.selectedBot
+                        ?.takeIf { it.startsWith("profile:") }
+                        ?.removePrefix("profile:")
                 api.searchSessions(
                     endpoint = Endpoint.parse(saved.endpoint),
                     query = query,
+                    profile = botProfile,
                 )
             },
             onChanged = { sessionListRevision += 1 },
@@ -913,6 +925,7 @@ internal class AppController(
         if (mutable.value.sessionsLoading && !reset) return
         sessionsJob?.cancel()
         val bot = mutable.value.selectedBot
+        val botProfile = sessionsBotProfile
         val epoch = connectionEpoch
         val revision = sessionListRevision
         if (!reset && !mutable.value.sessionsHaveMore) return
@@ -932,6 +945,7 @@ internal class AppController(
                         api.sessions(
                             Endpoint.parse(saved.endpoint),
                             offset = offset,
+                            profile = botProfile,
                         )
                     if (epoch != connectionEpoch || revision != sessionListRevision || mutable.value.selectedBot != bot) return@launch
                     diagnostics.page("history")
@@ -1223,6 +1237,19 @@ internal class AppController(
 
     fun showSessions() {
         selectBot(null)
+        sessionsBotProfile = null
+        loadSessions(reset = true)
+    }
+
+    /**
+     * Opening a bot from the roster shows that profile's own session list; it does not resolve or
+     * create the canonical Bot Chat here. The list is the picker, and New chat still creates on the
+     * selected profile.
+     */
+    fun openBotSessions(source: String) {
+        if (mutable.value.bots.none { it.id == source }) return
+        selectBot(source)
+        sessionsBotProfile = source.removePrefix("profile:")
         loadSessions(reset = true)
     }
 

@@ -633,8 +633,9 @@ private fun SimpleLightScreen<Unit>.Surface(
                             status = state.statusUi(),
                         ),
                         BotsActions(
-                            onOpenBot = {
-                                controller.openBot(it) { open(controller, route, Route.Thread, voice) }
+                            onOpenBotSessions = {
+                                controller.openBotSessions(it)
+                                open(controller, route, Route.Sessions, voice)
                             },
                             onLoadBots = controller::loadBots,
                             onBack = back,

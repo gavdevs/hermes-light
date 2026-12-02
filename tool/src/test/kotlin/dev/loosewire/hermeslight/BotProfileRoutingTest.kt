@@ -52,6 +52,16 @@ class BotProfileRoutingTest {
             }
         }
 
+    @Test
+    fun `opening a bot shows that profile's session list without opening a thread`() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.start()
+                fixture.openBotSessions("chef")
+                fixture.awaitBotSessions("chef")
+            }
+        }
+
     private class Fixture : AutoCloseable {
         val accepted = CompletableDeferred<JsonObject>()
         val chefResumes = CopyOnWriteArrayList<String?>()
@@ -194,6 +204,23 @@ class BotProfileRoutingTest {
             call { openBot("profile:$profile") { opened.complete(Unit) } }
             withTimeout(2_000) { opened.await() }
             awaitThread("$profile-main-tip")
+        }
+
+        suspend fun openBotSessions(profile: String) {
+            call { openBotSessions("profile:$profile") }
+            withTimeout(2_000) { controller.state.first { !it.sessionsLoading } }
+        }
+
+        suspend fun awaitBotSessions(profile: String) {
+            withTimeout(2_000) {
+                controller.state.first { state ->
+                    state.selectedBot == "profile:$profile" &&
+                        state.selectedSession == null &&
+                        !state.sessionsLoading &&
+                        state.sessions.size == 1 &&
+                        state.sessions.first().profile == profile
+                }
+            }
         }
 
         suspend fun call(action: AppController.() -> Unit) = withContext(dispatcher) { controller.action() }

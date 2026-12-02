@@ -97,7 +97,7 @@ fun BotsScreen(
         onClick = {
             val bot = state.bots.getOrNull(focusRow)
             if (bot != null) {
-                actions.onOpenBot(bot.id)
+                actions.onOpenBotSessions(bot.id)
             } else if (showRetry) {
                 retry()
             }
@@ -144,7 +144,7 @@ fun BotsScreen(
                         focused = focusRow == index,
                         modifier =
                             Modifier.lightTapAndLongPress(
-                                onTap = { actions.onOpenBot(bot.id) },
+                                onTap = { actions.onOpenBotSessions(bot.id) },
                                 onLongPress = IGNORE_BOT_HOLD,
                                 hapticsEnabled = false,
                             ),
