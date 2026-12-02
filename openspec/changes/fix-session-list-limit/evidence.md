@@ -24,7 +24,9 @@ the fix, both suites pass with the resolver requesting `limit=100`.
 
 - `release/hermes-light-0.6.4-alpha26.apk`
 - versionCode 127 / versionName 0.6.4
-- SHA-256 `dee88c2e0787c48a0082dbf2b9bc97ddc5812d13312dcbf09ecc8bf19a6b1721`
+- SHA-256 `531a17ccc79dcaddb55957806c342b5a38145a13b4c713346304d103a644d187`
+- `assembleRelease`, v2-signed with `CN=Hermes Light Development` (same cert as alpha25); not
+  debuggable.
 
 `0.6.3 / 126` was already built and installed as alpha25; reusing that number would have made the
 422 fix indistinguishable from the prior build. The version bump is deliberate, not a feature
