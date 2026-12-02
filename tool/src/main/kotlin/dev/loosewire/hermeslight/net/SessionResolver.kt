@@ -250,8 +250,9 @@ internal class SessionResolver(
         }
 
     /**
-     * No source filter: a phone-created chat can settle under a different source than the provisional
-     * row, so only the profile and creation window may narrow the page.
+     * No source filter and no message floor: a phone-created chat can settle under a different source
+     * than the provisional row, and its first message may not be persisted yet, so only the profile
+     * and creation window may narrow the page.
      */
     private suspend fun listRecent(
         endpoint: Endpoint,
@@ -267,6 +268,7 @@ internal class SessionResolver(
                     source = null,
                     excludeSources = null,
                     profile = profile,
+                    minMessages = 0,
                 ).sessions
         } catch (error: CancellationException) {
             throw error

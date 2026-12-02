@@ -145,6 +145,7 @@ class SessionResolverTest {
                 assertEquals("recent", observedQuery["order"])
                 assertNull(observedQuery["source"])
                 assertNull(observedQuery["exclude_sources"])
+                assertEquals("0", observedQuery["min_messages"])
             }
         }
 

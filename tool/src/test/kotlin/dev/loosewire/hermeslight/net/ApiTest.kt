@@ -639,6 +639,7 @@ class ApiTest {
                 assertEquals("recent", observedQuery["order"])
                 assertEquals("hermes", observedQuery["source"])
                 assertEquals("cron", observedQuery["exclude_sources"])
+                assertEquals("1", observedQuery["min_messages"])
                 assertEquals("hermes", observedQuery["profile"])
                 assertEquals(1, requests.size)
             }
@@ -1039,7 +1040,7 @@ class ApiTest {
             assertEquals("hermes", observedQuery["source"])
             assertEquals("2", observedQuery["limit"])
             assertEquals("4", observedQuery["offset"])
-            assertNull(observedQuery["exclude_sources"])
+            assertEquals(Api.SESSION_LIST_EXCLUDE_SOURCES, observedQuery["exclude_sources"])
             assertNull(observedQuery["order"])
             assertTrue(rawQuery.orEmpty().contains("q=needle%20%26%20thread"))
         }

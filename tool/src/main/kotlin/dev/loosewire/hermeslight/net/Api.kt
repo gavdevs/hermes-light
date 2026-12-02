@@ -279,12 +279,14 @@ class Api(
         offset: Int = 0,
         order: String = "recent",
         source: String? = null,
-        excludeSources: String? = "cron",
+        excludeSources: String? = SESSION_LIST_EXCLUDE_SOURCES,
         archived: String? = null,
         profile: String? = null,
+        minMessages: Int = 1,
     ): SessionPage {
         require(limit in 1..SESSION_LIST_MAX) { "limit must be between 1 and $SESSION_LIST_MAX" }
         require(offset >= 0) { "offset must not be negative" }
+        require(minMessages >= 0) { "min_messages must not be negative" }
         val body =
             getJson(
                 endpoint,
@@ -292,6 +294,7 @@ class Api(
                 mapOf(
                     "limit" to limit.toString(),
                     "offset" to offset.toString(),
+                    "min_messages" to minMessages.toString(),
                     "order" to order,
                     "source" to source,
                     "exclude_sources" to excludeSources,
@@ -326,6 +329,7 @@ class Api(
         offset: Int = 0,
         profile: String? = null,
         source: String? = null,
+        excludeSources: String? = SESSION_LIST_EXCLUDE_SOURCES,
     ): SessionPage {
         require(query.isNotBlank()) { "Search query must not be blank" }
         require(limit in 1..MAX_PAGE_SIZE) { "limit must be between 1 and $MAX_PAGE_SIZE" }
@@ -338,6 +342,7 @@ class Api(
                     "q" to query,
                     "profile" to profile,
                     "source" to source,
+                    "exclude_sources" to excludeSources,
                     "limit" to limit.toString(),
                     "offset" to offset.toString(),
                 ),
@@ -1062,6 +1067,13 @@ class Api(
          * Other transcript routes allow up to [MAX_PAGE_SIZE], so keep this separate.
          */
         const val SESSION_LIST_MAX: Int = 100
+
+        /**
+         * Sources the desktop sidebar hides from human-facing session lists (`SIDEBAR_EXCLUDED_SOURCES`,
+         * minus the external-messaging sources the phone has no separate section for). Without this the
+         * list fills with kanban runs, oneshot rows and subagent transcripts the web/desktop UI never shows.
+         */
+        const val SESSION_LIST_EXCLUDE_SOURCES: String = "acp,cron,kanban,oneshot,subagent,tool"
 
         private const val AROUND_SYNTHETIC_BASE: Long = 1_000_000_000L
         private const val MAX_MUTATION_ATTEMPTS: Int = 2
