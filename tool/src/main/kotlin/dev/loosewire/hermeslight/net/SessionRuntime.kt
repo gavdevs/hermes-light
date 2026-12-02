@@ -82,11 +82,20 @@ internal class SessionRuntime(
         storedId: String,
         text: String,
         queued: Boolean,
+        /**
+         * The authority dispatcher requires `prompt.submit` to name the submission
+         * (`submission_id`): it refuses a receipt-less admission with `4001 invalid_params`, and the
+         * client's own id is what makes a retry of the same admission idempotent. Fresh per send,
+         * reused unchanged across this call's one 4001 re-resolve.
+         *
+         * Declared before [prepare] so a trailing lambda still means the text transform.
+         */
+        submissionId: String = "hl-" + java.util.UUID.randomUUID(),
         prepare: (suspend (String) -> String)? = null,
     ): JsonElement? {
         val current = resume(storedId)
         try {
-            return submitTo(current, prepare?.invoke(current) ?: text, queued)
+            return submitTo(current, prepare?.invoke(current) ?: text, queued, submissionId)
         } catch (error: GatewayRpcException) {
             if (!error.isSessionNotFound()) throw error
         }
@@ -103,7 +112,7 @@ internal class SessionRuntime(
                 }
             }
         try {
-            return submitTo(refreshed, prepare?.invoke(refreshed) ?: text, queued)
+            return submitTo(refreshed, prepare?.invoke(refreshed) ?: text, queued, submissionId)
         } catch (error: GatewayRpcException) {
             if (!error.isSessionNotFound()) throw error
             resumeMutex.withLock {
@@ -148,11 +157,13 @@ internal class SessionRuntime(
         session: String,
         text: String,
         queued: Boolean,
+        submissionId: String,
     ): JsonElement? =
         request(
             buildJsonObject {
                 put("session_id", session)
                 put("text", text)
+                put("submission_id", submissionId)
                 if (queued) put("queued", true)
             },
         )

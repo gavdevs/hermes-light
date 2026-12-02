@@ -79,31 +79,54 @@ internal class BotSessions(
                     },
                 ) as? JsonObject ?: error("session.create failed: dashboard did not return a session")
             var id = created.sessionId() ?: error("session.create failed: dashboard did not return a session_id")
-            val titled =
-                call(
-                    "session.title",
-                    buildJsonObject {
-                        put("session_id", id)
-                        put("title", BOT_CHAT_TITLE)
-                        put("profile", profile)
-                    },
-                )
-            (titled as? JsonObject)?.storedSessionId()?.let { id = it }
-            val hidden =
-                call(
-                    "session.set_hidden",
-                    buildJsonObject {
-                        put("session_id", id)
-                        put("hidden", true)
-                        put("profile", profile)
-                    },
-                )
-            (hidden as? JsonObject)?.storedSessionId()?.let { id = it }
+            // Title and visibility are already settled by the create above. The canonical authority
+            // backend does not serve these two legacy verbs at all (`-32601 unknown method`; a title
+            // or visibility change now rides `session.mutate`), so their refusal must not fail a
+            // chat that exists — the bot's own row still resolves by title.
+            betterEffort {
+                val titled =
+                    call(
+                        "session.title",
+                        buildJsonObject {
+                            put("session_id", id)
+                            put("title", BOT_CHAT_TITLE)
+                            put("profile", profile)
+                        },
+                    )
+                (titled as? JsonObject)?.storedSessionId()?.let { id = it }
+            }
+            betterEffort {
+                val hidden =
+                    call(
+                        "session.set_hidden",
+                        buildJsonObject {
+                            put("session_id", id)
+                            put("hidden", true)
+                            put("profile", profile)
+                        },
+                    )
+                (hidden as? JsonObject)?.storedSessionId()?.let { id = it }
+            }
             return id
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             throw IllegalStateException("could not $operation this bot's chat: ${error.message ?: "dashboard request failed"}", error)
+        }
+    }
+
+    /**
+     * Runs [block] and discards every ordinary failure. Only used for a verb whose effect the chat
+     * does not depend on (a title or visibility the create already applied), so it can never turn a
+     * usable session into an error; cancellation still propagates.
+     */
+    private inline fun betterEffort(block: () -> Unit) {
+        try {
+            block()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // deliberately ignored: cosmetic follow-up
         }
     }
 

@@ -191,6 +191,30 @@ class BotSessionsTest {
         }
 
     @Test
+    fun `a backend that does not serve title or set_hidden still opens the chat it just created`() =
+        botTest {
+            Fixture { method, _ ->
+                when (method) {
+                    "session.list" -> sessionList()
+                    "session.create" -> created("runtime-1")
+                    else ->
+                        throw GatewayRpcException(
+                            "unknown method: $method — not available on this Hermes backend",
+                            RpcFailureKind.REJECTED,
+                        )
+                }
+            }.use { fixture ->
+                // The canonical authority backend answers `-32601` for the two legacy verbs; the
+                // create already carries the title, so the chat must still open.
+                assertEquals("runtime-1", fixture.resolve())
+                assertEquals(
+                    listOf("session.list", "session.create", "session.title", "session.set_hidden", "open:runtime-1"),
+                    fixture.events,
+                )
+            }
+        }
+
+    @Test
     fun `create stored id wins and the title reply can supply a newer stored hint`() =
         botTest {
             Fixture { method, _ ->
@@ -296,44 +320,36 @@ class BotSessionsTest {
         }
 
     @Test
-    fun `title rejection is named and never hides or opens`() =
+    fun `a refused title or hide still opens the chat the create already settled`() =
         botTest {
-            Fixture { method, _ ->
-                when (method) {
-                    "session.list" -> sessionList()
-                    "session.create" -> created("runtime-1", stored = "stored-1")
-                    "session.title" -> throw GatewayRpcException("Dashboard rejected session.title", RpcFailureKind.REJECTED)
-                    else -> error("unexpected $method")
+            for (refused in listOf("session.title", "session.set_hidden")) {
+                Fixture { method, _ ->
+                    when (method) {
+                        "session.list" -> sessionList()
+                        "session.create" -> created("runtime-1", stored = "stored-1")
+                        "session.title" ->
+                            if (refused == "session.title") {
+                                throw GatewayRpcException("unknown method: session.title", RpcFailureKind.REJECTED)
+                            } else {
+                                titled("runtime-1")
+                            }
+                        "session.set_hidden" ->
+                            if (refused == "session.set_hidden") {
+                                throw GatewayRpcException("unknown method: session.set_hidden", RpcFailureKind.REJECTED)
+                            } else {
+                                buildJsonObject { put("hidden", true) }
+                            }
+                        else -> error("unexpected $method")
+                    }
+                }.use { fixture ->
+                    // The create carries the title; these legacy verbs are cosmetic and a backend
+                    // that does not serve them must not cost the user the chat.
+                    assertEquals("stored-1", fixture.resolve())
+                    assertEquals(
+                        listOf("session.list", "session.create", "session.title", "session.set_hidden", "open:stored-1"),
+                        fixture.events,
+                    )
                 }
-            }.use { fixture ->
-                val failure = fixture.failureOf()
-                assertTrue(
-                    failure.message.orEmpty().contains("session.title"),
-                    "expected named session.title failure, got ${failure.message}",
-                )
-                assertEquals(listOf("session.list", "session.create", "session.title"), fixture.events)
-                assertTrue(fixture.callsOf("session.set_hidden").isEmpty())
-            }
-        }
-
-    @Test
-    fun `hide rejection is named and never opens`() =
-        botTest {
-            Fixture { method, _ ->
-                when (method) {
-                    "session.list" -> sessionList()
-                    "session.create" -> created("runtime-1", stored = "stored-1")
-                    "session.title" -> titled("runtime-1")
-                    "session.set_hidden" -> throw GatewayRpcException("Dashboard rejected session.set_hidden", RpcFailureKind.REJECTED)
-                    else -> error("unexpected $method")
-                }
-            }.use { fixture ->
-                val failure = fixture.failureOf()
-                assertTrue(
-                    failure.message.orEmpty().contains("session.set_hidden"),
-                    "expected named session.set_hidden failure, got ${failure.message}",
-                )
-                assertEquals(listOf("session.list", "session.create", "session.title", "session.set_hidden"), fixture.events)
             }
         }
 

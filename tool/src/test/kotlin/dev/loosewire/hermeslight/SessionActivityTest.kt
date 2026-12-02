@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -50,12 +51,16 @@ class SessionActivityTest {
                     .single()
             runtime.submit("stored", prompt.text, prompt.queued)
             assertEquals(1, sent.size)
-            assertEquals(
-                buildJsonObject {
-                    put("session_id", "runtime")
-                    put("text", "hello")
-                },
-                sent.single(),
+            assertEquals(setOf("session_id", "text", "submission_id"), sent.single().keys)
+            val submitted = sent.single()
+            assertEquals("runtime", submitted.getValue("session_id").jsonPrimitive.content)
+            assertEquals("hello", submitted.getValue("text").jsonPrimitive.content)
+            assertTrue(
+                submitted
+                    .getValue("submission_id")
+                    .jsonPrimitive
+                    .content
+                    .isNotBlank(),
             )
         }
 

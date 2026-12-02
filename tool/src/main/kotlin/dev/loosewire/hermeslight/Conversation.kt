@@ -535,9 +535,10 @@ fun ApprovalDecision.allowedChoices(): List<String> {
 /**
  * Builds `approval.respond` params. Only `once`, `deny`, and a permitted `always` are allowed;
  * `all` must stay false, and no response is built for a terminal or already-sending decision.
- * Canonical requests keep their `execution_generation`/`prompt_id` fences while still echoing
- * the requested `request_id` and the explicit `all:false`, so a stale id cannot resolve another
- * pending decision. `Always` is never a blanket `all:true`.
+ * The wire carries exactly the canonical contract's keys — `session_id`,
+ * `execution_generation`, `prompt_id`, `choice` — because the authority dispatcher refuses any
+ * unknown key with `4001 invalid_params`, and the fences make a stale id unable to resolve
+ * another pending decision. `Always` is never a blanket `all:true`.
  */
 fun ApprovalDecision.respondParams(
     choice: String,
@@ -553,13 +554,11 @@ fun ApprovalDecision.respondParams(
     val promptId = request.promptId
     return buildJsonObject {
         put("session_id", session)
-        request.requestId?.let { put("request_id", it) }
         if (generation != null && promptId != null) {
             put("execution_generation", generation)
             put("prompt_id", promptId)
         }
         put("choice", normalized)
-        put("all", false)
     }
 }
 

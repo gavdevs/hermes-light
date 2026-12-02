@@ -504,7 +504,7 @@ class Gateway(
         val params =
             buildJsonObject {
                 put("session_id", storedTipId)
-                put("source", DESKTOP_SESSION_SOURCE)
+                put("source", SESSION_SOURCE)
                 put("omit_messages", true)
                 profile?.takeIf { it.isNotBlank() }?.let { put("profile", it) }
             }
@@ -535,7 +535,7 @@ class Gateway(
     ): String {
         val params =
             buildJsonObject {
-                put("source", DESKTOP_SESSION_SOURCE)
+                put("source", SESSION_SOURCE)
                 title?.takeIf { it.isNotBlank() }?.let { put("title", it) }
                 profile?.takeIf { it.isNotBlank() }?.let { put("profile", it) }
                 if (hidden) put("hidden", true)
@@ -1117,7 +1117,13 @@ class Gateway(
         private const val CLIENT_NAME = "hermes-light"
         private const val LOG_TAG = "HermesLightGateway"
         private const val CLOSE_NORMAL = 1000
-        private const val DESKTOP_SESSION_SOURCE = "desktop"
+
+        /**
+         * The canonical wire contract's `source` is a closed set (cli, tui, gui, acp, tool,
+         * oneshot). The authority dispatcher refuses any other value with `4001 invalid_params`
+         * before `session.create` runs, so a phone session declares the GUI it is.
+         */
+        private const val SESSION_SOURCE = "gui"
 
         /** Default bound on one [request]; after it the command's outcome is unknown. */
         const val DEFAULT_REQUEST_TIMEOUT_MILLIS: Long = 20_000L

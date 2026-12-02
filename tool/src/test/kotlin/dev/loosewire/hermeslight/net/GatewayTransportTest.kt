@@ -172,7 +172,7 @@ class GatewayTransportTest {
                     assertEquals("session.resume", frame.getValue("method").jsonPrimitive.content)
                     val resume = frame.getValue("params").jsonObject
                     assertEquals("stored-tip", resume.getValue("session_id").jsonPrimitive.content)
-                    assertEquals("desktop", resume.getValue("source").jsonPrimitive.content)
+                    assertEquals("gui", resume.getValue("source").jsonPrimitive.content)
                     assertEquals("true", resume.getValue("omit_messages").jsonPrimitive.content)
                     assertFalse(resume.containsKey("profile"))
                 }
@@ -354,7 +354,7 @@ class GatewayTransportTest {
         }
 
     @Test
-    fun `createSession creates on the desktop surface and returns the reply's session id`() =
+    fun `createSession creates as the gui source the canonical contract allows and returns the reply's session id`() =
         runBlocking {
             val commands = LinkedBlockingQueue<String>()
             val server =
@@ -388,7 +388,7 @@ class GatewayTransportTest {
                     val frame = params(commands.poll(2, TimeUnit.SECONDS) ?: error("no create command"))
                     assertEquals("session.create", frame.getValue("method").jsonPrimitive.content)
                     val create = frame.getValue("params").jsonObject
-                    assertEquals("desktop", create.getValue("source").jsonPrimitive.content)
+                    assertEquals("gui", create.getValue("source").jsonPrimitive.content)
                     assertEquals("New chat", create.getValue("title").jsonPrimitive.content)
                     assertEquals("work", create.getValue("profile").jsonPrimitive.content)
                     assertFalse(create.containsKey("session_id"))
@@ -436,7 +436,7 @@ class GatewayTransportTest {
 
                     val frame = params(commands.poll(2, TimeUnit.SECONDS) ?: error("no create command"))
                     val create = frame.getValue("params").jsonObject
-                    assertEquals("desktop", create.getValue("source").jsonPrimitive.content)
+                    assertEquals("gui", create.getValue("source").jsonPrimitive.content)
                     assertEquals("Bot Chat", create.getValue("title").jsonPrimitive.content)
                     assertEquals("hermes", create.getValue("profile").jsonPrimitive.content)
                     assertEquals("true", create.getValue("hidden").jsonPrimitive.content)

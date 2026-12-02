@@ -579,9 +579,10 @@ class ConversationTest {
         val always = permitted.respondParams("always")
         assertNotNull(always)
         assertEquals("s1", always["session_id"]?.jsonPrimitive?.content)
-        assertEquals("req-1", always["request_id"]?.jsonPrimitive?.content)
         assertEquals("always", always["choice"]?.jsonPrimitive?.content)
-        assertEquals("false", always["all"]?.jsonPrimitive?.content)
+        // The authority dispatcher refuses any key outside the canonical contract with 4001.
+        assertFalse("request_id" in always)
+        assertFalse("all" in always)
 
         assertNull(permitted.respondParams("always", all = true))
         assertNull(permitted.respondParams("session"))
@@ -591,13 +592,23 @@ class ConversationTest {
     }
 
     @Test
+    fun `approval respond carries exactly the canonical fence keys`() {
+        val decision = ApprovalDecision(approval(promptId = "p-1", executionGeneration = 4))
+        val params = decision.respondParams("once")
+        assertNotNull(params)
+        assertEquals(setOf("session_id", "execution_generation", "prompt_id", "choice"), params.keys)
+        assertEquals("4", params["execution_generation"]?.jsonPrimitive?.content)
+        assertEquals("p-1", params["prompt_id"]?.jsonPrimitive?.content)
+    }
+
+    @Test
     fun `approval without permission cannot respond always or invent an id`() {
         val decision = ApprovalDecision(approval(requestId = null, choices = listOf("once", "deny")))
         assertNull(decision.respondParams("always"))
         val params = decision.respondParams("deny")
         assertNotNull(params)
         assertNull(params["request_id"])
-        assertEquals("false", params["all"]?.jsonPrimitive?.content)
+        assertFalse("all" in params)
 
         val placeholder = ApprovalDecision(approval(choices = emptyList()))
         assertTrue(placeholder.allowedChoices().isEmpty())
@@ -710,7 +721,7 @@ class ConversationTest {
     }
 
     @Test
-    fun `canonical approval keeps its fences and echoes the requested id`() {
+    fun `canonical approval keeps its fences and sends no legacy keys`() {
         val decision =
             ApprovalDecision(
                 approval(
@@ -723,15 +734,13 @@ class ConversationTest {
         val params = decision.respondParams("deny")
         assertNotNull(params)
         assertEquals(
-            setOf("session_id", "request_id", "execution_generation", "prompt_id", "choice", "all"),
+            setOf("session_id", "execution_generation", "prompt_id", "choice"),
             params.keys,
         )
         assertEquals("s1", params["session_id"]?.jsonPrimitive?.content)
-        assertEquals("legacy-1", params["request_id"]?.jsonPrimitive?.content)
         assertEquals("4", params["execution_generation"]?.jsonPrimitive?.content)
         assertEquals("prompt-1", params["prompt_id"]?.jsonPrimitive?.content)
         assertEquals("deny", params["choice"]?.jsonPrimitive?.content)
-        assertEquals("false", params["all"]?.jsonPrimitive?.content)
         assertNull(decision.respondParams("deny", all = true))
 
         val withoutRequestId =
@@ -746,7 +755,7 @@ class ConversationTest {
         val fenced = withoutRequestId.respondParams("once")
         assertNotNull(fenced)
         assertEquals(
-            setOf("session_id", "execution_generation", "prompt_id", "choice", "all"),
+            setOf("session_id", "execution_generation", "prompt_id", "choice"),
             fenced.keys,
         )
         assertNull(fenced["request_id"])
