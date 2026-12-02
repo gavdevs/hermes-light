@@ -9,6 +9,7 @@ import dev.loosewire.hermeslight.net.TestWebSocket
 import dev.loosewire.hermeslight.net.TestWebSocketServer
 import dev.loosewire.hermeslight.net.hermesJson
 import dev.loosewire.hermeslight.net.newHttpClient
+import dev.loosewire.hermeslight.net.queryParameters
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
@@ -317,7 +318,18 @@ class SessionIdentityTest {
                     path == "/api/status" -> request.respondJson(200, """{"auth_required":false}""")
                     path == "/" -> request.respondHtml(200, "<html></html>")
                     path == "/api/profiles" -> request.respondJson(200, """{"profiles":[]}""")
-                    path == "/api/sessions" -> request.respondJson(200, sessionsBody.get())
+                    path == "/api/sessions" -> {
+                        // The live dashboard bounds this route at le=100; a larger page is a 422.
+                        val limit = queryParameters(request.requestURI)["limit"]?.toIntOrNull() ?: 0
+                        if (limit > 100) {
+                            request.respondJson(
+                                422,
+                                """{"detail":[{"loc":["query","limit"],"msg":"Input should be less than or equal to 100"}]}""",
+                            )
+                        } else {
+                            request.respondJson(200, sessionsBody.get())
+                        }
+                    }
                     path.startsWith("/api/sessions/") && path.endsWith("/latest-descendant") -> {
                         val id = path.removePrefix("/api/sessions/").removeSuffix("/latest-descendant")
                         val tip = descendants.get()[id]

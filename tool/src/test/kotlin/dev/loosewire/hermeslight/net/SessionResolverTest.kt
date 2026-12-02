@@ -139,7 +139,8 @@ class SessionResolverTest {
                 assertEquals("candidate-new", resolver.canonical("provisional"))
                 assertNotNull(resolver.verifiedMessages("candidate-new"))
                 assertEquals(listOf("/api/sessions/candidate-new/messages"), messagePaths.toList())
-                assertEquals("500", observedQuery["limit"])
+                // Dashboard GET /api/sessions rejects limit > 100 with HTTP 422.
+                assertEquals("100", observedQuery["limit"])
                 assertEquals("work", observedQuery["profile"])
                 assertEquals("recent", observedQuery["order"])
                 assertNull(observedQuery["source"])

@@ -90,7 +90,7 @@ class Endpoint private constructor(
     override fun toString(): String = baseUrl
 
     companion object {
-        const val DEFAULT_BASE_URL = "https://127.0.0.1:9119/"
+        const val DEFAULT_BASE_URL = "https://127.0.0.1:9120/"
 
         const val CLEARTEXT_WARNING =
             "Cleartext HTTP exposes credentials and messages. " +

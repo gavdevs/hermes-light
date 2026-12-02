@@ -1056,6 +1056,13 @@ class Api(
     companion object {
         const val DEFAULT_PAGE_SIZE: Int = 50
         const val MAX_PAGE_SIZE: Int = 500
+
+        /**
+         * `GET /api/sessions` is bounded at `le=100` by the dashboard; a larger page is an HTTP 422.
+         * Other transcript routes allow up to [MAX_PAGE_SIZE], so keep this separate.
+         */
+        const val SESSION_LIST_MAX: Int = 100
+
         private const val AROUND_SYNTHETIC_BASE: Long = 1_000_000_000L
         private const val MAX_MUTATION_ATTEMPTS: Int = 2
         private const val CLIENT_UPGRADE_REQUIRED: String = "client_upgrade_required"

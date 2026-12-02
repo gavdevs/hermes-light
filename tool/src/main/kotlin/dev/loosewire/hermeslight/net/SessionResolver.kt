@@ -261,7 +261,7 @@ internal class SessionResolver(
             api
                 .sessions(
                     endpoint = endpoint,
-                    limit = Api.MAX_PAGE_SIZE,
+                    limit = Api.SESSION_LIST_MAX,
                     offset = 0,
                     order = "recent",
                     source = null,
