@@ -22,9 +22,13 @@ the fix, both suites pass with the resolver requesting `limit=100`.
 
 ## Artifact
 
-- `release/hermes-light-0.6.3-alpha25.apk`
-- versionCode 126 / versionName 0.6.3
-- SHA-256 `6f08b2dcd9ee48a9885e98b46e59b5cae9742aa0c5764f276d2c1ad0c1959a2d`
+- `release/hermes-light-0.6.4-alpha26.apk`
+- versionCode 127 / versionName 0.6.4
+- SHA-256 `dee88c2e0787c48a0082dbf2b9bc97ddc5812d13312dcbf09ecc8bf19a6b1721`
+
+`0.6.3 / 126` was already built and installed as alpha25; reusing that number would have made the
+422 fix indistinguishable from the prior build. The version bump is deliberate, not a feature
+change.
 
 ## Endpoint findings (2026-12-01)
 
