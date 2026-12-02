@@ -24,7 +24,7 @@ the fix, both suites pass with the resolver requesting `limit=100`.
 
 - `release/hermes-light-0.6.3-alpha25.apk`
 - versionCode 126 / versionName 0.6.3
-- SHA-256 `bd3c87ea95cda0c4ab31183422df018aeedede42e27bb87037891e92bbd31f3e`
+- SHA-256 `6f08b2dcd9ee48a9885e98b46e59b5cae9742aa0c5764f276d2c1ad0c1959a2d`
 
 ## Endpoint findings (2026-12-01)
 

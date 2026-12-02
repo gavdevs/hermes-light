@@ -283,7 +283,7 @@ class Api(
         archived: String? = null,
         profile: String? = null,
     ): SessionPage {
-        require(limit in 1..MAX_PAGE_SIZE) { "limit must be between 1 and $MAX_PAGE_SIZE" }
+        require(limit in 1..SESSION_LIST_MAX) { "limit must be between 1 and $SESSION_LIST_MAX" }
         require(offset >= 0) { "offset must not be negative" }
         val body =
             getJson(

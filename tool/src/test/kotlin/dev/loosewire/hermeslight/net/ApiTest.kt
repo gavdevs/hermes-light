@@ -645,6 +645,18 @@ class ApiTest {
         }
 
     @Test
+    fun `sessions reject a page above the dashboard list cap`() {
+        assertFailsWith<IllegalArgumentException> {
+            runBlocking {
+                Api(newHttpClient()).sessions(
+                    endpoint = Endpoint.parse("https://example.test/"),
+                    limit = Api.SESSION_LIST_MAX + 1,
+                )
+            }
+        }
+    }
+
+    @Test
     fun `gated mode sends no bearer header`() =
         runBlocking {
             var authorization: String? = "unset"
