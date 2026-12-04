@@ -26,7 +26,6 @@ import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,13 +41,47 @@ class BotProfileRoutingTest {
                 fixture.openBot("default")
                 // An older bot's queued/retried work must not follow the newly visible bot.
                 fixture.call { submit("chef-main-tip", "Keep this with Chef") }
-                val submitted = withTimeout(2_000) { fixture.accepted.await() }
+                val first = withTimeout(2_000) { fixture.firstChefSubmit.await() }
+                assertEquals("chef", first["profile"]?.jsonPrimitive?.content, "first submit must route to the resumed authority")
+                val submitted = withTimeout(2_000) { fixture.acceptedChef.await() }
                 assertEquals("Keep this with Chef", submitted.getValue("text").jsonPrimitive.content)
-                assertEquals("chef-main-tip-runtime", submitted.getValue("session_id").jsonPrimitive.content)
-                assertEquals(listOf("chef", "chef"), fixture.chefResumes.toList())
-                assertEquals(2, fixture.chefSubmits.get())
+                assertEquals("chef-main-tip-runtime", first.getValue("session_id").jsonPrimitive.content)
+                assertEquals("chef-next-tip-runtime", submitted.getValue("session_id").jsonPrimitive.content)
+                val submissionId = first.getValue("submission_id").jsonPrimitive.content
+                assertTrue(submissionId.isNotBlank())
+                assertEquals(submissionId, submitted.getValue("submission_id").jsonPrimitive.content)
+                assertEquals(listOf("chef-main-tip" to "chef", "chef-next-tip" to "chef"), fixture.chefResumes.toList())
                 assertTrue(fixture.chefReads.isNotEmpty())
                 assertTrue(fixture.chefReads.all { it == "chef" })
+            }
+        }
+
+    @Test
+    fun `new Chef session sends to the authority that created it`() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.start()
+                fixture.openBot("chef")
+                val opened = CompletableDeferred<String>()
+                fixture.call { createSession { opened.complete(it) } }
+                val session = withTimeout(2_000) { opened.await() }
+                fixture.call { submit(session, "First send") }
+                val submitted = withTimeout(2_000) { fixture.acceptedChef.await() }
+                assertEquals("chef", submitted.getValue("profile").jsonPrimitive.content)
+                assertEquals("chef-new", submitted.getValue("session_id").jsonPrimitive.content)
+            }
+        }
+
+    @Test
+    fun `default send keeps its unscoped wire format`() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.start()
+                fixture.call { submit("default-main-tip", "Keep this with Default") }
+                val submitted = withTimeout(2_000) { fixture.acceptedDefault.await() }
+                assertEquals(setOf("session_id", "text", "submission_id"), submitted.keys)
+                assertEquals("default-main-tip-runtime", submitted.getValue("session_id").jsonPrimitive.content)
+                assertEquals("Keep this with Default", submitted.getValue("text").jsonPrimitive.content)
             }
         }
 
@@ -63,13 +96,16 @@ class BotProfileRoutingTest {
         }
 
     private class Fixture : AutoCloseable {
-        val accepted = CompletableDeferred<JsonObject>()
-        val chefResumes = CopyOnWriteArrayList<String?>()
+        val firstChefSubmit = CompletableDeferred<JsonObject>()
+        val acceptedChef = CompletableDeferred<JsonObject>()
+        val acceptedDefault = CompletableDeferred<JsonObject>()
+        val chefResumes = CopyOnWriteArrayList<Pair<String, String?>>()
         val chefReads = CopyOnWriteArrayList<String?>()
-        val chefSubmits = AtomicInteger()
+        private val chefTip = AtomicReference("chef-main-tip")
         private val socket =
             TestWebSocketServer { ws, _ ->
                 ws.sendText("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{}}}""")
+                val subscriptions = mutableMapOf<String, String?>()
                 while (true) {
                     val frame = ws.awaitText() ?: break
                     val root = hermesJson.parseToJsonElement(frame).jsonObject
@@ -82,23 +118,46 @@ class BotProfileRoutingTest {
                                 val profile = params!!.getValue("profile").jsonPrimitive.content
                                 """{"sessions":[${session(profile)}]}"""
                             }
+                            "session.create" -> {
+                                val owner = params?.get("profile")?.jsonPrimitive?.content ?: "default"
+                                val session = "$owner-new"
+                                subscriptions[session] = owner
+                                """{"session_id":"$session"}"""
+                            }
+
                             "session.resume" -> {
                                 val session = params!!.getValue("session_id").jsonPrimitive.content
-                                if (session.startsWith("chef-")) chefResumes += params["profile"]?.jsonPrimitive?.content
-                                buildJsonObject { put("session_id", "$session-runtime") }.toString()
+                                val scope = params["profile"]?.jsonPrimitive?.content
+                                val runtime = "$session-runtime"
+                                subscriptions[runtime] = scope ?: "default"
+                                if (session.startsWith("chef-")) chefResumes += session to scope
+                                buildJsonObject { put("session_id", runtime) }.toString()
                             }
                             "session.active_list" -> """{"sessions":[]}"""
                             "approval.pending" -> """{"approvals":[]}"""
                             "prompt.submit" -> {
                                 val submitted = requireNotNull(params)
                                 val session = submitted.getValue("session_id").jsonPrimitive.content
-                                check(session == "chef-main-tip-runtime")
-                                if (chefSubmits.incrementAndGet() == 1) {
-                                    ws.sendText("""{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"session not found"}}""")
-                                    continue
+                                val chef = session.startsWith("chef-")
+                                val scope = submitted["profile"]?.jsonPrimitive?.content
+                                if (chef) firstChefSubmit.complete(submitted)
+                                val expectedScope = if (chef) "chef" else null
+                                val error =
+                                    when {
+                                        scope != expectedScope || subscriptions[session] != (scope ?: "default") -> "permission_denied"
+                                        chef && session == "chef-main-tip-runtime" -> {
+                                            chefTip.set("chef-next-tip")
+                                            "session not found"
+                                        }
+
+                                        else -> null
+                                    }
+                                if (error == null) {
+                                    ws.sendText("""{"jsonrpc":"2.0","id":$id,"result":{"status":"accepted"}}""")
+                                    (if (chef) acceptedChef else acceptedDefault).complete(submitted)
+                                } else {
+                                    ws.sendText("""{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"$error"}}""")
                                 }
-                                ws.sendText("""{"jsonrpc":"2.0","id":$id,"result":{"accepted":true}}""")
-                                accepted.complete(submitted)
                                 continue
                             }
                             else -> "{}"
@@ -135,7 +194,12 @@ class BotProfileRoutingTest {
                         if (profile != expected) {
                             request.respondJson(404, """{"error":"session belongs to another profile"}""")
                         } else if (path.endsWith("/latest-descendant")) {
-                            val tip = if (id.endsWith("-tip")) id else "$id-tip"
+                            val tip =
+                                when {
+                                    id.endsWith("-new") -> id
+                                    expected == "chef" -> chefTip.get()
+                                    else -> "default-main-tip"
+                                }
                             request.respondJson(200, """{"session_id":"$tip"}""")
                         } else {
                             request.respondJson(200, """{"messages":[],"total":0,"has_older":false,"has_newer":false}""")

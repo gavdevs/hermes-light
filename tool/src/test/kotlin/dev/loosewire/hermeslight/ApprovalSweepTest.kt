@@ -28,7 +28,12 @@ import kotlin.test.assertTrue
 
 class ApprovalSweepTest {
     @Test
-    fun `not found clears attention without a banner and is skipped until reconnect`() =
+    fun `canonical not found clears attention without a banner and is skipped until reconnect`() = assertQuietAbsence("not_found")
+
+    @Test
+    fun `legacy session not found still clears attention quietly`() = assertQuietAbsence("session not found")
+
+    private fun assertQuietAbsence(message: String) =
         runBlocking {
             Fixture().use { fixture ->
                 fixture.start()
@@ -43,7 +48,7 @@ class ApprovalSweepTest {
                         .status,
                 )
 
-                fixture.rejection.set(4001 to "session not found")
+                fixture.rejection.set(4001 to message)
                 fixture.open("missing")
                 val state = fixture.state
                 assertNull(state.operationError)
@@ -120,7 +125,16 @@ class ApprovalSweepTest {
     @Test
     fun `other rejections remain visible and are not suppressed`() =
         runBlocking {
-            for (rejection in listOf(4001 to "invalid fields", 4007 to "session not found")) {
+            val visible =
+                listOf(
+                    4001 to "invalid fields",
+                    4001 to "permission_denied",
+                    4001 to "permission_denied: session not found",
+                    4001 to "not_found: other failure",
+                    4007 to "not_found",
+                    4007 to "session not found",
+                )
+            for (rejection in visible) {
                 Fixture().use { fixture ->
                     fixture.start()
                     fixture.rejection.set(rejection)

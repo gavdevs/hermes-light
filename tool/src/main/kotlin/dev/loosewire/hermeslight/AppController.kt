@@ -31,7 +31,6 @@ import dev.loosewire.hermeslight.net.SessionRuntime
 import dev.loosewire.hermeslight.net.SignInResult
 import dev.loosewire.hermeslight.net.WsAuthParam
 import dev.loosewire.hermeslight.net.defaultHttpClient
-import dev.loosewire.hermeslight.net.isSessionNotFound
 import dev.loosewire.hermeslight.net.refreshLiveCredential
 import dev.loosewire.hermeslight.ui.DEFAULT_ENDPOINT
 import dev.loosewire.hermeslight.ui.SessionActionUi
@@ -643,22 +642,20 @@ internal class AppController(
                         },
                         resumeSession = { tip ->
                             check(epoch == connectionEpoch) { "Connection changed before the session was resumed" }
-                            val id =
-                                retrySession404(tip) { target ->
-                                    gateway.resumeSession(
-                                        target,
-                                        sessionProfile(target),
-                                        onSnapshot = { snapshot ->
-                                            if (epoch == connectionEpoch) {
-                                                adoptModelSnapshot(storedId(target), snapshot)
-                                            }
-                                        },
-                                    ) { event ->
-                                        check(epoch == connectionEpoch) { "Connection changed while recovering a decision" }
-                                        receive(event, storedId(target))
-                                    }
+                            retrySession404(tip, firstTarget = tip) { target, owner ->
+                                gateway.resumeSession(
+                                    target,
+                                    owner,
+                                    onSnapshot = { snapshot ->
+                                        if (epoch == connectionEpoch) {
+                                            adoptModelSnapshot(storedId(target), snapshot)
+                                        }
+                                    },
+                                ) { event ->
+                                    check(epoch == connectionEpoch) { "Connection changed while recovering a decision" }
+                                    receive(event, storedId(target))
                                 }
-                            id
+                            }
                         },
                         request = { params ->
                             check(epoch == connectionEpoch) { "Connection changed before the prompt was sent" }
@@ -2195,7 +2192,9 @@ internal class AppController(
                         resolved[attachmentId] = path
                         updateConversation(session) { it.attachmentPath(promptId, attachmentId, path) }
                     },
-                    request = { method, params -> sessionRequest(method, params) },
+                    // Legacy attachment verbs keep their existing payload; canonical commands
+                    // carry the owner as a routing envelope outside their validated parameters.
+                    request = { method, params -> sessionRequest(method, params, routeProfile = false) },
                 )
             } catch (error: AttachmentBindException) {
                 updateConversation(session) { it.attachmentsUploadFailure(promptId, error.message ?: "attachment was not sent") }
@@ -2713,7 +2712,7 @@ internal class AppController(
                         }
                     }
                 },
-                send = { gateway.request("clarify.respond", it) },
+                send = { gateway.request("clarify.respond", it.withAuthorityProfile(sessionProfile(session))) },
             )
         }
     }
@@ -2724,7 +2723,8 @@ internal class AppController(
         supplied: Map<String, String> = emptyMap(),
     ) {
         val answers = clarify.answerMap() + supplied
-        val calls = clarify.responseCalls(runtimeId(clarify.request.sessionId ?: session), answers)
+        val target = clarify.request.sessionId ?: session
+        val calls = clarify.responseCalls(runtimeId(target), answers)
         val call = calls.singleOrNull() ?: return
         val epoch = connectionEpoch
         val key = clarify.rowKey()
@@ -2750,7 +2750,7 @@ internal class AppController(
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val result = gateway.request(call.method, call.params) as? JsonObject
+                val result = gateway.request(call.method, call.params.withAuthorityProfile(sessionProfile(target))) as? JsonObject
                 val status = (result?.get("status") as? JsonPrimitive)?.content?.lowercase()
                 if (status in setOf("error", "failed", "rejected")) error("Answer was not accepted")
                 if (epoch != connectionEpoch) return@launch
@@ -2866,7 +2866,7 @@ internal class AppController(
                             throw error
                         } catch (error: Exception) {
                             if (epoch != connectionEpoch || missing !== missingApprovalSessions) return@launch
-                            if (error is GatewayRpcException && error.isSessionNotFound()) {
+                            if (error is GatewayRpcException && error.isApprovalSnapshotUnavailable()) {
                                 // Gateway already debug-logs RPC failures; absence is not a banner.
                                 missing.add(runtimeSession)
                                 if (revision == (eventRevisions[session] ?: 0L)) {
@@ -2957,21 +2957,23 @@ internal class AppController(
     /** A definite session 404 is safe to retry; transport-unknown outcomes are never replayed. */
     private suspend fun <T> retrySession404(
         id: String,
-        call: suspend (String) -> T,
+        firstTarget: String = storedId(id),
+        call: suspend (target: String, owner: String?) -> T,
     ): T {
         val source = storedId(id)
+        val owner = sessionProfile(source)
         try {
-            return call(source)
+            return call(firstTarget, owner)
         } catch (error: GatewayRpcException) {
             if (error.kind != RpcFailureKind.REJECTED || error.code != 404) throw error
         }
         val saved = profile ?: error("Not connected to the dashboard")
         val epoch = connectionEpoch
-        val target = sessionResolver.resolve(Endpoint.parse(saved.endpoint), source, sessionProfile(source))
+        val target = sessionResolver.resolve(Endpoint.parse(saved.endpoint), source, owner)
         check(epoch == connectionEpoch && foreground) { "Connection changed while resolving session $source" }
         sessionRuntime?.forgetRuntime(source)
         return try {
-            call(target)
+            call(target, owner)
         } catch (error: GatewayRpcException) {
             if (error.kind != RpcFailureKind.REJECTED || error.code != 404) throw error
             throw GatewayRpcException(
@@ -2986,11 +2988,13 @@ internal class AppController(
     private suspend fun sessionRequest(
         method: String,
         params: JsonObject,
+        routeProfile: Boolean = true,
     ): JsonElement? {
         val id = (params["session_id"] as? JsonPrimitive)?.content ?: return gateway.request(method, params)
-        return retrySession404(id) { target ->
+        return retrySession404(id) { target, owner ->
             val runtime = runtimeId(target)
-            gateway.request(method, if (runtime == id) params else JsonObject(params + ("session_id" to JsonPrimitive(runtime))))
+            val routed = if (runtime == id) params else JsonObject(params + ("session_id" to JsonPrimitive(runtime)))
+            gateway.request(method, if (routeProfile) routed.withAuthorityProfile(owner) else routed)
         }
     }
 
@@ -3058,5 +3062,19 @@ internal class AppController(
 }
 
 private val CANCELLED_STATUSES = setOf("cancelled", "canceled")
+
+/** The default authority already owns unscoped calls; do not add a key to their legacy wire. */
+private fun JsonObject.withAuthorityProfile(owner: String?): JsonObject =
+    if (owner == null || owner == "default") this else JsonObject(this + ("profile" to JsonPrimitive(owner)))
+
+private fun GatewayRpcException.isApprovalSnapshotUnavailable(): Boolean =
+    kind == RpcFailureKind.REJECTED &&
+        code == 4001 &&
+        when (message) {
+            "Dashboard rejected approval.pending (code 4001): not_found",
+            "Dashboard rejected approval.pending (code 4001): session not found",
+            -> true
+            else -> false
+        }
 
 private fun selectedProfile(profile: Profile): String? = profile.botProfile?.takeIf { it.startsWith("profile:") }?.removePrefix("profile:")
