@@ -494,6 +494,48 @@ class ConversationTest {
         assertEquals(1, reconciled.prompts.size)
     }
 
+    // ── Failed prompt dismissal ──────────────────────────────────────────
+
+    @Test
+    fun `delete removes a failed proven-never-started row and survives reconcile`() {
+        val failed =
+            Conversation(
+                prompts =
+                    listOf(
+                        PendingPrompt("failed", "hello", true, PromptStatus.FAILED, error = QUEUED_START_FAILURE),
+                        PendingPrompt("live", "next", false, PromptStatus.ACCEPTED, baselineRowId = 10),
+                    ),
+            )
+        val deleted = failed.deleteFailedPrompt("failed")
+        assertEquals(listOf("live"), deleted.prompts.map { it.id })
+
+        // A deleted row cannot be resurrected by REST reconcile: it no longer exists to match.
+        // (The live accepted row still matches newer evidence and prunes, as before.)
+        val reconciled = deleted.reconcile(listOf(user(11, "next")))
+        assertTrue(reconciled.prompts.isEmpty())
+        assertTrue(reconciled.prompts.none { it.id == "failed" })
+    }
+
+    @Test
+    fun `delete refuses unknown live and conflict rows`() {
+        val unknown = Conversation(prompts = listOf(PendingPrompt("u", "next", false, PromptStatus.UNKNOWN, outcomeUnknown = true)))
+        assertEquals(unknown, unknown.deleteFailedPrompt("u"))
+
+        val started = Conversation(prompts = listOf(PendingPrompt("s", "next", false, PromptStatus.STARTED)))
+        assertEquals(started, started.deleteFailedPrompt("s"))
+
+        val conflict =
+            Conversation(
+                prompts =
+                    listOf(PendingPrompt("c", "next", false, PromptStatus.FAILED, rejectionCode = SESSION_CONFLICT_CODE)),
+            )
+        assertEquals(conflict, conflict.deleteFailedPrompt("c"))
+
+        // Deleting an absent id leaves every row untouched.
+        val failed = Conversation(prompts = listOf(PendingPrompt("f", "next", false, PromptStatus.FAILED)))
+        assertEquals(failed, failed.deleteFailedPrompt("absent"))
+    }
+
     @Test
     fun `reconcile prunes queued and unknown only with newer rows`() {
         val conversation =

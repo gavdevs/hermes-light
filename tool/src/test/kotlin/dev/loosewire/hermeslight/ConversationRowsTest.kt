@@ -610,4 +610,172 @@ class ConversationRowsTest {
         assertNull(expired.liveRows().blockingDecisionFocusId())
         assertTrue(expired.liveRows().any { it.body == "expired — answer on desktop" })
     }
+
+    // ── Failed prompt dismissal ──────────────────────────────────────────
+
+    /** The exact row shape QueuedPromptDelivery.markFailed leaves behind. */
+    private fun startFailure(id: String = "p1"): Conversation =
+        Conversation(running = true)
+            .submit(id, "hello")
+            .submitResult(
+                id,
+                buildJsonObject {
+                    put("status", "queued")
+                    put("admission_id", "a1")
+                },
+            ).let { base -> base.copy(prompts = prompts(id, PromptStatus.FAILED, error = QUEUED_START_FAILURE)) }
+
+    private fun prompts(
+        id: String,
+        status: PromptStatus,
+        error: String? = null,
+        outcomeUnknown: Boolean = false,
+        rejectionCode: Int? = null,
+    ) = listOf(
+        PendingPrompt(
+            id = id,
+            text = "hello",
+            queued = true,
+            status = status,
+            error = error,
+            outcomeUnknown = outcomeUnknown,
+            rejectionCode = rejectionCode,
+        ),
+    )
+
+    @Test
+    fun `a failed row proven never to have started offers delete through its long-press`() {
+        val conversation = startFailure()
+        val row = conversation.liveRows().single { it.id == "prompt:p1" }
+        assertTrue(row.promptLongPress)
+        assertTrue(conversation.prompts.single().deletable)
+        assertNull(conversation.prompts.single().dismissalWithheldReason())
+    }
+
+    @Test
+    fun `unknown queued started and conflict rows withhold delete with a reason`() {
+        val unknown = startFailure().copy(prompts = prompts("p1", PromptStatus.UNKNOWN, error = "lost", outcomeUnknown = true))
+        assertTrue(unknown.liveRows().single { it.id == "prompt:p1" }.promptLongPress)
+        assertFalse(unknown.prompts.single().deletable)
+        assertEquals("outcome unknown — reconcile before deleting", unknown.prompts.single().dismissalWithheldReason())
+        // The gate, not the surface, decides: even a FAILED-shaped unknown row is never deletable.
+        assertTrue(
+            unknown
+                .deleteFailedPrompt("p1")
+                .prompts
+                .single()
+                .outcomeUnknown,
+        )
+
+        val queued =
+            Conversation(running = true).submit("p1", "hello").copy(
+                prompts = prompts("p1", PromptStatus.QUEUED),
+            )
+        val queuedPrompt = queued.prompts.single()
+        assertFalse(queuedPrompt.deletable)
+        assertEquals("this message may still reach the chat", queuedPrompt.dismissalWithheldReason())
+        assertFalse(queued.liveRows().single { it.id == "prompt:p1" }.promptLongPress)
+
+        val started = queued.copy(prompts = prompts("p1", PromptStatus.STARTED))
+        assertFalse(started.prompts.single().deletable)
+        assertFalse(started.liveRows().single { it.id == "prompt:p1" }.promptLongPress)
+
+        val conflict =
+            Conversation()
+                .submit("p1", "hello")
+                .submitResult("p1", null, "rejected (4090)", rejectionCode = SESSION_CONFLICT_CODE)
+        val conflictPrompt = conflict.prompts.single()
+        assertFalse(conflictPrompt.deletable)
+        assertEquals(
+            "refused while the chat is open in another window — start a new chat to resend",
+            conflictPrompt.dismissalWithheldReason(),
+        )
+        assertFalse(conflict.liveRows().single { it.id == "prompt:p1" }.promptLongPress)
+    }
+
+    @Test
+    fun `deleting one failed row leaves a second failed row intact and retryable`() {
+        val two =
+            startFailure("p1").let { first ->
+                first.copy(prompts = first.prompts + prompts("p2", PromptStatus.FAILED, error = QUEUED_START_FAILURE))
+            }
+        val deleted = two.deleteFailedPrompt("p1")
+        assertEquals(listOf("p2"), deleted.prompts.map { it.id })
+        val rows = deleted.liveRows()
+        assertTrue(rows.any { it.id == "prompt:p2" && it.promptLongPress })
+        assertTrue(rows.any { it.action == "retry:p2" })
+        assertTrue(rows.none { it.id.startsWith("prompt:p1") })
+        assertTrue(rows.none { it.action == "retry:p1" })
+    }
+
+    @Test
+    fun `delete removes the whole failed group and a withheld row is never removed`() {
+        val photo =
+            ComposerAttachment(
+                id = "photo",
+                name = "photo.png",
+                mimeType = "image/png",
+                photo = true,
+                open = { byteArrayOf(1).inputStream() },
+                path = "/srv/images/photo.png",
+                uploading = false,
+            )
+        val failed =
+            Conversation(running = true)
+                .submit("p1", "hello", attachments = listOf(photo))
+                .let { base ->
+                    base.copy(prompts = base.prompts.map { it.copy(status = PromptStatus.FAILED, error = QUEUED_START_FAILURE) })
+                }
+        val rows = failed.liveRows()
+        assertTrue(rows.any { it.id == "prompt:p1" && it.mediaLabel == "photo: photo.png" })
+        assertTrue(rows.any { it.action == "retry:p1" })
+
+        val deleted = failed.deleteFailedPrompt("p1")
+        assertTrue(deleted.liveRows().none { it.id.startsWith("prompt:p1") })
+        assertTrue(deleted.liveRows().none { it.body.contains("hello") })
+
+        val unknown = failed.copy(prompts = failed.prompts.map { it.copy(status = PromptStatus.UNKNOWN, outcomeUnknown = true) })
+        assertEquals(unknown, unknown.deleteFailedPrompt("p1"))
+        assertEquals(failed, failed.copy().deleteFailedPrompt("missing"))
+    }
+
+    @Test
+    fun `wheel click on a focused failed row opens the actions sheet not the transcript action`() {
+        val failed = startFailure()
+        val earlier = ThreadMessageUi("earlier", ThreadMessageKind.Assistant, body = "older reply")
+        val reader = ThreadReader(LazyListState(), CoroutineScope(EmptyCoroutineContext), mutableMapOf())
+        reader.messages = listOf(earlier)
+        reader.focusOn(earlier.id)
+        var sheetFor: ThreadMessageUi? = null
+        var transcriptAction: String? = null
+        reader.onAction = { transcriptAction = it }
+        reader.onLongPress = { message -> sheetFor = message }
+
+        reader.messages = (listOf(earlier) + failed.liveRows()).readerRows()
+        // One turn down lands on the failed state line; the wheel click opens the sheet.
+        assertTrue(reader.moveFocus(forward = true))
+        assertEquals("prompt:p1", reader.focusedMessage()?.id)
+        assertTrue(reader.activate())
+        assertEquals("prompt:p1", sheetFor?.id)
+        assertTrue(sheetFor!!.promptLongPress)
+        assertNull(transcriptAction)
+    }
+
+    @Test
+    fun `wheel click on an unknown row also opens the sheet and its gate stays closed`() {
+        val unknown = startFailure().copy(prompts = prompts("p1", PromptStatus.UNKNOWN, outcomeUnknown = true))
+        val reader = ThreadReader(LazyListState(), CoroutineScope(EmptyCoroutineContext), mutableMapOf())
+        var sheetFor: ThreadMessageUi? = null
+        reader.onLongPress = { message -> sheetFor = message }
+
+        val rows = unknown.liveRows().readerRows()
+        reader.messages = rows
+        reader.focusOn("prompt:p1")
+        assertEquals("prompt:p1", reader.focusedMessage()?.id)
+        assertTrue(reader.activate())
+        assertEquals("prompt:p1", sheetFor?.id)
+        // The state machine still withholds delete; the sheet only explains the reconcile.
+        assertFalse(unknown.prompts.single().deletable)
+        assertEquals("outcome unknown — reconcile before deleting", unknown.prompts.single().dismissalWithheldReason())
+    }
 }

@@ -46,6 +46,9 @@ internal fun HomeScreen(
             onPositionChanged = actions.threadActions.onPositionChanged,
             onActivate = { message -> actions.onOpenThread(message.id) },
             onAction = actions.threadActions.onAction,
+            onLongPress = { message ->
+                if (message.promptLongPress) actions.threadActions.onPromptActions(message)
+            },
             initialFocusId = decisionFocusId,
         )
     val wheelFocus =
@@ -95,6 +98,27 @@ internal fun HomeScreen(
             reader.closeFile()
             focus = HomeWheelFocus.Thread
         }
+        return
+    }
+
+    // Home shares the thread's failed-row sheet; opening it must not also route into the Thread.
+    state.thread.promptActions?.let { sheet ->
+        PromptActionsSheet(
+            body = sheet.body,
+            deletable = sheet.deletable,
+            withheldReason = sheet.withheldReason,
+            retryable = sheet.retryable,
+            onDelete = {
+                sheet.sessionId?.let { actions.threadActions.onAction("dismissFailed:${sheet.promptId}") }
+                actions.threadActions.onClosePromptActions()
+            },
+            onRetry = {
+                if (sheet.sessionId != null) actions.onOpenThread(sheet.sessionId)
+                actions.threadActions.onAction("retry:${sheet.promptId}")
+                actions.threadActions.onClosePromptActions()
+            },
+            onClose = actions.threadActions.onClosePromptActions,
+        )
         return
     }
 

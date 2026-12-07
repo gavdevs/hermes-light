@@ -63,7 +63,23 @@ data class PendingPrompt(
     val attachments: List<ComposerAttachment> = emptyList(),
     /** Exact submitted text, including gateway file references, for REST reconciliation. */
     val wireText: String? = null,
-)
+) {
+    /**
+     * One-line reason a failed row may not be deleted, or null when the row is proven never to
+     * have started: `FAILED`, a known outcome, and not a 4090 another-window refusal. The gate is
+     * enforced here so every surface inherits it.
+     */
+    fun dismissalWithheldReason(): String? =
+        when {
+            outcomeUnknown || status == PromptStatus.UNKNOWN -> "outcome unknown — reconcile before deleting"
+            status != PromptStatus.FAILED -> "this message may still reach the chat"
+            rejectionCode == SESSION_CONFLICT_CODE -> "refused while the chat is open in another window — start a new chat to resend"
+            else -> null
+        }
+
+    /** A failed, proven-never-started row may be removed from this phone's chat view. */
+    val deletable: Boolean get() = dismissalWithheldReason() == null
+}
 
 /** The one live assistant reply. It is temporary until reconciled against REST. */
 data class LiveReply(
@@ -365,6 +381,19 @@ fun Conversation.cancelQueuedResult(
     }
     return copy(prompts = prompts.filterNot { it.id == id })
 }
+
+/**
+ * Removes a failed, proven-never-started row from this phone's chat view. The gateway refused the
+ * send before any turn began, so the row's whole group (state line, error line, Retry row,
+ * attachment chips) can go. A withheld row leaves the conversation unchanged: the gate lives on
+ * [PendingPrompt.dismissalWithheldReason], not on the calling surface.
+ */
+fun Conversation.deleteFailedPrompt(id: String): Conversation =
+    if (prompts.any { it.id == id && it.deletable }) {
+        copy(prompts = prompts.filterNot { it.id == id })
+    } else {
+        this
+    }
 
 /** Owner-visible text for a stop the gateway reported as unnecessary. */
 internal const val STOP_ALREADY_FINISHED: String = "already finished"

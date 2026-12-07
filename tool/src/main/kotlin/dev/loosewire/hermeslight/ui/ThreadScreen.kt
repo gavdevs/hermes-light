@@ -53,6 +53,7 @@ internal fun ThreadScreen(
             messages = rows,
             onPositionChanged = actions.onPositionChanged,
             onAction = actions.onAction,
+            onLongPress = actions.onPromptActions,
             initialFocusId = decisionFocusId,
         )
 
@@ -104,6 +105,27 @@ internal fun ThreadScreen(
         return
     }
 
+    // The failed-row actions sheet replaces the transcript like every other overlay; the wheel's
+    // hold stays voice push-to-talk because this screen is not mounted while it is open.
+    state.promptActions?.let { sheet ->
+        PromptActionsSheet(
+            body = sheet.body,
+            deletable = sheet.deletable,
+            withheldReason = sheet.withheldReason,
+            retryable = sheet.retryable,
+            onDelete = {
+                sheet.sessionId?.let { actions.onAction("dismissFailed:${sheet.promptId}") }
+                actions.onClosePromptActions()
+            },
+            onRetry = {
+                actions.onAction("retry:${sheet.promptId}")
+                actions.onClosePromptActions()
+            },
+            onClose = actions.onClosePromptActions,
+        )
+        return
+    }
+
     WheelScroll(
         turnSensitivity =
             when {
@@ -151,10 +173,11 @@ internal fun ThreadScreen(
             if (!voiceActive) {
                 when (wheelFocus) {
                     ThreadWheelFocus.Thread -> {
-                        val action = reader.focusedMessage()?.action
+                        val focused = reader.focusedMessage()
+                        val action = focused?.action
                         when {
-                            reader.focusedMessage()?.file != null ||
-                                action != null || reader.focusedMessage()?.decisionOption == true -> reader.activate()
+                            focused?.promptLongPress == true || focused?.file != null ||
+                                action != null || focused?.decisionOption == true -> reader.activate()
                             reader.focusedMessage()?.kind == ThreadMessageKind.Tool ||
                                 reader.focusedMessage()?.kind == ThreadMessageKind.Reasoning -> reader.activate()
                             state.canSendDraft() -> actions.onSubmit(state.composer)

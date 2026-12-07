@@ -152,6 +152,11 @@ data class ThreadMessageUi(
     val expandableText: String? = null,
     /** Label for an unsupported attachment/media block, e.g. "image: diagram.png". */
     val mediaLabel: String? = null,
+    /**
+     * A failed prompt row proven never to have started: long-press (touch) and wheel click open
+     * the row's actions sheet instead of the transcript's default activation.
+     */
+    val promptLongPress: Boolean = false,
     /** Explicit row activation; null retains transcript expansion/timestamp behavior. */
     val action: String? = null,
     /** A request is one message; each choice becomes its own wheel/touch row in the reader. */
@@ -245,6 +250,20 @@ data class ThreadUi(
     val voicePartial: String = "",
     /** A newly created thread starts on Message, even when a recovered prompt is already visible. */
     val focusComposer: Boolean = false,
+    /** Open actions sheet for one failed prompt row; null keeps the transcript mounted. */
+    val promptActions: PromptActionsUi? = null,
+)
+
+data class PromptActionsUi(
+    val sessionId: String?,
+    val promptId: String,
+    /** The failed row's visible text, as the transcript shows it. */
+    val body: String,
+    val deletable: Boolean,
+    /** One-line reason when [deletable] is false; null when the row may be deleted. */
+    val withheldReason: String? = null,
+    /** Only where the row itself already offers Retry; never for a 4090 conflict row. */
+    val retryable: Boolean = false,
 )
 
 data class ThreadActions(
@@ -265,6 +284,9 @@ data class ThreadActions(
     val onHoldEnd: () -> Unit = {},
     val onHoldCancel: () -> Unit = {},
     val onDiagnostics: () -> Unit = {},
+    /** Opens the failed-row actions sheet; the app layer owns which rows qualify. */
+    val onPromptActions: (ThreadMessageUi) -> Unit = {},
+    val onClosePromptActions: () -> Unit = {},
     val onPickAttachment: (Boolean) -> Unit = {},
     val onRemoveAttachment: (String) -> Unit = {},
     val readFile: suspend (String) -> DashboardFile = { error("Not connected to the dashboard") },
