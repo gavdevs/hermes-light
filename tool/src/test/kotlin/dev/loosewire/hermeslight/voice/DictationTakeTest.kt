@@ -235,6 +235,54 @@ class DictationTakeTest {
     }
 
     @Test
+    fun `unreconcilable final tail appends its whole text`() {
+        val take = DictationTake(RATE).apply { commit() }
+        take.append(FloatArray(RATE * 28), RATE * 28)
+        val first = assertNotNull(take.next())
+        assertEquals("first words", take.complete(first, "first words")?.text)
+
+        take.append(FloatArray(RATE * 24), RATE * 24)
+        take.release()
+        take.endCapture()
+        val tail = assertNotNull(take.next())
+        assertTrue(tail.final)
+        val final = assertNotNull(take.complete(tail, "unrelated tail"))
+        assertTrue(final.send)
+        assertEquals("first words unrelated tail", final.text)
+        assertTrue(take.isFinished)
+    }
+
+    @Test
+    fun `ambiguous final seam takes the longest match and appends the rest`() {
+        val take = DictationTake(RATE).apply { commit() }
+        take.append(FloatArray(RATE * 28), RATE * 28)
+        val first = assertNotNull(take.next())
+        assertEquals("a b b", take.complete(first, "a b b")?.text)
+
+        take.append(FloatArray(RATE * 24), RATE * 24)
+        take.release()
+        take.endCapture()
+        val tail = assertNotNull(take.next())
+        assertTrue(tail.final)
+        assertEquals("a b b c", take.complete(tail, "b b c")?.text)
+    }
+
+    @Test
+    fun `final seam with no overlap appends the whole tail`() {
+        val take = DictationTake(RATE).apply { commit() }
+        take.append(FloatArray(RATE * 28), RATE * 28)
+        val first = assertNotNull(take.next())
+        assertEquals("a b", take.complete(first, "a b")?.text)
+
+        take.append(FloatArray(RATE * 24), RATE * 24)
+        take.release()
+        take.endCapture()
+        val tail = assertNotNull(take.next())
+        assertTrue(tail.final)
+        assertEquals("a b c d", take.complete(tail, "c d")?.text)
+    }
+
+    @Test
     fun `entirely silent take finishes without sending`() {
         val take = DictationTake(RATE).apply { commit() }
         val silence = FloatArray(RATE)
