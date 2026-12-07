@@ -650,8 +650,20 @@ class ConversationRowsTest {
         val conversation = startFailure()
         val row = conversation.liveRows().single { it.id == "prompt:p1" }
         assertTrue(row.promptLongPress)
+        assertTrue(row.promptDeletable)
         assertTrue(conversation.prompts.single().deletable)
         assertNull(conversation.prompts.single().dismissalWithheldReason())
+
+        // An attachment bind failure renders a different state prefix but is the same gate
+        // verdict: deletable, so its long-press announces the delete, not "Message options".
+        val bindFailed =
+            Conversation(running = true).submit("p1", "hello").let { base ->
+                base.copy(prompts = prompts("p1", PromptStatus.FAILED, error = "$ATTACHMENT_FAILURE_PREFIX: photo"))
+            }
+        val bindRow = bindFailed.liveRows().single { it.id == "prompt:p1" }
+        assertTrue(bindRow.promptLongPress)
+        assertTrue(bindRow.promptDeletable)
+        assertTrue(bindFailed.prompts.single().deletable)
     }
 
     @Test

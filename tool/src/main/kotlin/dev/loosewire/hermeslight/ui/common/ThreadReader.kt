@@ -35,8 +35,6 @@ import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightTapAndLongPress
 import com.thelightphone.sdk.ui.verticalGridUnitsAsDp
-import dev.loosewire.hermeslight.QUEUED_START_FAILURE
-import dev.loosewire.hermeslight.SESSION_CONFLICT_ERROR
 import dev.loosewire.hermeslight.ui.ThreadMessageKind
 import dev.loosewire.hermeslight.ui.ThreadMessageUi
 import dev.loosewire.hermeslight.ui.ThreadNoticeKind
@@ -650,14 +648,9 @@ private fun ThreadMessageRow(
                 modifier.lightTapAndLongPress(
                     onTap = activate,
                     onLongPress = longPress,
-                    onLongClickLabel =
-                        if (message.body.startsWith("$QUEUED_START_FAILURE: ") ||
-                            message.body.startsWith("rejected: ") && !message.body.startsWith(SESSION_CONFLICT_ERROR)
-                        ) {
-                            "Delete failed message"
-                        } else {
-                            "Message options"
-                        },
+                    // The label follows the gate, not the rendered text: every deletable row's
+                    // sheet offers `Delete message`, including attachment bind failures.
+                    onLongClickLabel = if (message.promptDeletable) "Delete failed message" else "Message options",
                 ),
         ) {
             ThreadMessageRowContent(message, reader, agentLabel, focused, expanded, expandedOverride, showsTimestamp)

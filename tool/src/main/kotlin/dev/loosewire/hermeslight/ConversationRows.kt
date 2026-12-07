@@ -66,6 +66,7 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
             kind: ThreadMessageKind = ThreadMessageKind.System,
             mediaLabel: String? = null,
             longPress: Boolean = false,
+            promptDeletable: Boolean = false,
         ) {
             add(
                 ThreadMessageUi(
@@ -75,6 +76,7 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
                     action = action,
                     mediaLabel = mediaLabel,
                     promptLongPress = longPress,
+                    promptDeletable = promptDeletable,
                 ),
             )
         }
@@ -113,6 +115,7 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
                     // A failed row explains or offers delete; an unknown-outcome row explains the
                     // reconcile. Live rows keep their existing tap-only behavior.
                     longPress = prompt.deletable || prompt.status == PromptStatus.UNKNOWN,
+                    promptDeletable = prompt.deletable,
                 )
             }
             prompt.error?.takeUnless { it == state }?.let { line("prompt:${prompt.id}:error", it, kind = ThreadMessageKind.Error) }

@@ -157,6 +157,8 @@ data class ThreadMessageUi(
      * the row's actions sheet instead of the transcript's default activation.
      */
     val promptLongPress: Boolean = false,
+    /** The gate's verdict for a long-press row; only a deletable row's sheet offers `Delete message`. */
+    val promptDeletable: Boolean = false,
     /** Explicit row activation; null retains transcript expansion/timestamp behavior. */
     val action: String? = null,
     /** A request is one message; each choice becomes its own wheel/touch row in the reader. */
