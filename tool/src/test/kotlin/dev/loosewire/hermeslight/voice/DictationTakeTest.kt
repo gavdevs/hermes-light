@@ -145,6 +145,29 @@ class DictationTakeTest {
     }
 
     @Test
+    fun `ambiguous final anchor falls back to the ownership boundary`() {
+        val harness =
+            Harness(RATE * 52) { window, tokens ->
+                if (window.final) {
+                    // Second anchor match at the boundary itself (50 s, within the 0.6 s window).
+                    val duplicate = tokens.indexOf("▁w0100")
+                    if (duplicate >= 0) tokens[duplicate] = "▁w0099"
+                }
+                tokens
+            }
+
+        harness.run()
+        harness.finish()
+
+        val final = harness.results.last()
+        assertTrue(final.send)
+        assertEquals(1, harness.results.count { it.send })
+        val expected = (0 until 100).map { "w%04d".format(it) } + listOf("w0099", "w0101", "w0102", "w0103")
+        assertEquals(expected.joinToString(" "), final.text)
+        assertTrue(harness.take.isFinished)
+    }
+
+    @Test
     fun `text only three window dashboard transcript stitches once`() {
         val harness = TextHarness(RATE * 60)
         harness.run()

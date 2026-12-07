@@ -371,19 +371,18 @@ internal class DictationTake(
                     } else {
                         when (val hit = findAnchor(words, previousAnchor, final)) {
                             is Anchor.Found -> hit.index + if (anchorIncluded) 1 else 0
-                            Anchor.Missing, Anchor.Ambiguous -> {
-                                val fallback = fallbackAnchor
-                                val next = if (fallback == null) Anchor.Missing else findAnchor(words, fallback, final)
-                                when (next) {
-                                    is Anchor.Found -> next.index
-                                    else -> {
-                                        check(final) { "Cannot reconcile speech overlap" }
-                                        // No anchor survives: the final window owns everything from
-                                        // its boundary on, and no later window can be corrupted.
-                                        null
-                                    }
+                            Anchor.Missing, Anchor.Ambiguous ->
+                                if (final) {
+                                    // The final window owns everything from its boundary on, so a
+                                    // missing or ambiguous anchor cannot justify dropping words.
+                                    null
+                                } else {
+                                    val fallback = fallbackAnchor
+                                    val next =
+                                        if (fallback == null) Anchor.Missing else findAnchor(words, fallback, false)
+                                    check(next is Anchor.Found) { "Cannot reconcile speech overlap" }
+                                    next.index
                                 }
-                            }
                         }
                     }
                 from = seamStart ?: boundaryStart(words, lower)
@@ -458,8 +457,8 @@ internal class DictationTake(
                 }
             }
             return when {
-                found >= 0 -> Anchor.Found(found)
                 ambiguous -> Anchor.Ambiguous
+                found >= 0 -> Anchor.Found(found)
                 else -> Anchor.Missing
             }
         }
