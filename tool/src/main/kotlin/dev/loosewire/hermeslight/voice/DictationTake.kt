@@ -264,7 +264,9 @@ internal class DictationTake(
             next: List<Word>,
             final: Boolean,
         ): Int {
-            if (previous.isEmpty()) return collapsedStart(next)
+            // Collapsing the seam word is final-window leniency; a mid-take window after a
+            // silent or failed window appends its whole transcript, as before.
+            if (previous.isEmpty()) return if (final) collapsedStart(next) else 0
             // The suffix slides with the length, so matching is not monotone: scan every length.
             var longest = 0
             var seen = 0

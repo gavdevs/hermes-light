@@ -309,6 +309,34 @@ class DictationTakeTest {
     }
 
     @Test
+    fun `required window after a silent window keeps a leading repeat of the seam word`() {
+        val take = DictationTake(RATE).apply { commit() }
+        take.append(FloatArray(RATE * 28), RATE * 28)
+        val first = assertNotNull(take.next())
+        assertEquals("a b", take.complete(first, "a b")?.text)
+
+        take.append(FloatArray(RATE * 24), RATE * 24)
+        val silent = assertNotNull(take.next())
+        assertEquals("a b", take.complete(silent, "")?.text)
+
+        take.append(FloatArray(RATE * 24), RATE * 24)
+        val resumed = assertNotNull(take.next())
+        assertFalse(resumed.final)
+        // The silent window cleared the anchor, so the seam word cannot be reconciled; the
+        // resumed window's opening "b" is new speech after the silence and must be kept.
+        assertEquals("a b b c d", take.complete(resumed, "b c d")?.text)
+
+        take.release()
+        take.endCapture()
+        val tail = assertNotNull(take.next())
+        assertTrue(tail.final)
+        val final = assertNotNull(take.complete(tail, ""))
+        assertTrue(final.send)
+        assertEquals("a b b c d", final.text)
+        assertTrue(take.isFinished)
+    }
+
+    @Test
     fun `final seam after a silent window collapses a repeated seam-word run`() {
         val take = DictationTake(RATE).apply { commit() }
         take.append(FloatArray(RATE * 28), RATE * 28)
