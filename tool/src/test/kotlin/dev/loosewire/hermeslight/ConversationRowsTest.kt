@@ -704,7 +704,15 @@ class ConversationRowsTest {
             "refused while the chat is open in another window — start a new chat to resend",
             conflictPrompt.dismissalWithheldReason(),
         )
-        assertFalse(conflict.liveRows().single { it.id == "prompt:p1" }.promptLongPress)
+        // A conflict row still opens the sheet (its gate reason must be reachable) but the sheet
+        // offers no delete and no retry: the row's own new-chat action stays the only recovery.
+        val conflictRow = conflict.liveRows().single { it.id == "prompt:p1" }
+        assertTrue(conflictRow.promptLongPress)
+        assertFalse(conflictRow.promptDeletable)
+        val queuedConflict = queued.copy(prompts = prompts("p1", PromptStatus.FAILED, rejectionCode = SESSION_CONFLICT_CODE))
+        val conflictLive = queuedConflict.liveRows().single { it.id == "prompt:p1" }
+        assertTrue(conflictLive.promptLongPress)
+        assertFalse(conflictLive.promptDeletable)
     }
 
     @Test
@@ -791,6 +799,29 @@ class ConversationRowsTest {
         assertEquals("prompt:p1", sheetFor?.id)
         assertTrue(sheetFor!!.promptLongPress)
         assertNull(transcriptAction)
+    }
+
+    @Test
+    fun `a touch tap on a failed row keeps the default activation instead of the sheet`() {
+        val failed = startFailure()
+        val earlier = ThreadMessageUi("earlier", ThreadMessageKind.Assistant, body = "older reply")
+        val reader = ThreadReader(LazyListState(), CoroutineScope(EmptyCoroutineContext), mutableMapOf())
+        reader.messages = listOf(earlier)
+        reader.focusOn(earlier.id)
+        var sheetFor: ThreadMessageUi? = null
+        var openedThread: String? = null
+        reader.onAction = {}
+        reader.onLongPress = { message -> sheetFor = message }
+        reader.onActivate = { message -> openedThread = message.id }
+
+        reader.messages = (listOf(earlier) + failed.liveRows()).readerRows()
+        assertTrue(reader.moveFocus(forward = true))
+        assertEquals("prompt:p1", reader.focusedMessage()?.id)
+        // The row's tap path skips the prompt-actions branch: the transcript's default
+        // activation runs (Home wraps onActivate in open-thread), no sheet.
+        reader.activate(includePromptActions = false)
+        assertNull(sheetFor)
+        assertEquals("prompt:p1", openedThread)
     }
 
     @Test

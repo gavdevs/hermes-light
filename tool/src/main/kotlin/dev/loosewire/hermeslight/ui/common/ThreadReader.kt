@@ -233,15 +233,16 @@ class ThreadReader internal constructor(
         return true
     }
 
-    fun activate(): Boolean {
+    fun activate(includePromptActions: Boolean = true): Boolean {
         val message = focusedMessage() ?: return false
         if (message.file != null) {
             openFile = message
             return true
         }
-        // A deletable failed row's wheel click opens the same actions sheet as its long-press;
-        // the wheel's hold gesture stays voice push-to-talk.
-        if (message.promptLongPress && message.action == null) {
+        // A failed prompt row's wheel click opens the same actions sheet as its long-press; the
+        // wheel's hold gesture stays voice push-to-talk. A touch tap passes
+        // includePromptActions = false so it keeps the row's default activation.
+        if (includePromptActions && message.promptLongPress && message.action == null) {
             onLongPress?.invoke(message)
             return true
         }
@@ -631,10 +632,11 @@ private fun ThreadMessageRow(
         return
     }
 
-    // A failed prompt row proven never to have started: long-press opens its actions sheet; the
-    // tap keeps the row's default activation. Every other row keeps single-click behavior.
-    // FocusRow keeps onClick = null here: lightTapAndLongPress must be the row's only tap owner,
-    // otherwise a touch tap would fire activate() twice (FocusRow would add lightClickable).
+    // A failed prompt row proven never to have started: long-press and wheel click open its
+    // actions sheet; the touch tap keeps the row's default activation (transcript expansion or
+    // Home's open-thread). Every other row keeps single-click behavior. FocusRow keeps
+    // onClick = null here: lightTapAndLongPress must be the row's only tap owner, otherwise a
+    // touch tap would fire activate() twice (FocusRow would add lightClickable).
     if (message.promptLongPress) {
         val longPress: () -> Unit = {
             reader.focusOn(message.id)
@@ -646,7 +648,10 @@ private fun ThreadMessageRow(
             enabled = message.wheelFocusable,
             modifier =
                 modifier.lightTapAndLongPress(
-                    onTap = activate,
+                    onTap = {
+                        reader.focusOn(message.id)
+                        reader.activate(includePromptActions = false)
+                    },
                     onLongPress = longPress,
                     // The label follows the gate, not the rendered text: every deletable row's
                     // sheet offers `Delete message`, including attachment bind failures.

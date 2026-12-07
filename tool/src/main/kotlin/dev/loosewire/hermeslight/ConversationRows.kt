@@ -112,9 +112,10 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
                     "prompt:${prompt.id}",
                     "$state: ${prompt.text}",
                     mediaLabel = attachments,
-                    // A failed row explains or offers delete; an unknown-outcome row explains the
-                    // reconcile. Live rows keep their existing tap-only behavior.
-                    longPress = prompt.deletable || prompt.status == PromptStatus.UNKNOWN,
+                    // A failed row explains or offers delete; FAILED also covers a 4090 conflict
+                    // row, whose withheld reason would otherwise be unreachable copy. Live rows
+                    // keep their existing tap-only behavior.
+                    longPress = prompt.status == PromptStatus.FAILED || prompt.status == PromptStatus.UNKNOWN,
                     promptDeletable = prompt.deletable,
                 )
             }
