@@ -145,6 +145,29 @@ class DictationTakeTest {
     }
 
     @Test
+    fun `ambiguous final anchor falls back to the ownership boundary`() {
+        val harness =
+            Harness(RATE * 52) { window, tokens ->
+                if (window.final) {
+                    // Second anchor match at the boundary itself (50 s, within the 0.6 s window).
+                    val duplicate = tokens.indexOf("▁w0100")
+                    if (duplicate >= 0) tokens[duplicate] = "▁w0099"
+                }
+                tokens
+            }
+
+        harness.run()
+        harness.finish()
+
+        val final = harness.results.last()
+        assertTrue(final.send)
+        assertEquals(1, harness.results.count { it.send })
+        val expected = (0 until 100).map { "w%04d".format(it) } + listOf("w0099", "w0101", "w0102", "w0103")
+        assertEquals(expected.joinToString(" "), final.text)
+        assertTrue(harness.take.isFinished)
+    }
+
+    @Test
     fun `text only three window dashboard transcript stitches once`() {
         val harness = TextHarness(RATE * 60)
         harness.run()
@@ -232,6 +255,106 @@ class DictationTakeTest {
         assertTrue(final.send)
         assertEquals("a b c d", final.text)
         assertTrue(take.isFinished)
+    }
+
+    @Test
+    fun `unreconcilable final tail appends its whole text`() {
+        val take = DictationTake(RATE).apply { commit() }
+        take.append(FloatArray(RATE * 28), RATE * 28)
+        val first = assertNotNull(take.next())
+        assertEquals("first words", take.complete(first, "first words")?.text)
+
+        take.append(FloatArray(RATE * 24), RATE * 24)
+        take.release()
+        take.endCapture()
+        val tail = assertNotNull(take.next())
+        assertTrue(tail.final)
+        val final = assertNotNull(take.complete(tail, "unrelated tail"))
+        assertTrue(final.send)
+        assertEquals("first words unrelated tail", final.text)
+        assertTrue(take.isFinished)
+    }
+
+    @Test
+    fun `ambiguous final seam takes the longest match and appends the rest`() {
+        val take = DictationTake(RATE).apply { commit() }
+        take.append(FloatArray(RATE * 28), RATE * 28)
+        val first = assertNotNull(take.next())
+        assertEquals("a b b", take.complete(first, "a b b")?.text)
+
+        take.append(FloatArray(RATE * 24), RATE * 24)
+        take.release()
+        take.endCapture()
+        val tail = assertNotNull(take.next())
+        assertTrue(tail.final)
+        assertEquals("a b b c", take.complete(tail, "b b c")?.text)
+    }
+
+    @Test
+    fun `final seam with no overlap appends the whole tail including in-tail repeats`() {
+        val take = DictationTake(RATE).apply { commit() }
+        take.append(FloatArray(RATE * 28), RATE * 28)
+        val first = assertNotNull(take.next())
+        assertEquals("a b", take.complete(first, "a b")?.text)
+
+        take.append(FloatArray(RATE * 24), RATE * 24)
+        take.release()
+        take.endCapture()
+        val tail = assertNotNull(take.next())
+        assertTrue(tail.final)
+        // No anchor match ("c" shares nothing with "a b"), so the whole tail is appended. The
+        // repeated "c c" is spoken inside the tail itself and is never collapsed; the stitch
+        // duplicates no word because the committed seam word is "b".
+        assertEquals("a b c c", take.complete(tail, "c c")?.text)
+    }
+
+    @Test
+    fun `required window after a silent window keeps a leading repeat of the seam word`() {
+        val take = DictationTake(RATE).apply { commit() }
+        take.append(FloatArray(RATE * 28), RATE * 28)
+        val first = assertNotNull(take.next())
+        assertEquals("a b", take.complete(first, "a b")?.text)
+
+        take.append(FloatArray(RATE * 24), RATE * 24)
+        val silent = assertNotNull(take.next())
+        assertEquals("a b", take.complete(silent, "")?.text)
+
+        take.append(FloatArray(RATE * 24), RATE * 24)
+        val resumed = assertNotNull(take.next())
+        assertFalse(resumed.final)
+        // The silent window cleared the anchor, so the seam word cannot be reconciled; the
+        // resumed window's opening "b" is new speech after the silence and must be kept.
+        assertEquals("a b b c d", take.complete(resumed, "b c d")?.text)
+
+        take.release()
+        take.endCapture()
+        val tail = assertNotNull(take.next())
+        assertTrue(tail.final)
+        val final = assertNotNull(take.complete(tail, ""))
+        assertTrue(final.send)
+        assertEquals("a b b c d", final.text)
+        assertTrue(take.isFinished)
+    }
+
+    @Test
+    fun `final seam after a silent window collapses a repeated seam-word run`() {
+        val take = DictationTake(RATE).apply { commit() }
+        take.append(FloatArray(RATE * 28), RATE * 28)
+        val first = assertNotNull(take.next())
+        assertEquals("a b", take.complete(first, "a b")?.text)
+
+        take.append(FloatArray(RATE * 24), RATE * 24)
+        val silent = assertNotNull(take.next())
+        assertEquals("a b", take.complete(silent, "")?.text)
+
+        take.append(FloatArray(RATE * 24), RATE * 24)
+        take.release()
+        take.endCapture()
+        val tail = assertNotNull(take.next())
+        assertTrue(tail.final)
+        // The silent window cleared the anchor, so the tail's opening repeat of the committed
+        // seam word ("b") cannot be reconciled; the whole tail appends with that run collapsed.
+        assertEquals("a b c", take.complete(tail, "b b c")?.text)
     }
 
     @Test

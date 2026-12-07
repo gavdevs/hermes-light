@@ -3,8 +3,10 @@
  *
  * Ported from BrightHermes (owner):
  * app/src/main/kotlin/com/gios/brighthermes/voice/DictationTake.kt.
- * Timestamped window stitching is unchanged. Dashboard responses carry text only, so that
- * path reconciles each audio overlap from normalized word suffixes and prefixes instead.
+ * Timestamped window stitching follows the owner's midpoint-ownership anchor rule for mid-take
+ * windows; a take's final window falls back to its ownership boundary so the tail is never
+ * dropped. Dashboard responses carry text only, so that path reconciles each audio overlap from
+ * normalized word suffixes and prefixes instead, with the same final-window leniency.
  * See NOTICE.
  */
 package dev.loosewire.hermeslight.voice
@@ -132,7 +134,8 @@ internal class DictationTake(
             cancel()
             return null
         }
-        val decoded = stitcher.text(tokens, timestamps, window.start, window.lower, window.upper, window.required)
+        val decoded =
+            stitcher.text(tokens, timestamps, window.start, window.lower, window.upper, window.required, window.final)
         return settle(window, decoded)
     }
 
@@ -140,8 +143,10 @@ internal class DictationTake(
      * Completes a dashboard window that returned text without word timestamps.
      *
      * Required windows are rejoined through a normalized word suffix/prefix anchor. A missing or
-     * ambiguous anchor throws instead of guessing; silence (empty text) commits nothing. The final
-     * result is sent once, and only when the take contains nonempty committed text.
+     * ambiguous anchor throws instead of guessing, because a wrong seam corrupts every later
+     * window; a final window has no later window, so it is joined leniently instead (see
+     * [TextStitcher]). Silence (empty text) commits nothing. The final result is sent once, and
+     * only when the take contains nonempty committed text.
      */
     @Synchronized
     fun complete(
@@ -155,7 +160,7 @@ internal class DictationTake(
         if (!window.required) {
             return settle(window, textStitcher.preview(transcript))
         }
-        return settle(window, textStitcher.text(transcript))
+        return settle(window, textStitcher.text(transcript, window.final))
     }
 
     private fun settle(
@@ -204,9 +209,11 @@ internal class DictationTake(
      * windows cannot supply a spurious anchor. Words are emitted with their original spelling and
      * punctuation and repeats inside a single window are never collapsed.
      *
-     * Text cannot distinguish two possible overlap lengths when the words repeat across the seam.
-     * In that case (more than one suffix/prefix length matches), and when a nonempty previous
-     * window has no overlap at all, required work throws rather than guessing. A silent (empty)
+     * Text cannot distinguish two possible overlap lengths when the words repeat across the seam,
+     * and a nonempty previous window may have no overlap at all. On a required window with a
+     * later window to protect, both throw rather than guessing a seam. A final window has no
+     * later window to corrupt: it takes the longest suffix/prefix match and falls back to its
+     * whole transcript with only an immediately repeated word run collapsed. A silent (empty)
      * window clears the anchor because only its speechless audio overlaps the next window.
      */
     internal class TextStitcher {
@@ -217,14 +224,25 @@ internal class DictationTake(
 
         private var anchor: List<String> = emptyList()
 
-        fun text(transcript: String): String {
+        /**
+         * Last committed word, kept across anchor clears: a silent or failed window between the
+         * prefix and the tail leaves no anchor, but the tail can still open by repeating the seam
+         * word, and that run must not be stitched twice.
+         */
+        private var lastCommitted: String? = null
+
+        fun text(
+            transcript: String,
+            final: Boolean = false,
+        ): String {
             val words = wordsOf(transcript)
             if (words.isEmpty()) {
                 anchor = emptyList()
                 return ""
             }
-            val from = seam(anchor, words)
+            val from = seam(anchor, words, final)
             anchor = words.map { it.key }
+            lastCommitted = words.last().key
             return join(words, from)
         }
 
@@ -233,7 +251,7 @@ internal class DictationTake(
             if (words.isEmpty()) return ""
             val from =
                 try {
-                    seam(anchor, words)
+                    seam(anchor, words, final = false)
                 } catch (_: IllegalStateException) {
                     // A preview is cosmetic; only required completions may abort the take.
                     0
@@ -244,16 +262,38 @@ internal class DictationTake(
         private fun seam(
             previous: List<String>,
             next: List<Word>,
+            final: Boolean,
         ): Int {
-            if (previous.isEmpty()) return 0
-            var match = -1
+            // Collapsing the seam word is final-window leniency; a mid-take window after a
+            // silent or failed window appends its whole transcript, as before.
+            if (previous.isEmpty()) return if (final) collapsedStart(next) else 0
+            // The suffix slides with the length, so matching is not monotone: scan every length.
+            var longest = 0
+            var seen = 0
             for (length in 1..minOf(previous.size, next.size)) {
                 if (!matches(previous, next, length)) continue
-                check(match < 0) { "Ambiguous repeated speech at overlap" }
-                match = length
+                seen++
+                longest = length
             }
-            check(match >= 0) { "Cannot reconcile speech overlap" }
-            return match
+            if (longest > 0) {
+                check(final || seen == 1) { "Ambiguous repeated speech at overlap" }
+                return longest
+            }
+            check(final) { "Cannot reconcile speech overlap" }
+            return collapsedStart(next)
+        }
+
+        /**
+         * Whole-tail fallback for a final window: no anchor matched, so the only word the stitch
+         * can duplicate is the previous window's last committed word re-heard at the tail's start.
+         * Collapse exactly that leading run (whether it repeats across the cleared anchor or
+         * inside the tail); every other word is the speaker's.
+         */
+        private fun collapsedStart(next: List<Word>): Int {
+            val seamWord = lastCommitted ?: return 0
+            var from = 0
+            while (from < next.size && next[from].key == seamWord) from++
+            return from
         }
 
         private fun matches(
@@ -299,7 +339,10 @@ internal class DictationTake(
 
     /**
      * Midpoint ownership with a timestamp-constrained word anchor across each overlap.
-     * A changed/missing/ambiguous anchor aborts required work, rather than guessing a seam.
+     * A changed/missing/ambiguous anchor aborts required mid-take work, rather than guessing a
+     * seam that would corrupt every later window. A take's final window has no later window, so
+     * when its anchor is missing or ambiguous it falls back to the words at or after its
+     * ownership boundary instead of discarding the tail.
      */
     internal class Stitcher(
         private val rate: Int,
@@ -324,26 +367,39 @@ internal class DictationTake(
             lower: Long,
             upper: Long,
             required: Boolean = false,
+            final: Boolean = false,
         ): String {
             val words = words(tokens, timestamps, start)
             var from = 0
             if (hasBoundary) {
                 val previousAnchor = anchor
-                if (previousAnchor == null) {
-                    check(words.none { it.position < overlapEnd }) { "Speech changed across silent overlap" }
-                } else {
-                    val best = findAnchor(words, previousAnchor)
-                    if (best >= 0) {
-                        from = best + if (anchorIncluded) 1 else 0
+                val seamStart: Int? =
+                    if (previousAnchor == null) {
+                        if (!final) {
+                            check(words.none { it.position < overlapEnd }) { "Speech changed across silent overlap" }
+                        }
+                        // A final window after a silent overlap falls back to its ownership boundary.
+                        null
                     } else {
-                        val fallback = fallbackAnchor
-                        val next = if (fallback == null) -1 else findAnchor(words, fallback)
-                        check(next >= 0) { "Cannot reconcile speech overlap" }
-                        from = next
+                        when (val hit = findAnchor(words, previousAnchor, final)) {
+                            is Anchor.Found -> hit.index + if (anchorIncluded) 1 else 0
+                            Anchor.Missing, Anchor.Ambiguous ->
+                                if (final) {
+                                    // The final window owns everything from its boundary on, so a
+                                    // missing or ambiguous anchor cannot justify dropping words.
+                                    null
+                                } else {
+                                    val fallback = fallbackAnchor
+                                    val next =
+                                        if (fallback == null) Anchor.Missing else findAnchor(words, fallback, false)
+                                    check(next is Anchor.Found) { "Cannot reconcile speech overlap" }
+                                    next.index
+                                }
+                        }
                     }
-                }
+                from = seamStart ?: boundaryStart(words, lower)
             } else {
-                while (from < words.size && words[from].position < lower) from++
+                from = boundaryStart(words, lower)
             }
             var until = from
             while (until < words.size && words[until].position < upper) until++
@@ -370,19 +426,53 @@ internal class DictationTake(
             return out.toString()
         }
 
+        /**
+         * Lenient fallback for a final window: take every word at or after the window's ownership
+         * boundary. The tail has no later window to corrupt, so a missing or ambiguous anchor
+         * cannot justify dropping the words the decoder already heard there.
+         */
+        private fun boundaryStart(
+            words: List<Word>,
+            lower: Long,
+        ): Int {
+            var from = 0
+            while (from < words.size && words[from].position < lower) from++
+            return from
+        }
+
+        /** Anchor search outcome for the previous window's seam word. */
+        private sealed interface Anchor {
+            data class Found(
+                val index: Int,
+            ) : Anchor
+
+            data object Missing : Anchor
+
+            data object Ambiguous : Anchor
+        }
+
         private fun findAnchor(
             words: List<Word>,
             previous: Word,
-        ): Int {
+            final: Boolean,
+        ): Anchor {
             var found = -1
+            var ambiguous = false
             for (i in words.indices) {
                 val word = words[i]
                 if (word.key == previous.key && kotlin.math.abs(word.position - previous.position) <= rate * 0.6) {
-                    check(found < 0) { "Ambiguous repeated speech at overlap" }
+                    if (found >= 0) {
+                        check(final) { "Ambiguous repeated speech at overlap" }
+                        ambiguous = true
+                    }
                     found = i
                 }
             }
-            return found
+            return when {
+                ambiguous -> Anchor.Ambiguous
+                found >= 0 -> Anchor.Found(found)
+                else -> Anchor.Missing
+            }
         }
 
         private fun words(

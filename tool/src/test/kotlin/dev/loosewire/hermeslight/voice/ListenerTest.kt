@@ -338,9 +338,9 @@ class ListenerTest {
         }
 
     @Test
-    fun `last window exception timeout or seam failure commits the stitched prefix`() =
+    fun `last window exception or timeout commits the stitched prefix`() =
         runBlocking {
-            for (failure in listOf("exception", "timeout", "seam")) {
+            for (failure in listOf("exception", "timeout")) {
                 val events = Events()
                 val capture = GatedCapture()
                 val calls = AtomicInteger()
@@ -351,7 +351,6 @@ class ListenerTest {
                         } else {
                             when (failure) {
                                 "timeout" -> withTimeout(1) { CompletableDeferred<String>().await() }
-                                "seam" -> "unrelated tail"
                                 else -> error("dashboard down")
                             }
                         }
@@ -368,6 +367,31 @@ class ListenerTest {
                 assertEquals("first words", listener.partial.value)
                 listener.cancel()
             }
+        }
+
+    @Test
+    fun `unreconcilable final tail contributes its words instead of being dropped`() =
+        runBlocking {
+            val events = Events()
+            val capture = GatedCapture()
+            val calls = AtomicInteger()
+            val listener =
+                listener(this, events, { capture }) {
+                    if (calls.incrementAndGet() == 1) "first words" else "unrelated tail"
+                }
+
+            listener.start()
+            val chunk = ShortArray(CAPTURE_CHUNK) { 1024 }
+            repeat(280) { capture.send(chunk) }
+            await { listener.partial.value == "first words" }
+            listener.release()
+
+            await { events.results.isNotEmpty() }
+            assertEquals(listOf("first words unrelated tail"), events.results)
+            assertEquals("first words unrelated tail", listener.partial.value)
+            assertTrue(events.states.contains(Listener.State.Idle))
+            assertTrue(events.states.none { it == Listener.State.TextKept })
+            listener.cancel()
         }
 
     @Test
