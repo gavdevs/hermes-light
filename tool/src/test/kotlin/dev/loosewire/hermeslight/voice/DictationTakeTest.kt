@@ -291,7 +291,7 @@ class DictationTakeTest {
     }
 
     @Test
-    fun `final seam with no overlap appends the whole tail`() {
+    fun `final seam with no overlap appends the whole tail including in-tail repeats`() {
         val take = DictationTake(RATE).apply { commit() }
         take.append(FloatArray(RATE * 28), RATE * 28)
         val first = assertNotNull(take.next())
@@ -302,7 +302,31 @@ class DictationTakeTest {
         take.endCapture()
         val tail = assertNotNull(take.next())
         assertTrue(tail.final)
-        assertEquals("a b c d", take.complete(tail, "c d")?.text)
+        // No anchor match ("c" shares nothing with "a b"), so the whole tail is appended. The
+        // repeated "c c" is spoken inside the tail itself and is never collapsed; the stitch
+        // duplicates no word because the committed seam word is "b".
+        assertEquals("a b c c", take.complete(tail, "c c")?.text)
+    }
+
+    @Test
+    fun `final seam after a silent window collapses a repeated seam-word run`() {
+        val take = DictationTake(RATE).apply { commit() }
+        take.append(FloatArray(RATE * 28), RATE * 28)
+        val first = assertNotNull(take.next())
+        assertEquals("a b", take.complete(first, "a b")?.text)
+
+        take.append(FloatArray(RATE * 24), RATE * 24)
+        val silent = assertNotNull(take.next())
+        assertEquals("a b", take.complete(silent, "")?.text)
+
+        take.append(FloatArray(RATE * 24), RATE * 24)
+        take.release()
+        take.endCapture()
+        val tail = assertNotNull(take.next())
+        assertTrue(tail.final)
+        // The silent window cleared the anchor, so the tail's opening repeat of the committed
+        // seam word ("b") cannot be reconciled; the whole tail appends with that run collapsed.
+        assertEquals("a b c", take.complete(tail, "b b c")?.text)
     }
 
     @Test

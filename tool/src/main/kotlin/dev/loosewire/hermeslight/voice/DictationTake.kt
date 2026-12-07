@@ -224,6 +224,13 @@ internal class DictationTake(
 
         private var anchor: List<String> = emptyList()
 
+        /**
+         * Last committed word, kept across anchor clears: a silent or failed window between the
+         * prefix and the tail leaves no anchor, but the tail can still open by repeating the seam
+         * word, and that run must not be stitched twice.
+         */
+        private var lastCommitted: String? = null
+
         fun text(
             transcript: String,
             final: Boolean = false,
@@ -235,6 +242,7 @@ internal class DictationTake(
             }
             val from = seam(anchor, words, final)
             anchor = words.map { it.key }
+            lastCommitted = words.last().key
             return join(words, from)
         }
 
@@ -256,7 +264,7 @@ internal class DictationTake(
             next: List<Word>,
             final: Boolean,
         ): Int {
-            if (previous.isEmpty()) return 0
+            if (previous.isEmpty()) return collapsedStart(next)
             // The suffix slides with the length, so matching is not monotone: scan every length.
             var longest = 0
             var seen = 0
@@ -274,13 +282,15 @@ internal class DictationTake(
         }
 
         /**
-         * Whole-tail fallback for a final window: no anchor exists, so the only duplicated words
-         * possible are an immediate repeat run of the previous window's last word at the tail's
-         * start (ASR re-hearing the seam). Everything else is the speaker's words.
+         * Whole-tail fallback for a final window: no anchor matched, so the only word the stitch
+         * can duplicate is the previous window's last committed word re-heard at the tail's start.
+         * Collapse exactly that leading run (whether it repeats across the cleared anchor or
+         * inside the tail); every other word is the speaker's.
          */
         private fun collapsedStart(next: List<Word>): Int {
+            val seamWord = lastCommitted ?: return 0
             var from = 0
-            while (from + 1 < next.size && next[from].key == next[from + 1].key) from++
+            while (from < next.size && next[from].key == seamWord) from++
             return from
         }
 
