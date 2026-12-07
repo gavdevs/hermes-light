@@ -365,6 +365,20 @@ class AttachmentOwnerRoutingTest {
                             }
                             "prompt.submit" -> {
                                 val submitted = requireNotNull(params)
+                                // The ws ticket scopes prompt.submit exactly like the legacy attach
+                                // verbs: a submit for a runtime that lives on another authority is
+                                // refused unless it carries that owner. A submit to a runtime this
+                                // connection never resumed belongs to the profile owning its id.
+                                val runtime = submitted.getValue("session_id").jsonPrimitive.content
+                                val owner = submitted["profile"] as? JsonPrimitive
+                                val coachOwned =
+                                    runtimeScopes[runtime] == "coach" ||
+                                        (!runtimeScopes.containsKey(runtime) && runtime.startsWith("coach-"))
+                                val routable = if (coachOwned) owner?.content == "coach" else owner == null
+                                if (!routable) {
+                                    ws.sendText("""{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"session not found"}}""")
+                                    continue
+                                }
                                 submits += submitted
                                 """{"status":"accepted"}"""
                             }
