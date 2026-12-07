@@ -46,6 +46,9 @@ internal fun HomeScreen(
             onPositionChanged = actions.threadActions.onPositionChanged,
             onActivate = { message -> actions.onOpenThread(message.id) },
             onAction = actions.threadActions.onAction,
+            onLongPress = { message ->
+                if (message.promptLongPress) actions.threadActions.onPromptActions(message)
+            },
             initialFocusId = decisionFocusId,
         )
     val wheelFocus =

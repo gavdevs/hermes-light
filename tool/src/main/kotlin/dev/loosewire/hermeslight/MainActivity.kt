@@ -44,6 +44,8 @@ import dev.loosewire.hermeslight.ui.MenuActions
 import dev.loosewire.hermeslight.ui.MenuScreen
 import dev.loosewire.hermeslight.ui.MenuUi
 import dev.loosewire.hermeslight.ui.ModelSelectorSheet
+import dev.loosewire.hermeslight.ui.PromptActionsSheet
+import dev.loosewire.hermeslight.ui.PromptActionsUi
 import dev.loosewire.hermeslight.ui.ProviderUi
 import dev.loosewire.hermeslight.ui.QuestionEditor
 import dev.loosewire.hermeslight.ui.SessionsActions
@@ -393,6 +395,15 @@ private fun SimpleLightScreen<Unit>.Surface(
             },
             onRemoveAttachment = { id -> state.selectedSession?.let { controller.removeAttachment(it, id) } },
             onDiagnostics = { openDiagnostics() },
+            onPromptActions = { message ->
+                state.selectedSession?.let { session ->
+                    message.id
+                        .takeIf { it.startsWith("prompt:") }
+                        ?.removePrefix("prompt:")
+                        ?.let { controller.showPromptActions(session, it) }
+                }
+            },
+            onClosePromptActions = controller::closePromptActions,
             onOpenModels = {
                 choosingModel = true
                 controller.loadModels()
@@ -449,6 +460,24 @@ private fun SimpleLightScreen<Unit>.Surface(
                     }
                 }
                 attaching -> AttachmentSheet(threadActions.onPickAttachment) { attaching = false }
+                state.promptActions != null -> {
+                    val sheet: PromptActionsUi = requireNotNull(state.promptActions)
+                    PromptActionsSheet(
+                        body = sheet.body,
+                        deletable = sheet.deletable,
+                        withheldReason = sheet.withheldReason,
+                        retryable = sheet.retryable,
+                        onDelete = {
+                            sheet.sessionId?.let { controller.activate(it, "dismissFailed:${sheet.promptId}") }
+                            controller.closePromptActions()
+                        },
+                        onRetry = {
+                            sheet.sessionId?.let { controller.activate(it, "retry:${sheet.promptId}") }
+                            controller.closePromptActions()
+                        },
+                        onClose = controller::closePromptActions,
+                    )
+                }
                 choosingModel ->
                     ModelSelectorSheet(
                         state = thread.modelSelector,

@@ -33,6 +33,7 @@ import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.gridUnitsAsDp
+import com.thelightphone.sdk.ui.lightTapAndLongPress
 import com.thelightphone.sdk.ui.verticalGridUnitsAsDp
 import dev.loosewire.hermeslight.ui.ThreadMessageKind
 import dev.loosewire.hermeslight.ui.ThreadMessageUi
@@ -107,6 +108,9 @@ class ThreadReader internal constructor(
     internal var messages: List<ThreadMessageUi> = emptyList()
     internal var onPositionChanged: (ThreadPosition) -> Unit = {}
     internal var onActivate: ((ThreadMessageUi) -> Unit)? = null
+
+    /** Long-press (touch) and wheel-click owner for a deletable failed prompt row. */
+    internal var onLongPress: ((ThreadMessageUi) -> Unit)? = null
 
     private val expanded = mutableStateMapOf<String, Boolean>()
     private val measuredLineCounts = mutableStateMapOf<String, Int>()
@@ -229,10 +233,17 @@ class ThreadReader internal constructor(
         return true
     }
 
-    fun activate(): Boolean {
+    fun activate(includePromptActions: Boolean = true): Boolean {
         val message = focusedMessage() ?: return false
         if (message.file != null) {
             openFile = message
+            return true
+        }
+        // A failed prompt row's wheel click opens the same actions sheet as its long-press; the
+        // wheel's hold gesture stays voice push-to-talk. A touch tap passes
+        // includePromptActions = false so it keeps the row's default activation.
+        if (includePromptActions && message.promptLongPress && message.action == null) {
+            onLongPress?.invoke(message)
             return true
         }
         message.action?.let {
@@ -372,6 +383,7 @@ fun rememberThreadReader(
     onPositionChanged: (ThreadPosition) -> Unit,
     onActivate: ((ThreadMessageUi) -> Unit)? = null,
     onAction: (String) -> Unit = {},
+    onLongPress: ((ThreadMessageUi) -> Unit)? = null,
     initialFocusId: String? = null,
 ): ThreadReader {
     val listState = remember(sessionId) { LazyListState(messages.lastIndex.coerceAtLeast(0)) }
@@ -382,6 +394,7 @@ fun rememberThreadReader(
     val currentPositionCallback = rememberUpdatedState(onPositionChanged)
     val currentActivate = rememberUpdatedState(onActivate)
     val currentAction = rememberUpdatedState(onAction)
+    val currentLongPress = rememberUpdatedState(onLongPress)
     var restored by remember(sessionId) { mutableStateOf(false) }
     var restoreSettled by remember(sessionId) { mutableStateOf(false) }
     var anchorId by remember(sessionId) { mutableStateOf<String?>(null) }
@@ -394,6 +407,7 @@ fun rememberThreadReader(
         reader.onPositionChanged = currentPositionCallback.value
         reader.onActivate = currentActivate.value
         reader.onAction = currentAction.value
+        reader.onLongPress = currentLongPress.value
     }
 
     // One scroll owner handles entry, tail replacement, decisions and prepends.
@@ -598,7 +612,6 @@ private fun ThreadMessageRow(
     focused: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LightThemeTokens.colors
     val expanded = reader.isExpanded(message)
     val expandedOverride = reader.expansionOverride(message.id)
     val showsTimestamp = reader.showsTimestamp(message.id)
@@ -619,100 +632,145 @@ private fun ThreadMessageRow(
         return
     }
 
+    // A failed prompt row proven never to have started: long-press and wheel click open its
+    // actions sheet; the touch tap keeps the row's default activation (transcript expansion or
+    // Home's open-thread). Every other row keeps single-click behavior. FocusRow keeps
+    // onClick = null here: lightTapAndLongPress must be the row's only tap owner, otherwise a
+    // touch tap would fire activate() twice (FocusRow would add lightClickable).
+    if (message.promptLongPress) {
+        val longPress: () -> Unit = {
+            reader.focusOn(message.id)
+            reader.onLongPress?.invoke(message)
+        }
+        FocusRow(
+            focused = focused && message.kind != ThreadMessageKind.Clarify,
+            onClick = null,
+            enabled = message.wheelFocusable,
+            modifier =
+                modifier.lightTapAndLongPress(
+                    onTap = {
+                        reader.focusOn(message.id)
+                        reader.activate(includePromptActions = false)
+                    },
+                    onLongPress = longPress,
+                    // The label follows the gate, not the rendered text: every deletable row's
+                    // sheet offers `Delete message`, including attachment bind failures.
+                    onLongClickLabel = if (message.promptDeletable) "Delete failed message" else "Message options",
+                ),
+        ) {
+            ThreadMessageRowContent(message, reader, agentLabel, focused, expanded, expandedOverride, showsTimestamp)
+        }
+        return
+    }
+
     FocusRow(
         focused = focused && message.kind != ThreadMessageKind.Clarify,
         onClick = activate,
         enabled = message.wheelFocusable && (!message.decisionOption || message.action != null),
         modifier = modifier,
     ) {
-        when (message.kind) {
-            ThreadMessageKind.Tool -> {
-                ToolBlock(
-                    message = message,
-                    expandedOverride = expandedOverride,
-                    onMeasuredLines = { reader.recordBlockLines(message.id, it) },
-                )
-                if (expanded) ExpandedTimestamp(message)
-            }
+        ThreadMessageRowContent(message, reader, agentLabel, focused, expanded, expandedOverride, showsTimestamp)
+    }
+}
 
-            ThreadMessageKind.Reasoning -> {
-                ReasoningBlock(
-                    message = message,
-                    expandedOverride = expandedOverride,
-                    onMeasuredLines = { reader.recordBlockLines(message.id, it) },
-                )
-                if (expanded) ExpandedTimestamp(message)
-            }
+@Composable
+private fun ThreadMessageRowContent(
+    message: ThreadMessageUi,
+    reader: ThreadReader,
+    agentLabel: String,
+    focused: Boolean,
+    expanded: Boolean,
+    expandedOverride: Boolean?,
+    showsTimestamp: Boolean,
+) {
+    val colors = LightThemeTokens.colors
+    when (message.kind) {
+        ThreadMessageKind.Tool -> {
+            ToolBlock(
+                message = message,
+                expandedOverride = expandedOverride,
+                onMeasuredLines = { reader.recordBlockLines(message.id, it) },
+            )
+            if (expanded) ExpandedTimestamp(message)
+        }
 
-            ThreadMessageKind.Clarify -> {
-                FramedBlock(borderColor = colors.content, focused = focused) {
-                    LightText(text = message.title ?: "CLARIFY", variant = LightTextVariant.Superfine)
-                    LightText(text = message.body, variant = LightTextVariant.Detail)
-                    message.origin?.let { LightText(text = it, variant = LightTextVariant.Superfine) }
-                    if (message.toolName != null && message.origin?.startsWith("tool:") != true) {
-                        LightText(text = "· tool: ${message.toolName}", variant = LightTextVariant.Superfine)
-                    }
-                }
-            }
+        ThreadMessageKind.Reasoning -> {
+            ReasoningBlock(
+                message = message,
+                expandedOverride = expandedOverride,
+                onMeasuredLines = { reader.recordBlockLines(message.id, it) },
+            )
+            if (expanded) ExpandedTimestamp(message)
+        }
 
-            ThreadMessageKind.Approval -> {
-                LightText(text = "APPROVAL", variant = LightTextVariant.Superfine)
-                LightText(
-                    text = message.body,
-                    variant = LightTextVariant.Detail,
-                )
+        ThreadMessageKind.Clarify -> {
+            FramedBlock(borderColor = colors.content, focused = focused) {
+                LightText(text = message.title ?: "CLARIFY", variant = LightTextVariant.Superfine)
+                LightText(text = message.body, variant = LightTextVariant.Detail)
                 message.origin?.let { LightText(text = it, variant = LightTextVariant.Superfine) }
-            }
-
-            ThreadMessageKind.Error -> {
-                LightText(
-                    text = "ERROR",
-                    variant = LightTextVariant.Superfine,
-                    color = colors.content,
-                )
-                LightText(
-                    text = message.body,
-                    variant = LightTextVariant.Paragraph,
-                    color = colors.content,
-                )
-            }
-
-            ThreadMessageKind.System -> {
-                LightText(
-                    text = if (message.decisionOption) message.body else "· ${message.body}",
-                    variant = LightTextVariant.Detail,
-                )
-            }
-
-            ThreadMessageKind.User,
-            ThreadMessageKind.Assistant,
-            -> {
-                val label = if (message.kind == ThreadMessageKind.User) "YOU" else agentLabel.uppercase()
-                LightText(
-                    text = label,
-                    variant = LightTextVariant.Superfine,
-                )
-                if (message.body.isNotBlank()) {
-                    MarkdownText(text = message.body)
+                if (message.toolName != null && message.origin?.startsWith("tool:") != true) {
+                    LightText(text = "· tool: ${message.toolName}", variant = LightTextVariant.Superfine)
                 }
             }
         }
 
-        val media = message.mediaLabel?.takeIf { it.isNotBlank() }
-        if (media != null) {
+        ThreadMessageKind.Approval -> {
+            LightText(text = "APPROVAL", variant = LightTextVariant.Superfine)
             LightText(
-                text = media,
+                text = message.body,
                 variant = LightTextVariant.Detail,
-                modifier = Modifier.fillMaxWidth(),
+            )
+            message.origin?.let { LightText(text = it, variant = LightTextVariant.Superfine) }
+        }
+
+        ThreadMessageKind.Error -> {
+            LightText(
+                text = "ERROR",
+                variant = LightTextVariant.Superfine,
+                color = colors.content,
+            )
+            LightText(
+                text = message.body,
+                variant = LightTextVariant.Paragraph,
+                color = colors.content,
             )
         }
 
-        if (showsTimestamp && message.timestamp != null) {
+        ThreadMessageKind.System -> {
             LightText(
-                text = message.timestamp,
+                text = if (message.decisionOption) message.body else "· ${message.body}",
+                variant = LightTextVariant.Detail,
+            )
+        }
+
+        ThreadMessageKind.User,
+        ThreadMessageKind.Assistant,
+        -> {
+            val label = if (message.kind == ThreadMessageKind.User) "YOU" else agentLabel.uppercase()
+            LightText(
+                text = label,
                 variant = LightTextVariant.Superfine,
             )
+            if (message.body.isNotBlank()) {
+                MarkdownText(text = message.body)
+            }
         }
+    }
+
+    val media = message.mediaLabel?.takeIf { it.isNotBlank() }
+    if (media != null) {
+        LightText(
+            text = media,
+            variant = LightTextVariant.Detail,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+
+    if (showsTimestamp && message.timestamp != null) {
+        LightText(
+            text = message.timestamp,
+            variant = LightTextVariant.Superfine,
+        )
     }
 }
 

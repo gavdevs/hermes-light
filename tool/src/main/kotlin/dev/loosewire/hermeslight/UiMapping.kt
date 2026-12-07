@@ -315,6 +315,7 @@ internal fun AppState.threadUi(): ThreadUi {
         running = conversation.running,
         voiceFeedback = voiceFeedback,
         modelSelector = modelSelector,
+        promptActions = promptActions,
         voicePhase =
             when (voiceState) {
                 Listener.State.Listening -> VoicePhase.Listening

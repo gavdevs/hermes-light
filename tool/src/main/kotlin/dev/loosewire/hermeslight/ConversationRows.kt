@@ -65,8 +65,20 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
             action: String? = null,
             kind: ThreadMessageKind = ThreadMessageKind.System,
             mediaLabel: String? = null,
+            longPress: Boolean = false,
+            promptDeletable: Boolean = false,
         ) {
-            add(ThreadMessageUi(id = id, kind = kind, body = text, action = action, mediaLabel = mediaLabel))
+            add(
+                ThreadMessageUi(
+                    id = id,
+                    kind = kind,
+                    body = text,
+                    action = action,
+                    mediaLabel = mediaLabel,
+                    promptLongPress = longPress,
+                    promptDeletable = promptDeletable,
+                ),
+            )
         }
 
         fun promptRow(prompt: PendingPrompt) {
@@ -96,7 +108,16 @@ internal fun Conversation.liveRows(): List<ThreadMessageUi> =
             if (prompt.status == PromptStatus.STARTED) {
                 line("prompt:${prompt.id}", prompt.text, kind = ThreadMessageKind.User, mediaLabel = attachments)
             } else {
-                line("prompt:${prompt.id}", "$state: ${prompt.text}", mediaLabel = attachments)
+                line(
+                    "prompt:${prompt.id}",
+                    "$state: ${prompt.text}",
+                    mediaLabel = attachments,
+                    // A failed row explains or offers delete; FAILED also covers a 4090 conflict
+                    // row, whose withheld reason would otherwise be unreachable copy. Live rows
+                    // keep their existing tap-only behavior.
+                    longPress = prompt.status == PromptStatus.FAILED || prompt.status == PromptStatus.UNKNOWN,
+                    promptDeletable = prompt.deletable,
+                )
             }
             prompt.error?.takeUnless { it == state }?.let { line("prompt:${prompt.id}:error", it, kind = ThreadMessageKind.Error) }
             if (prompt.status == PromptStatus.FAILED) {

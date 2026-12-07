@@ -34,6 +34,7 @@ import dev.loosewire.hermeslight.net.defaultHttpClient
 import dev.loosewire.hermeslight.net.isSessionNotFound
 import dev.loosewire.hermeslight.net.refreshLiveCredential
 import dev.loosewire.hermeslight.ui.DEFAULT_ENDPOINT
+import dev.loosewire.hermeslight.ui.PromptActionsUi
 import dev.loosewire.hermeslight.ui.SessionActionUi
 import dev.loosewire.hermeslight.voice.Listener
 import dev.loosewire.hermeslight.voice.WavAudio
@@ -143,6 +144,8 @@ internal data class AppState(
     val diagnosticsFeedback: String? = null,
     /** Model picker for the open thread; session-scoped and only changed by server acks. */
     val modelSelector: ModelSelectorState = ModelSelectorState(),
+    /** Open actions sheet for one failed prompt row; null keeps every transcript mounted. */
+    val promptActions: PromptActionsUi? = null,
 )
 
 /** One foreground connection owner shared by the SDK screen stack. No network work in Compose. */
@@ -1893,6 +1896,50 @@ internal class AppController(
         mutable.update { it.copy(attachmentFeedback = message) }
     }
 
+    /**
+     * Opens the failed-row actions sheet. The gate is re-read from the conversation when the sheet
+     * opens and again on every confirmed action, so a late status change can never delete a row
+     * that is no longer provably never-started.
+     */
+    fun showPromptActions(
+        session: String,
+        promptId: String,
+    ) {
+        val target = storedId(session)
+        val prompt =
+            mutable.value.conversations[target]
+                ?.prompts
+                ?.firstOrNull { it.id == promptId } ?: return
+        val row = promptRow(prompt)
+        mutable.update {
+            it.copy(
+                promptActions =
+                    PromptActionsUi(
+                        sessionId = target,
+                        promptId = prompt.id,
+                        body = row,
+                        deletable = prompt.deletable,
+                        withheldReason = prompt.dismissalWithheldReason(),
+                        retryable =
+                            prompt.status == PromptStatus.FAILED &&
+                                prompt.rejectionCode != SESSION_CONFLICT_CODE &&
+                                !prompt.recovering,
+                    ),
+            )
+        }
+    }
+
+    fun closePromptActions() {
+        mutable.update { if (it.promptActions == null) it else it.copy(promptActions = null) }
+    }
+
+    /** The row text exactly as the transcript renders it, with the leading bullet. */
+    private fun promptRow(prompt: PendingPrompt): String {
+        val conversation = Conversation(prompts = listOf(prompt))
+        val rendered = conversation.liveRows().firstOrNull { it.id == "prompt:${prompt.id}" }
+        return rendered?.body ?: prompt.text
+    }
+
     fun attach(
         session: String,
         content: PickedContent,
@@ -1964,6 +2011,12 @@ internal class AppController(
             it.copy(conversations = it.conversations + (target to transform(it.conversations[target] ?: Conversation())))
         }
     }
+
+    /** Unit-test seam: the same stored-id mutation path with the transform supplied by the test. */
+    internal fun testTransformConversation(
+        session: String,
+        transform: (Conversation) -> Conversation,
+    ) = updateConversation(session, transform)
 
     fun sendDiagnostics(version: String) {
         if (mutable.value.diagnosticsSending) return
@@ -2434,6 +2487,12 @@ internal class AppController(
             action == "retry-transcript" -> openSession(session)
             action == "new-chat" -> createSession(onOpened = onSessionCreated)
             action == "stop" -> stop(session)
+            action.startsWith("dismissFailed:") -> {
+                val id = action.removePrefix("dismissFailed:")
+                // deleteFailedPrompt re-checks the gate, so a stale sheet can never remove a row
+                // whose status changed while the sheet was open.
+                updateConversation(session) { it.deleteFailedPrompt(id) }
+            }
             action.startsWith("new-chat:") ->
                 launchSessionCreation(
                     recoverySession = session,

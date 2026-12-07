@@ -53,6 +53,7 @@ internal fun ThreadScreen(
             messages = rows,
             onPositionChanged = actions.onPositionChanged,
             onAction = actions.onAction,
+            onLongPress = actions.onPromptActions,
             initialFocusId = decisionFocusId,
         )
 
@@ -151,10 +152,11 @@ internal fun ThreadScreen(
             if (!voiceActive) {
                 when (wheelFocus) {
                     ThreadWheelFocus.Thread -> {
-                        val action = reader.focusedMessage()?.action
+                        val focused = reader.focusedMessage()
+                        val action = focused?.action
                         when {
-                            reader.focusedMessage()?.file != null ||
-                                action != null || reader.focusedMessage()?.decisionOption == true -> reader.activate()
+                            focused?.promptLongPress == true || focused?.file != null ||
+                                action != null || focused?.decisionOption == true -> reader.activate()
                             reader.focusedMessage()?.kind == ThreadMessageKind.Tool ||
                                 reader.focusedMessage()?.kind == ThreadMessageKind.Reasoning -> reader.activate()
                             state.canSendDraft() -> actions.onSubmit(state.composer)
