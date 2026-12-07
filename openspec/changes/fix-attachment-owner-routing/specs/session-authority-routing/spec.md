@@ -1,4 +1,4 @@
-# Sending Spec Delta — session-authority-routing
+# Session Authority Routing — Spec Delta
 
 ## ADDED Requirements
 

@@ -2215,8 +2215,10 @@ internal class AppController(
                     val resumed = runtime.resume(session)
                     preparedTarget = resumed
                     check(connectionEpoch == epoch) { "Dashboard connection changed — prompt was not sent" }
+                    // Paths obtained before the refusal stay bound: attempt two must not re-upload.
+                    val rebound = attachments.map { item -> resolved[item.id]?.let { item.copy(path = it) } ?: item }
                     try {
-                        bindOnce(session, resumed, promptId, text, attachments, uploadable, resolved)
+                        bindOnce(session, resumed, promptId, text, rebound, uploadable, resolved)
                     } catch (again: GatewayRpcException) {
                         // Same item, real reason: a bind failure, never a text-only send.
                         throw AttachmentBindException("${firstItemName(attachments)}: ${again.message ?: "attachment was not sent"}", again)

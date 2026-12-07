@@ -125,6 +125,8 @@ class AttachmentOwnerRoutingTest {
                         .getValue("session_id")
                         .jsonPrimitive.content,
                 )
+                // Recovery binds exactly once more: a third image.attach would mean a double bind.
+                assertEquals(2, fixture.calls.count { it.method == "image.attach" })
                 assertEquals(PromptStatus.PENDING, fixture.promptStatus(), "accepted — awaiting transcript")
             }
         }
@@ -194,6 +196,8 @@ class AttachmentOwnerRoutingTest {
                         .getValue("session_id")
                         .jsonPrimitive.content,
                 )
+                // Recovery binds exactly once more: a third file.attach would mean a double bind.
+                assertEquals(2, fixture.calls.count { it.method == "file.attach" })
                 assertEquals(PromptStatus.PENDING, fixture.promptStatus(), "accepted — awaiting transcript")
             }
         }
