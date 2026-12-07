@@ -31,6 +31,7 @@ import dev.loosewire.hermeslight.net.SessionRuntime
 import dev.loosewire.hermeslight.net.SignInResult
 import dev.loosewire.hermeslight.net.WsAuthParam
 import dev.loosewire.hermeslight.net.defaultHttpClient
+import dev.loosewire.hermeslight.net.isSessionNotFound
 import dev.loosewire.hermeslight.net.refreshLiveCredential
 import dev.loosewire.hermeslight.ui.DEFAULT_ENDPOINT
 import dev.loosewire.hermeslight.ui.SessionActionUi
@@ -1896,14 +1897,23 @@ internal class AppController(
         content: PickedContent,
         photo: Boolean,
     ) {
-        val item =
+        attach(
+            session,
             ComposerAttachment(
                 id = UUID.randomUUID().toString(),
                 name = content.name,
                 mimeType = content.mimeType,
                 photo = photo,
                 open = content::openStream,
-            )
+            ),
+        )
+    }
+
+    /** Picker-free attach seam: a test (or a future source) supplies the item directly. */
+    internal fun attach(
+        session: String,
+        item: ComposerAttachment,
+    ) {
         mutable.update { it.copy(attachmentFeedback = null) }
         updateConversation(session) { it.attach(item) }
         uploadAttachment(session, item)
@@ -2178,24 +2188,30 @@ internal class AppController(
         attachments: List<ComposerAttachment>,
         uploadable: Boolean,
     ): AttachmentBinding {
+        val epoch = connectionEpoch
         val missing = attachments.filter { it.path == null }.map { it.id }.toSet()
         if (missing.isNotEmpty()) updateConversation(session) { it.attachmentsUploading(promptId, missing) }
         val resolved = mutableMapOf<String, String>()
         val prepared =
             try {
-                prepareAttachments(
-                    session = target,
-                    text = text,
-                    attachments = attachments,
-                    upload = if (uploadable) { item -> uploadForRebind(session, item) } else null,
-                    onPath = { attachmentId, path ->
-                        resolved[attachmentId] = path
-                        updateConversation(session) { it.attachmentPath(promptId, attachmentId, path) }
-                    },
-                    // Legacy attachment verbs keep their existing payload; canonical commands
-                    // carry the owner as a routing envelope outside their validated parameters.
-                    request = { method, params -> sessionRequest(method, params, routeProfile = false) },
-                )
+                try {
+                    bindOnce(session, target, promptId, text, attachments, uploadable, resolved)
+                } catch (error: GatewayRpcException) {
+                    // A reaped runtime answers the owner-routed bind with the canonical
+                    // missing-session rejection. Like submit: recover once with a fresh resume,
+                    // never twice, and never fall back to a text-only send.
+                    if (!error.isSessionNotFound()) throw error
+                    val runtime = sessionRuntime ?: throw error
+                    runtime.forgetRuntime(session)
+                    val resumed = runtime.resume(session)
+                    check(connectionEpoch == epoch) { "Dashboard connection changed — prompt was not sent" }
+                    try {
+                        bindOnce(session, resumed, promptId, text, attachments, uploadable, resolved)
+                    } catch (again: GatewayRpcException) {
+                        // Same item, real reason: a bind failure, never a text-only send.
+                        throw AttachmentBindException("${firstItemName(attachments)}: ${again.message ?: "attachment was not sent"}", again)
+                    }
+                }
             } catch (error: AttachmentBindException) {
                 updateConversation(session) { it.attachmentsUploadFailure(promptId, error.message ?: "attachment was not sent") }
                 throw error
@@ -2218,6 +2234,33 @@ internal class AppController(
             attachments = attachments.map { item -> resolved[item.id]?.let { item.copy(path = it, uploading = false) } ?: item },
         )
     }
+
+    /** One bind pass against [target]; recovery may call this again with a resumed runtime id. */
+    private suspend fun bindOnce(
+        session: String,
+        target: String,
+        promptId: String,
+        text: String,
+        attachments: List<ComposerAttachment>,
+        uploadable: Boolean,
+        resolved: MutableMap<String, String>,
+    ): String =
+        prepareAttachments(
+            session = target,
+            text = text,
+            attachments = attachments,
+            upload = if (uploadable) { item -> uploadForRebind(session, item) } else null,
+            onPath = { attachmentId, path ->
+                resolved[attachmentId] = path
+                updateConversation(session) { it.attachmentPath(promptId, attachmentId, path) }
+            },
+            // Attachment verbs carry the owner as a routing envelope like every other
+            // session command; the bind must reach the authority that owns the runtime.
+            request = { method, params -> sessionRequest(method, params) },
+        )
+
+    /** The failing bind names the item the row keeps, so the row error is readable. */
+    private fun firstItemName(attachments: List<ComposerAttachment>): String = attachments.firstOrNull()?.name ?: "attachment"
 
     /** Uploads one already-owned attachment again for a resend; the caller keeps its source. */
     private suspend fun uploadForRebind(
