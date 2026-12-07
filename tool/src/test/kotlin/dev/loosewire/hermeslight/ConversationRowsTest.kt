@@ -635,7 +635,9 @@ class ConversationRowsTest {
         PendingPrompt(
             id = id,
             text = "hello",
-            queued = true,
+            // markFailed clears the queued flag before failing the row; a queued+FAILED row
+            // is skipped by liveRows() and would render nothing.
+            queued = false,
             status = status,
             error = error,
             outcomeUnknown = outcomeUnknown,
@@ -737,6 +739,24 @@ class ConversationRowsTest {
         val unknown = failed.copy(prompts = failed.prompts.map { it.copy(status = PromptStatus.UNKNOWN, outcomeUnknown = true) })
         assertEquals(unknown, unknown.deleteFailedPrompt("p1"))
         assertEquals(failed, failed.copy().deleteFailedPrompt("missing"))
+    }
+
+    @Test
+    fun `delete takes the conversation error line when it belonged to the row`() {
+        // A rejected submit sets both prompt.error and conversation.error; deleting the row
+        // must not leave the stale live:error line at the bottom of the thread.
+        val rejected =
+            Conversation()
+                .submit("p1", "hello")
+                .submitResult("p1", null, "Not allowed")
+        assertTrue(rejected.liveRows().any { it.id == "live:error" })
+        val deleted = rejected.deleteFailedPrompt("p1")
+        assertNull(deleted.error)
+        assertTrue(deleted.liveRows().none { it.id == "live:error" })
+
+        // An error that belongs to something else (a stop, a different row) stays.
+        val other = rejected.copy(error = STOP_ALREADY_FINISHED)
+        assertEquals(STOP_ALREADY_FINISHED, other.deleteFailedPrompt("p1").error)
     }
 
     @Test

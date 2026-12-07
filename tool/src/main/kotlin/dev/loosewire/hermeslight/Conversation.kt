@@ -386,14 +386,18 @@ fun Conversation.cancelQueuedResult(
  * Removes a failed, proven-never-started row from this phone's chat view. The gateway refused the
  * send before any turn began, so the row's whole group (state line, error line, Retry row,
  * attachment chips) can go. A withheld row leaves the conversation unchanged: the gate lives on
- * [PendingPrompt.dismissalWithheldReason], not on the calling surface.
+ * [PendingPrompt.dismissalWithheldReason], not on the calling surface. The conversation-level
+ * error goes with the row when it carried the same message, so a deleted rejected submit does
+ * not leave a stale `live:error` line behind.
  */
-fun Conversation.deleteFailedPrompt(id: String): Conversation =
-    if (prompts.any { it.id == id && it.deletable }) {
-        copy(prompts = prompts.filterNot { it.id == id })
-    } else {
-        this
-    }
+fun Conversation.deleteFailedPrompt(id: String): Conversation {
+    val prompt = prompts.firstOrNull { it.id == id } ?: return this
+    if (!prompt.deletable) return this
+    return copy(
+        prompts = prompts.filterNot { it.id == id },
+        error = error?.takeUnless { it == prompt.error },
+    )
+}
 
 /** Owner-visible text for a stop the gateway reported as unnecessary. */
 internal const val STOP_ALREADY_FINISHED: String = "already finished"

@@ -105,27 +105,6 @@ internal fun ThreadScreen(
         return
     }
 
-    // The failed-row actions sheet replaces the transcript like every other overlay; the wheel's
-    // hold stays voice push-to-talk because this screen is not mounted while it is open.
-    state.promptActions?.let { sheet ->
-        PromptActionsSheet(
-            body = sheet.body,
-            deletable = sheet.deletable,
-            withheldReason = sheet.withheldReason,
-            retryable = sheet.retryable,
-            onDelete = {
-                sheet.sessionId?.let { actions.onAction("dismissFailed:${sheet.promptId}") }
-                actions.onClosePromptActions()
-            },
-            onRetry = {
-                actions.onAction("retry:${sheet.promptId}")
-                actions.onClosePromptActions()
-            },
-            onClose = actions.onClosePromptActions,
-        )
-        return
-    }
-
     WheelScroll(
         turnSensitivity =
             when {

@@ -35,6 +35,8 @@ import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightTapAndLongPress
 import com.thelightphone.sdk.ui.verticalGridUnitsAsDp
+import dev.loosewire.hermeslight.QUEUED_START_FAILURE
+import dev.loosewire.hermeslight.SESSION_CONFLICT_ERROR
 import dev.loosewire.hermeslight.ui.ThreadMessageKind
 import dev.loosewire.hermeslight.ui.ThreadMessageUi
 import dev.loosewire.hermeslight.ui.ThreadNoticeKind
@@ -633,6 +635,8 @@ private fun ThreadMessageRow(
 
     // A failed prompt row proven never to have started: long-press opens its actions sheet; the
     // tap keeps the row's default activation. Every other row keeps single-click behavior.
+    // FocusRow keeps onClick = null here: lightTapAndLongPress must be the row's only tap owner,
+    // otherwise a touch tap would fire activate() twice (FocusRow would add lightClickable).
     if (message.promptLongPress) {
         val longPress: () -> Unit = {
             reader.focusOn(message.id)
@@ -640,13 +644,20 @@ private fun ThreadMessageRow(
         }
         FocusRow(
             focused = focused && message.kind != ThreadMessageKind.Clarify,
-            onClick = activate,
+            onClick = null,
             enabled = message.wheelFocusable,
             modifier =
                 modifier.lightTapAndLongPress(
                     onTap = activate,
                     onLongPress = longPress,
-                    onLongClickLabel = "Delete failed message",
+                    onLongClickLabel =
+                        if (message.body.startsWith("$QUEUED_START_FAILURE: ") ||
+                            message.body.startsWith("rejected: ") && !message.body.startsWith(SESSION_CONFLICT_ERROR)
+                        ) {
+                            "Delete failed message"
+                        } else {
+                            "Message options"
+                        },
                 ),
         ) {
             ThreadMessageRowContent(message, reader, agentLabel, focused, expanded, expandedOverride, showsTimestamp)

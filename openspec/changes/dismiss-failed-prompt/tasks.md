@@ -2,8 +2,8 @@
 
 ## A. State gate
 
-- [ ] A1.1 `PendingPrompt` exposes `dismissal()`: deletable exactly for `FAILED && !outcomeUnknown && rejectionCode != SESSION_CONFLICT_CODE`; every withheld case carries a one-line reason.
-- [ ] A1.2 `Conversation.deleteFailedPrompt(id)` drops the row only when the gate allows; otherwise the conversation is unchanged.
+- [ ] A1.1 `PendingPrompt` exposes `dismissalWithheldReason()`/`deletable`: deletable exactly for `FAILED && !outcomeUnknown && rejectionCode != SESSION_CONFLICT_CODE`; every withheld case carries a one-line reason.
+- [ ] A1.2 `Conversation.deleteFailedPrompt(id)` drops the row only when the gate allows, and clears the conversation error when it carried the row's message; otherwise the conversation is unchanged.
 
 ## B. Transcript rows
 
@@ -21,6 +21,6 @@
 
 ## E. Verification
 
-- [ ] E1.1 Unit tests: gate cases (FAILED deletable; UNKNOWN, QUEUED, STARTED, 4090 withheld with reasons), group removal, second failed row intact and retryable, reader wheel-click opens the sheet, controller action.
+- [ ] E1.1 Unit tests: gate cases (FAILED deletable; UNKNOWN, QUEUED, STARTED, 4090 withheld with reasons), group removal incl. the stale conversation error, second failed row intact and retryable, reader wheel-click opens the sheet, controller action. Persistence is covered by the simulated-restart fixture: prompts are process-local (nothing restores them from disk), so the restored conversation starts without the deleted row.
 - [ ] E1.2 Gates: `ktlintCheck checkColorLiterals`, `scripts/check-square-corners.sh`, `:tool:testDebugUnitTest`, `:tool:assembleDebug`, `openspec validate --strict`.
 - [ ] E1.3 On-device long-press and wheel-click acceptance on the LP3 AVD (needs the owner; visual only, no behavior risk beyond the tested state machine).
