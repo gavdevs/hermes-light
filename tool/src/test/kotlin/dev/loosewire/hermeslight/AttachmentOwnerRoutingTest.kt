@@ -165,6 +165,66 @@ class AttachmentOwnerRoutingTest {
         }
 
     @Test
+    fun `a refusal on a later attachment names that item`() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.startBot("coach")
+                fixture.refusesPath.set("/files/report.pdf")
+                // Two items; the second one's bind is refused. The row error must name the
+                // refused item, not just the first.
+                fixture.attachPhoto("coach-old-tip", path = "/images/coach-photo.png")
+                fixture.attachFile("coach-old-tip", path = "/files/report.pdf")
+                fixture.call { submit("coach-old-tip", "look at this") }
+
+                withTimeout(5_000) {
+                    fixture.controller.state.first { state ->
+                        val prompt = state.conversations["coach-old-tip"]?.prompts?.singleOrNull()
+                        prompt != null && prompt.status == PromptStatus.FAILED
+                    }
+                }
+                val prompt = fixture.prompt()
+                assertEquals(PromptStatus.FAILED, prompt.status)
+                assertTrue(prompt.error.orEmpty().contains("report.pdf"), prompt.error.orEmpty())
+                assertTrue(fixture.submits.isEmpty())
+            }
+        }
+
+    @Test
+    fun `a submit after the bind recovery carries the resumed runtime and needs no own recovery`() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.startBot("coach")
+                fixture.attachPhoto("coach-old-tip", path = "/images/coach-photo.png")
+                // Force the bind recovery so a stale submit would surface the regression: a
+                // submit that did not follow the resumed runtime id would carry runtime1 —
+                // which the fake refuses with 4001 permission_denied, surfacing as FAILED
+                // instead of ACCEPTED and leaving the row honest.
+                fixture.reapedRefusals.set(1)
+                fixture.call { submit("coach-old-tip", "look at this") }
+
+                fixture.awaitAttachCalls(2)
+                assertEquals(
+                    "coach-old-tip-runtime2",
+                    fixture
+                        .awaitSubmit()
+                        .getValue("session_id")
+                        .jsonPrimitive.content,
+                )
+                assertEquals(
+                    "coach",
+                    fixture
+                        .awaitSubmit()
+                        .getValue("profile")
+                        .jsonPrimitive.content,
+                )
+                // Two coach resumes: the thread open and the bind recovery. A submit-side 4001
+                // recovery would add a third, meaning the first submit targeted a dead runtime.
+                assertEquals(2, fixture.resumeRequests.count { it == "coach-old-tip" }, fixture.resumeRequests.toString())
+                assertEquals(PromptStatus.PENDING, fixture.promptStatus())
+            }
+        }
+
+    @Test
     fun `file bind follows the same routing and recovery rule`() =
         runBlocking {
             Fixture().use { fixture ->
@@ -204,7 +264,9 @@ class AttachmentOwnerRoutingTest {
 
     private class Fixture : AutoCloseable {
         val reapedRefusals = AtomicReference(0)
+        val refusesPath = AtomicReference<String?>(null)
         val submits = CopyOnWriteArrayList<JsonObject>()
+        val resumeRequests = CopyOnWriteArrayList<String>()
 
         data class RpcCall(
             val method: String,
@@ -336,6 +398,7 @@ class AttachmentOwnerRoutingTest {
                             }
                             "session.resume" -> {
                                 val session = params.getValue("session_id").jsonPrimitive.content
+                                resumeRequests += session
                                 // A reaped runtime mints a fresh id on every resume, like the real gateway.
                                 val runtime = "$session-runtime${resumeCounts.merge(session, 1, Int::plus)}"
                                 runtimeScopes[runtime] = scope?.content
@@ -352,7 +415,9 @@ class AttachmentOwnerRoutingTest {
                                 // the right authority until the client resumes it afresh.
                                 val coachOwned = runtimeScopes[runtime] == "coach"
                                 val routable = if (coachOwned) owner?.content == "coach" else owner?.content == null
-                                val reaped = routable && reapedRefusals.getAndUpdate { current -> if (current > 0) current - 1 else 0 } > 0
+                                val reaped =
+                                    routable && reapedRefusals.getAndUpdate { current -> if (current > 0) current - 1 else 0 } > 0 ||
+                                        (params["path"] as? JsonPrimitive)?.content == refusesPath.get()
                                 if (!routable || reaped) {
                                     ws.sendText("""{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"session not found"}}""")
                                     continue
@@ -376,7 +441,10 @@ class AttachmentOwnerRoutingTest {
                                         (!runtimeScopes.containsKey(runtime) && runtime.startsWith("coach-"))
                                 val routable = if (coachOwned) owner?.content == "coach" else owner == null
                                 if (!routable) {
-                                    ws.sendText("""{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"session not found"}}""")
+                                    // Production evidence (fix-coach-profile-routing): a submit the
+                                    // ws ticket cannot route is a permission refusal, not a missing
+                                    // session — it must not trigger the 4001 resume recovery.
+                                    ws.sendText("""{"jsonrpc":"2.0","id":$id,"error":{"code":4001,"message":"permission_denied"}}""")
                                     continue
                                 }
                                 submits += submitted

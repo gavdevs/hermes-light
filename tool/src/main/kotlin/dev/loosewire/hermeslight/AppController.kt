@@ -62,6 +62,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 internal data class BotSource(
     val id: String,
@@ -2201,10 +2202,13 @@ internal class AppController(
         val missing = attachments.filter { it.path == null }.map { it.id }.toSet()
         if (missing.isNotEmpty()) updateConversation(session) { it.attachmentsUploading(promptId, missing) }
         val resolved = mutableMapOf<String, String>()
+        // The bind names the item its refusal actually came from; firstItemName is only the
+        // fallback when the failing request's path could not be traced back to an item.
+        val refused = AtomicReference<String?>(null)
         val prepared =
             try {
                 try {
-                    bindOnce(session, target, promptId, text, attachments, uploadable, resolved)
+                    bindOnce(session, target, promptId, text, attachments, uploadable, resolved, refused)
                 } catch (error: GatewayRpcException) {
                     // A reaped runtime answers the owner-routed bind with the canonical
                     // missing-session rejection. Like submit: recover once with a fresh resume,
@@ -2217,11 +2221,15 @@ internal class AppController(
                     check(connectionEpoch == epoch) { "Dashboard connection changed — prompt was not sent" }
                     // Paths obtained before the refusal stay bound: attempt two must not re-upload.
                     val rebound = attachments.map { item -> resolved[item.id]?.let { item.copy(path = it) } ?: item }
+                    refused.set(null)
                     try {
-                        bindOnce(session, resumed, promptId, text, rebound, uploadable, resolved)
+                        bindOnce(session, resumed, promptId, text, rebound, uploadable, resolved, refused)
                     } catch (again: GatewayRpcException) {
                         // Same item, real reason: a bind failure, never a text-only send.
-                        throw AttachmentBindException("${firstItemName(attachments)}: ${again.message ?: "attachment was not sent"}", again)
+                        throw AttachmentBindException(
+                            "${refused.get() ?: firstItemName(attachments)}: ${again.message ?: "attachment was not sent"}",
+                            again,
+                        )
                     }
                 }
             } catch (error: AttachmentBindException) {
@@ -2258,6 +2266,8 @@ internal class AppController(
         attachments: List<ComposerAttachment>,
         uploadable: Boolean,
         resolved: MutableMap<String, String>,
+        /** Set to the item a bind refusal actually names, so the row error is readable. */
+        refused: AtomicReference<String?>,
     ): String =
         prepareAttachments(
             session = target,
@@ -2270,7 +2280,18 @@ internal class AppController(
             },
             // Attachment verbs carry the owner as a routing envelope like every other
             // session command; the bind must reach the authority that owns the runtime.
-            request = { method, params -> sessionRequest(method, params) },
+            request = { method, params ->
+                try {
+                    sessionRequest(method, params)
+                } catch (error: GatewayRpcException) {
+                    if (error.isSessionNotFound()) {
+                        val path = (params["path"] as? JsonPrimitive)?.content
+                        val name = attachments.firstOrNull { it.path == path }?.name
+                        name?.let { candidate -> refused.compareAndSet(null, candidate) }
+                    }
+                    throw error
+                }
+            },
         )
 
     /** The failing bind names the item the row keeps, so the row error is readable. */
