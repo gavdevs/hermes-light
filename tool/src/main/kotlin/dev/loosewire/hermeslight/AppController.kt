@@ -2156,24 +2156,32 @@ internal class AppController(
         uploadable: Boolean = false,
         /** Binding already done for this resend; a refreshed runtime id still binds again. */
         prepared: AttachmentBinding? = null,
-    ) = runtime.submit(
-        session,
-        text,
-        queued,
-        prepare =
-            if (attachments.isEmpty() && prepared == null) {
-                null
-            } else {
-                { target ->
-                    if (prepared != null && prepared.target == target) {
-                        prepared.wire
-                    } else {
-                        val current = prepared?.attachments ?: attachments
-                        bindAttachments(session, target, promptId, text, current, uploadable).wire
+    ): JsonElement? {
+        // A refreshed runtime id must not rebind from scratch when the bind already succeeded for
+        // it: SessionRuntime.submit invokes prepare once per attempt, so cache the binding here.
+        var cached = prepared
+        return runtime.submit(
+            session,
+            text,
+            queued,
+            prepare =
+                if (attachments.isEmpty() && prepared == null) {
+                    null
+                } else {
+                    { target ->
+                        val binding = cached
+                        if (binding != null && binding.target == target) {
+                            binding.wire
+                        } else {
+                            val current = binding?.attachments ?: attachments
+                            val fresh = bindAttachments(session, target, promptId, text, current, uploadable)
+                            cached = fresh
+                            fresh.wire
+                        }
                     }
-                }
-            },
-    )
+                },
+        )
+    }
 
     /**
      * Binds a row's attachments to [target] and records the exact wire text. On a resend a missing
@@ -2189,6 +2197,7 @@ internal class AppController(
         uploadable: Boolean,
     ): AttachmentBinding {
         val epoch = connectionEpoch
+        var preparedTarget = target
         val missing = attachments.filter { it.path == null }.map { it.id }.toSet()
         if (missing.isNotEmpty()) updateConversation(session) { it.attachmentsUploading(promptId, missing) }
         val resolved = mutableMapOf<String, String>()
@@ -2204,6 +2213,7 @@ internal class AppController(
                     val runtime = sessionRuntime ?: throw error
                     runtime.forgetRuntime(session)
                     val resumed = runtime.resume(session)
+                    preparedTarget = resumed
                     check(connectionEpoch == epoch) { "Dashboard connection changed — prompt was not sent" }
                     try {
                         bindOnce(session, resumed, promptId, text, attachments, uploadable, resolved)
@@ -2228,8 +2238,10 @@ internal class AppController(
                     },
             )
         }
+        // Report the id the wire was actually bound to: after a recovery, [target] is stale and a
+        // caller caching this binding must cache the resumed target, not the dead one.
         return AttachmentBinding(
-            target = target,
+            target = preparedTarget,
             wire = prepared,
             attachments = attachments.map { item -> resolved[item.id]?.let { item.copy(path = it, uploading = false) } ?: item },
         )
