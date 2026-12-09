@@ -20,6 +20,9 @@ data class Prefs(
     val startupBotProfile: String? = null,
     val lastSessionId: String? = null,
     val lastSessionProfile: String? = null,
+    /** Last successful dashboard quota document, and when the phone fetched it. */
+    val usageJson: String? = null,
+    val usageFetchedAt: Long = 0L,
 ) {
     val startupMode: StartupMode
         get() = StartupMode.entries.firstOrNull { it.value == startupDestination } ?: StartupMode.SessionsList

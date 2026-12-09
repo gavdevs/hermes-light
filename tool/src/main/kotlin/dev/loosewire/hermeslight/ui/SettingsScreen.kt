@@ -48,12 +48,14 @@ data class SettingsUi(
     val botsLoading: Boolean = false,
     val error: String? = null,
     val version: String = "",
+    val usage: UsageUi = UsageUi(),
 )
 
 data class SettingsActions(
     val onEditConnection: () -> Unit = {},
     val onStartup: (StartupMode, String?) -> Unit = { _, _ -> },
     val onLoadBots: () -> Unit = {},
+    val onRefreshUsage: () -> Unit = {},
     val onBack: () -> Unit = {},
 )
 
@@ -94,6 +96,14 @@ private sealed interface SettingsRow {
     ) : SettingsRow {
         override val key = "settings-bots-retry"
     }
+
+    data object Usage : SettingsRow {
+        override val key = "settings-usage"
+    }
+
+    data object RefreshUsage : SettingsRow {
+        override val key = "settings-usage-refresh"
+    }
 }
 
 private fun settingsRows(
@@ -114,6 +124,8 @@ private fun settingsRows(
                 }
             }
         }
+        add(SettingsRow.Usage)
+        add(SettingsRow.RefreshUsage)
     }
 
 /**
@@ -187,6 +199,8 @@ fun SettingsScreen(
             }
 
             is SettingsRow.Retry -> actions.onLoadBots()
+            SettingsRow.Usage -> Unit
+            SettingsRow.RefreshUsage -> actions.onRefreshUsage()
             null -> Unit
         }
     }
@@ -334,6 +348,39 @@ fun SettingsScreen(
                                     text = row.error ?: "ask the dashboard for bot profiles",
                                     variant = LightTextVariant.Superfine,
                                     maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                        SettingsRow.Usage ->
+                            Column {
+                                SectionLabel("Usage")
+                                UsageValues(
+                                    usage = state.usage,
+                                    focused = focused,
+                                    now = System.currentTimeMillis(),
+                                )
+                            }
+
+                        SettingsRow.RefreshUsage ->
+                            FocusRow(
+                                focused = focused,
+                                onClick = actions.onRefreshUsage,
+                            ) {
+                                LightText(
+                                    text = "Refresh usage",
+                                    variant = LightTextVariant.Copy,
+                                    maxLines = 1,
+                                )
+                                LightText(
+                                    text =
+                                        if (state.usage.refreshing) {
+                                            "asking the dashboard…"
+                                        } else {
+                                            "ask the dashboard for current quotas"
+                                        },
+                                    variant = LightTextVariant.Superfine,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }

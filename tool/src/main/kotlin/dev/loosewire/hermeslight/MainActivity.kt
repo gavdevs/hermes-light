@@ -148,6 +148,7 @@ private class DestinationScreen(
         if (route == Route.Menu) controller.menuShown()
         if (route == Route.Sessions) controller.sessionsShown()
         if (route == Route.Thread) controller.threadShown()
+        if (route == Route.Settings) controller.settingsShown()
     }
 
     override fun willHide() {
@@ -157,6 +158,7 @@ private class DestinationScreen(
         if (route == Route.Menu) controller.menuHidden()
         if (route == Route.Thread) controller.threadHidden()
         if (route == Route.Bots) controller.botsHidden()
+        if (route == Route.Settings) controller.settingsHidden()
     }
 
     override fun onAppPause() {
@@ -517,11 +519,13 @@ private fun SimpleLightScreen<Unit>.Surface(
                             botsLoading = state.botsLoading,
                             error = state.operationError,
                             version = appVersion,
+                            usage = state.usage,
                         ),
                         SettingsActions(
                             onEditConnection = setup,
                             onStartup = controller::setStartup,
                             onLoadBots = controller::loadStartupBots,
+                            onRefreshUsage = controller::refreshUsage,
                             onBack = back,
                         ),
                     )

@@ -29,6 +29,7 @@ import dev.loosewire.hermeslight.net.SessionFence
 import dev.loosewire.hermeslight.net.SessionResolver
 import dev.loosewire.hermeslight.net.SessionRuntime
 import dev.loosewire.hermeslight.net.SignInResult
+import dev.loosewire.hermeslight.net.UsageFetch
 import dev.loosewire.hermeslight.net.WsAuthParam
 import dev.loosewire.hermeslight.net.defaultHttpClient
 import dev.loosewire.hermeslight.net.isSessionNotFound
@@ -36,6 +37,8 @@ import dev.loosewire.hermeslight.net.refreshLiveCredential
 import dev.loosewire.hermeslight.ui.DEFAULT_ENDPOINT
 import dev.loosewire.hermeslight.ui.PromptActionsUi
 import dev.loosewire.hermeslight.ui.SessionActionUi
+import dev.loosewire.hermeslight.ui.UsageUi
+import dev.loosewire.hermeslight.ui.cachedUsage
 import dev.loosewire.hermeslight.voice.Listener
 import dev.loosewire.hermeslight.voice.WavAudio
 import kotlinx.coroutines.CancellationException
@@ -146,6 +149,8 @@ internal data class AppState(
     val modelSelector: ModelSelectorState = ModelSelectorState(),
     /** Open actions sheet for one failed prompt row; null keeps every transcript mounted. */
     val promptActions: PromptActionsUi? = null,
+    /** Settings' cached quota document plus the latest refresh outcome; never polled. */
+    val usage: UsageUi = UsageUi(),
 )
 
 /** One foreground connection owner shared by the SDK screen stack. No network work in Compose. */
@@ -174,6 +179,8 @@ internal class AppController(
     private var botOpenRevision = 0
     private var menuJob: Job? = null
     private var menuVisible = false
+    private var usageJob: Job? = null
+    private var settingsVisible = false
     private var positionSaveJob: Job? = null
     private var sessionsOffset = 0
 
@@ -333,6 +340,7 @@ internal class AppController(
                                 connectionProfile = saved?.let(::selectedProfile),
                                 tokenPresent = !saved?.token.isNullOrBlank(),
                                 prefs = saved?.prefs ?: Prefs(),
+                                usage = cachedUsage(saved?.prefs),
                             )
                         }
                         if (saved == null) {
@@ -422,6 +430,9 @@ internal class AppController(
                 modelSelector = it.modelSelector.copy(loading = false, saving = false, confirmation = null),
             )
         }
+        usageJob?.cancel()
+        settingsVisible = false
+        mutable.update { it.copy(usage = it.usage.copy(refreshing = false)) }
     }
 
     fun close() {
@@ -481,7 +492,15 @@ internal class AppController(
                             profile?.takeIf { it.endpoint == endpoint }
                                 ?: Profile(
                                     endpoint,
-                                    prefs = (profile?.prefs ?: Prefs()).copy(lastSessionId = null, lastSessionProfile = null),
+                                    // A different dashboard cannot inherit this one's usage cache.
+                                    prefs =
+                                        (profile?.prefs ?: Prefs())
+                                            .copy(
+                                                lastSessionId = null,
+                                                lastSessionProfile = null,
+                                                usageJson = null,
+                                                usageFetchedAt = 0L,
+                                            ),
                                 )
                         previous.copy(
                             authMode = if (passwordMode) AuthMode.PASSWORD else AuthMode.TOKEN,
@@ -698,6 +717,7 @@ internal class AppController(
                         liveSessions = if (persist) emptySet() else it.liveSessions,
                         conversations = if (persist) emptyMap() else it.conversations,
                         sessionsRequired = false,
+                        usage = if (it.endpoint == authenticated.endpoint) it.usage else cachedUsage(authenticated.prefs),
                     )
                 }
                 if (threadVisible) activityWatchdog.focus(mutable.value.selectedSession)
@@ -729,6 +749,7 @@ internal class AppController(
                 handshake = null
                 mutable.update { it.copy(connecting = false) }
                 if (foreground && menuVisible && currentCoroutineContext().isActive) loadMenu()
+                if (foreground && settingsVisible && currentCoroutineContext().isActive) loadUsage()
             }
         }
     }
@@ -841,6 +862,63 @@ internal class AppController(
 
     fun menuHidden() {
         menuVisible = false
+    }
+
+    /** Settings renders its cached document immediately; this only starts the one refresh. */
+    fun settingsShown() {
+        settingsVisible = true
+        loadUsage()
+    }
+
+    fun settingsHidden() {
+        settingsVisible = false
+        usageJob?.cancel()
+        usageJob = null
+        mutable.update { it.copy(usage = it.usage.copy(refreshing = false)) }
+    }
+
+    fun refreshUsage() = loadUsage()
+
+    /**
+     * One authenticated quota read, never a poll. Success persists the raw document beside its
+     * fetch time; failure keeps whatever is already on screen and only names the cause.
+     */
+    private fun loadUsage() {
+        if (!foreground || mutable.value.connecting) return
+        val saved = profile ?: return
+        if (usageJob?.isActive == true) return
+        val epoch = connectionEpoch
+        mutable.update { it.copy(usage = it.usage.copy(refreshing = true)) }
+        usageJob =
+            scope.launch {
+                try {
+                    val result = api.quotaUsage(Endpoint.parse(saved.endpoint))
+                    if (epoch != connectionEpoch || !settingsVisible) return@launch
+                    when (result) {
+                        is UsageFetch.Loaded -> {
+                            val fetchedAt = clock()
+                            val prefs =
+                                mutable.value.prefs.copy(
+                                    usageJson = result.payload,
+                                    usageFetchedAt = fetchedAt,
+                                )
+                            mutable.update {
+                                it.copy(
+                                    prefs = prefs,
+                                    usage = UsageUi(document = result.document, fetchedAt = fetchedAt),
+                                )
+                            }
+                            persist { it.copy(prefs = prefs) }
+                        }
+                        is UsageFetch.Failed ->
+                            mutable.update { it.copy(usage = it.usage.copy(failure = result.line)) }
+                    }
+                } finally {
+                    if (epoch == connectionEpoch) {
+                        mutable.update { it.copy(usage = it.usage.copy(refreshing = false)) }
+                    }
+                }
+            }
     }
 
     private fun loadMenu() {

@@ -198,6 +198,23 @@ class Api(
         profile: String? = null,
     ): List<CronJobSummary> = decode(getJson(endpoint, emptyList(), mapOf("profile" to profile), basePath = "api/cron/jobs"))
 
+    /**
+     * One authenticated quota read for the Settings usage panel. The dashboard owns the provider
+     * keys and egress; the phone never contacts a provider. Every expected failure becomes the
+     * panel's one-line taxonomy, and cancellation always propagates.
+     */
+    suspend fun quotaUsage(endpoint: Endpoint): UsageFetch =
+        try {
+            val payload = getJson(endpoint, emptyList(), emptyMap(), basePath = QUOTA_PATH)
+            UsageFetch.Loaded(parseQuotas(payload), payload)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: ApiException) {
+            UsageFetch.Failed(usageFailureLine(error))
+        } catch (error: UsagePayloadException) {
+            UsageFetch.Failed(UsageFailure.UNEXPECTED)
+        }
+
     /** Dashboard profiles that make up the Bots roster; blank names are not bots. */
     suspend fun profiles(endpoint: Endpoint): List<DashboardProfile> {
         val body = getJson(endpoint, emptyList(), emptyMap(), basePath = "api/profiles")
@@ -1078,6 +1095,9 @@ class Api(
         private const val AROUND_SYNTHETIC_BASE: Long = 1_000_000_000L
         private const val MAX_MUTATION_ATTEMPTS: Int = 2
         private const val CLIENT_UPGRADE_REQUIRED: String = "client_upgrade_required"
+
+        /** Dashboard plugin route owned by `gavdevs/hermes-usage`; the phone calls nothing else. */
+        private const val QUOTA_PATH: String = "api/plugins/hermes-usage/quotas"
     }
 }
 
