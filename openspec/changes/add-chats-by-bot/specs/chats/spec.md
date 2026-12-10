@@ -116,9 +116,15 @@ and no profile SHALL be hidden by a stale entry.
 
 ### Requirement: Search, new chat and row actions keep working
 
-Search SHALL keep filtering across every bot's chats, the New chat row SHALL remain the first row and
+Search SHALL keep filtering across every bot's chats, SHALL be reachable from a visible `Search chats`
+row that is the first row and the first wheel stop, the New chat row SHALL follow it and
 create on the focused bot's profile when a bot is focused, and rename/delete actions SHALL remain
 reachable from a chat row by long-press and wheel hold.
+
+#### Scenario: Search from the wheel or from touch
+
+- **WHEN** the owner wheels to the first row or taps `Search chats`
+- **THEN** the search screen opens with every bot's chats in scope
 
 #### Scenario: Search across bots
 

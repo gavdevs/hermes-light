@@ -42,38 +42,6 @@ import kotlinx.coroutines.flow.filter
 
 private const val PAGING_THROTTLE_MS = 250L
 
-/** Wheel sentinels above the bot/chat list; the bar mirrors the focused one. */
-private const val SEARCH_ROW = -2
-private const val NEW_CHAT_ROW = -1
-
-/** One focusable row: a bot header or a chat nested under it. Sentinels live outside this list. */
-private sealed interface ChatRow {
-    val bot: ChatBotUi
-
-    data class Header(
-        override val bot: ChatBotUi,
-    ) : ChatRow
-
-    data class Chat(
-        override val bot: ChatBotUi,
-        val chat: SessionRowUi,
-    ) : ChatRow
-}
-
-private fun List<ChatBotUi>.focusRows(): List<ChatRow> =
-    buildList {
-        this@focusRows.forEach { bot ->
-            add(ChatRow.Header(bot))
-            if (!bot.collapsed) bot.chats.forEach { add(ChatRow.Chat(bot, it)) }
-        }
-    }
-
-private fun ChatRow.key(): String =
-    when (this) {
-        is ChatRow.Header -> "bot:${bot.profile}"
-        is ChatRow.Chat -> "chat:${chat.id}"
-    }
-
 /**
  * Chats: one ordered list of bots, each with its chats nested under it. Bot headers and chats are
  * one wheel focus list; a header click toggles its chats, a chat click opens the thread. `ORDER`
@@ -91,11 +59,12 @@ fun SessionsScreen(
     val currentState by rememberUpdatedState(state)
     val currentActions by rememberUpdatedState(actions)
     val rows = remember(state.bots) { state.bots.focusRows() }
+    val stops = remember(rows) { chatsFocusStops(rows) }
     var searching by remember(state.profileId) { mutableStateOf(false) }
     var displayedQuery by remember(state.profileId) { mutableStateOf(state.query) }
     var visibleKey by remember(state.profileId) { mutableStateOf<String?>(null) }
     var visibleOffset by remember(state.profileId) { mutableIntStateOf(0) }
-    var focusRow by remember(state.profileId, entryRevision) { mutableIntStateOf(0) }
+    var focus by remember(state.profileId, entryRevision) { mutableStateOf<ChatsFocusStop>(ChatsFocusStop.Search) }
     var focusKey by remember(state.profileId, entryRevision) { mutableStateOf<String?>(null) }
     var initialApplied by remember(state.profileId, entryRevision) { mutableStateOf(false) }
     var lastPagingAt by remember(state.profileId) { mutableStateOf(0L) }
@@ -103,7 +72,6 @@ fun SessionsScreen(
     var orderDraft by remember(state.profileId) { mutableStateOf<ChatOrderDraft?>(null) }
     val ordering = orderDraft != null
 
-    val footerIndex = rows.size
     val visibleChatCount = state.bots.sumOf { it.chats.size }
     val nestedContentPadding =
         PaddingValues(
@@ -113,14 +81,24 @@ fun SessionsScreen(
             bottom = 0.45f.verticalGridUnitsAsDp(),
         )
 
-    fun moveFocus(index: Int) {
-        focusRow = index
-        focusKey = rows.getOrNull(index)?.key()
+    fun stopKey(stop: ChatsFocusStop): String =
+        when (stop) {
+            ChatsFocusStop.Search -> "search"
+            ChatsFocusStop.NewChat -> "new-chat"
+            ChatsFocusStop.BotsFooter -> "footer"
+            is ChatsFocusStop.Bot -> rows.getOrNull(stop.row)?.key() ?: "row:${stop.row}"
+        }
+
+    fun moveFocus(stop: ChatsFocusStop) {
+        focus = stop
+        focusKey = stopKey(stop)
     }
 
+    fun stopIndex(stop: ChatsFocusStop): Int = stops.indexOf(stop).takeIf { it >= 0 } ?: 0
+
     fun focusedBotProfile(): String? =
-        rows
-            .getOrNull(focusRow)
+        (focus as? ChatsFocusStop.Bot)
+            ?.let { rows.getOrNull(it.row) }
             ?.bot
             ?.profile
             ?.takeIf { it.isNotBlank() }
@@ -164,26 +142,27 @@ fun SessionsScreen(
         if (searching || state.action != null || ordering) return@LaunchedEffect
         val clearing = displayedQuery.isNotEmpty() && state.query.isEmpty()
         displayedQuery = state.query
-        if (!initialApplied && rows.isNotEmpty()) {
-            moveFocus(0)
-            listState.scrollToItem(0, 0)
+        if (!initialApplied) {
+            moveFocus(stops.first())
+            if (rows.isNotEmpty()) listState.scrollToItem(0, 0)
             initialApplied = true
         }
         val visible = rows.indexOfFirst { it.key() == visibleKey }
         if (clearing && visible >= 0) {
-            moveFocus(visible)
+            moveFocus(ChatsFocusStop.Bot(visible))
             listState.scrollToItem(visible, visibleOffset)
         } else {
-            val retained = rows.indexOfFirst { it.key() == focusKey }
-            moveFocus(if (retained >= 0) retained else focusRow.coerceIn(SEARCH_ROW, rows.size))
+            val retained = stops.indexOfFirst { stopKey(it) == focusKey }
+            moveFocus(stops[if (retained >= 0) retained else stopIndex(focus).coerceIn(0, stops.lastIndex)])
         }
     }
 
-    LaunchedEffect(focusRow, initialApplied, searching, state.action, ordering) {
-        if (initialApplied && !searching && !ordering && state.action == null && focusRow in 0..rows.lastIndex &&
-            listState.layoutInfo.visibleItemsInfo.none { it.index == focusRow }
+    LaunchedEffect(focus, initialApplied, searching, state.action, ordering) {
+        val botRow = (focus as? ChatsFocusStop.Bot)?.row
+        if (initialApplied && !searching && !ordering && state.action == null && botRow != null &&
+            listState.layoutInfo.visibleItemsInfo.none { it.index == botRow }
         ) {
-            listState.animateScrollToItem(focusRow)
+            listState.animateScrollToItem(botRow)
         }
     }
 
@@ -316,35 +295,36 @@ fun SessionsScreen(
     }
 
     WheelScroll(
-        onUp = { moveFocus(wheelRowBefore(focusRow, firstRow = SEARCH_ROW)) },
+        onUp = {
+            val index = stopIndex(focus)
+            if (index > 0) moveFocus(stops[index - 1])
+        },
         onDown = {
             // Passing a bot's last loaded chat (or a header with no chats) pages that bot in place.
-            val pagingBot = currentState.bots.pagingBotAt(focusRow)
+            val pagingBot = (focus as? ChatsFocusStop.Bot)?.row?.let { currentState.bots.pagingBotAt(it) }
+            val index = stopIndex(focus)
             when {
                 pagingBot != null -> requestPage(pagingBot)
-                rows.isEmpty() -> Unit
-                focusRow < footerIndex -> moveFocus(wheelRowAfter(focusRow, footerIndex))
+                index < stops.lastIndex -> moveFocus(stops[index + 1])
                 else -> Unit
             }
         },
         onClick = {
-            when {
-                focusRow == SEARCH_ROW -> searching = true
-                focusRow == NEW_CHAT_ROW -> if (!state.creating) actions.onNewSession(focusedBotProfile())
-                focusRow in 0..rows.lastIndex ->
-                    when (val row = rows[focusRow]) {
-                        is ChatRow.Header -> actions.onToggleBot(row.bot.profile)
-                        is ChatRow.Chat -> actions.onOpenSession(row.chat.id)
-                    }
-
-                focusRow == footerIndex -> actions.onOpenBots()
-                else -> Unit
+            val botRow = (focus as? ChatsFocusStop.Bot)?.let { rows.getOrNull(it.row) }
+            when (focus.action(rows)) {
+                ChatsRowAction.Search -> searching = true
+                ChatsRowAction.NewChat -> if (!state.creating) actions.onNewSession(focusedBotProfile())
+                ChatsRowAction.ToggleBot -> botRow?.let { actions.onToggleBot(it.bot.profile) }
+                ChatsRowAction.OpenChat -> (botRow as? ChatRow.Chat)?.let { actions.onOpenSession(it.chat.id) }
+                ChatsRowAction.Bots -> actions.onOpenBots()
+                ChatsRowAction.None -> Unit
             }
         },
         onBack = ::back,
         onLongBack = actions.onLongBack,
         onHoldStart = {
-            (rows.getOrNull(focusRow) as? ChatRow.Chat)?.let { actions.onShowActions(it.chat.id) }
+            ((focus as? ChatsFocusStop.Bot)?.let { rows.getOrNull(it.row) } as? ChatRow.Chat)
+                ?.let { actions.onShowActions(it.chat.id) }
         },
     ) {
         Column(
@@ -377,7 +357,18 @@ fun SessionsScreen(
             state.actionError?.let { HintLine(it) }
 
             FocusRow(
-                focused = focusRow == NEW_CHAT_ROW,
+                focused = focus == ChatsFocusStop.Search,
+                onClick = { searching = true },
+            ) {
+                LightText(
+                    text = "Search chats",
+                    variant = LightTextVariant.Copy,
+                    maxLines = 1,
+                )
+            }
+
+            FocusRow(
+                focused = focus == ChatsFocusStop.NewChat,
                 enabled = !state.creating,
                 onClick = { actions.onNewSession(focusedBotProfile()) },
             ) {
@@ -406,7 +397,7 @@ fun SessionsScreen(
                     when (row) {
                         is ChatRow.Header ->
                             FocusRow(
-                                focused = focusRow == index,
+                                focused = focus == ChatsFocusStop.Bot(index),
                                 onClick = { actions.onToggleBot(row.bot.profile) },
                             ) {
                                 LightText(
@@ -430,7 +421,7 @@ fun SessionsScreen(
                         is ChatRow.Chat -> {
                             val selected = row.chat.id == state.selectedSessionId
                             FocusRow(
-                                focused = focusRow == index,
+                                focused = focus == ChatsFocusStop.Bot(index),
                                 contentPadding = nestedContentPadding,
                                 modifier =
                                     Modifier.lightTapAndLongPress(
@@ -469,7 +460,7 @@ fun SessionsScreen(
 
                 item(key = "chats-bots-footer") {
                     FocusRow(
-                        focused = focusRow == footerIndex,
+                        focused = focus == ChatsFocusStop.BotsFooter,
                         onClick = actions.onOpenBots,
                     ) {
                         LightText(
