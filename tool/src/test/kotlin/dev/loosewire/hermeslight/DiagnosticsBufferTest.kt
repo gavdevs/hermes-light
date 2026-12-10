@@ -266,7 +266,11 @@ class DiagnosticsBufferTest {
                         gateway.request("prompt.submit", params("""{"text":"private prompt body"}"""))
                     }
 
-                    val lines = buffer.snapshot().map { it.line() }
+                    val lines =
+                        buffer
+                            .snapshot()
+                            .map { it.line() }
+                            .filterNot { it.contains("method=runtime.describe") || it.contains("method=client.capabilities") }
                     assertEquals(2, lines.size)
                     assertTrue(lines[0].contains("method=session.create status=ok"))
                     assertTrue(lines[1].contains("method=prompt.submit status=rejected code=4001"))

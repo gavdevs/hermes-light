@@ -68,6 +68,7 @@ class DiagnosticsBuffer(
                 is GatewayState.Reconnecting ->
                     "state=reconnecting attempt=${state.attempt} delayMs=${state.delayMillis}"
                 is GatewayState.AuthFailed -> "state=auth-failed"
+                is GatewayState.Unsupported -> "state=unsupported"
             }
         record(CATEGORY_CONNECTION, detail, dedupe = true)
     }

@@ -463,6 +463,9 @@ fun Conversation.reduce(event: GatewayEvent): Conversation =
         is GatewayEvent.ApprovalCancelled -> cancelApprovals(event.requestIds, event.reason)
         is GatewayEvent.ClarifyRequested -> addClarify(event)
         is GatewayEvent.ClarifyExpired -> expireClarify(event.clarifyId, event.settled)
+        is GatewayEvent.RequestCancelled ->
+            cancelApprovals(listOf(event.requestId), event.reason).expireClarify(event.requestId, false)
+        is GatewayEvent.ReplayGap -> this
         is GatewayEvent.SessionStatus -> gatewayRunning(event.running)
         is GatewayEvent.Failure -> failTurn(event.message)
         is GatewayEvent.Done -> finishTurn()

@@ -51,13 +51,13 @@ class SessionActivityTest {
                     .single()
             runtime.submit("stored", prompt.text, prompt.queued)
             assertEquals(1, sent.size)
-            assertEquals(setOf("session_id", "text", "submission_id"), sent.single().keys)
+            assertEquals(setOf("session_id", "text", "input_id"), sent.single().keys)
             val submitted = sent.single()
             assertEquals("runtime", submitted.getValue("session_id").jsonPrimitive.content)
             assertEquals("hello", submitted.getValue("text").jsonPrimitive.content)
             assertTrue(
                 submitted
-                    .getValue("submission_id")
+                    .getValue("input_id")
                     .jsonPrimitive
                     .content
                     .isNotBlank(),

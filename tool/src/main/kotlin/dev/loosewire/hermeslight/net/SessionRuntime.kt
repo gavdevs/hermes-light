@@ -83,10 +83,10 @@ internal class SessionRuntime(
         text: String,
         queued: Boolean,
         /**
-         * The authority dispatcher requires `prompt.submit` to name the submission
-         * (`submission_id`): it refuses a receipt-less admission with `4001 invalid_params`, and the
-         * client's own id is what makes a retry of the same admission idempotent. Fresh per send,
-         * reused unchanged across this call's one 4001 re-resolve.
+         * The canonical `prompt.submit` names the admission `input_id` (the shared client's
+         * `submission_id` is translated there): the authority refuses a receipt-less admission with
+         * `4001 invalid_params`, and the client's own id is what makes a retry idempotent. Fresh per
+         * send, reused unchanged across this call's one 4001 re-resolve.
          *
          * Declared before [prepare] so a trailing lambda still means the text transform.
          */
@@ -163,7 +163,7 @@ internal class SessionRuntime(
             buildJsonObject {
                 put("session_id", session)
                 put("text", text)
-                put("submission_id", submissionId)
+                put("input_id", submissionId)
                 if (queued) put("queued", true)
             },
         )

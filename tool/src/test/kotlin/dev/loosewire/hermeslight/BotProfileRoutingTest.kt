@@ -47,9 +47,9 @@ class BotProfileRoutingTest {
                 assertEquals("Keep this with Chef", submitted.getValue("text").jsonPrimitive.content)
                 assertEquals("chef-main-tip-runtime", first.getValue("session_id").jsonPrimitive.content)
                 assertEquals("chef-next-tip-runtime", submitted.getValue("session_id").jsonPrimitive.content)
-                val submissionId = first.getValue("submission_id").jsonPrimitive.content
+                val submissionId = first.getValue("input_id").jsonPrimitive.content
                 assertTrue(submissionId.isNotBlank())
-                assertEquals(submissionId, submitted.getValue("submission_id").jsonPrimitive.content)
+                assertEquals(submissionId, submitted.getValue("input_id").jsonPrimitive.content)
                 assertEquals(listOf("chef-main-tip" to "chef", "chef-next-tip" to "chef"), fixture.chefResumes.toList())
                 assertTrue(fixture.chefReads.isNotEmpty())
                 assertTrue(fixture.chefReads.all { it == "chef" })
@@ -79,7 +79,7 @@ class BotProfileRoutingTest {
                 fixture.start()
                 fixture.call { submit("default-main-tip", "Keep this with Default") }
                 val submitted = withTimeout(2_000) { fixture.acceptedDefault.await() }
-                assertEquals(setOf("session_id", "text", "submission_id"), submitted.keys)
+                assertEquals(setOf("session_id", "text", "input_id"), submitted.keys)
                 assertEquals("default-main-tip-runtime", submitted.getValue("session_id").jsonPrimitive.content)
                 assertEquals("Keep this with Default", submitted.getValue("text").jsonPrimitive.content)
             }

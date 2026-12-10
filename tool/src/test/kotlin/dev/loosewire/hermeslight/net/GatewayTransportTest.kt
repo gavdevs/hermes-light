@@ -88,7 +88,7 @@ class GatewayTransportTest {
                     val capabilities = params(frames.poll(2, TimeUnit.SECONDS) ?: error("no capabilities frame"))
                     assertEquals("client.capabilities", capabilities.getValue("method").jsonPrimitive.content)
                     val capabilityParams = capabilities.getValue("params").jsonObject
-                    assertEquals("false", capabilityParams.getValue("server_requests").jsonPrimitive.content)
+                    assertEquals("true", capabilityParams.getValue("server_requests").jsonPrimitive.content)
                     assertEquals(
                         "hermes-light",
                         capabilityParams
@@ -172,8 +172,9 @@ class GatewayTransportTest {
                     assertEquals("session.resume", frame.getValue("method").jsonPrimitive.content)
                     val resume = frame.getValue("params").jsonObject
                     assertEquals("stored-tip", resume.getValue("session_id").jsonPrimitive.content)
-                    assertEquals("gui", resume.getValue("source").jsonPrimitive.content)
-                    assertEquals("true", resume.getValue("omit_messages").jsonPrimitive.content)
+                    assertEquals("true", resume.getValue("display_projection").jsonPrimitive.content)
+                    assertFalse(resume.containsKey("source"))
+                    assertFalse(resume.containsKey("omit_messages"))
                     assertFalse(resume.containsKey("profile"))
                 }
             } finally {
@@ -778,6 +779,7 @@ class GatewayTransportTest {
 
                     // Replacing the connection fails the old call; its socket generation dies with it.
                     gateway.connect(connection(server))
+                    listener.awaitConnected()
                     val failure =
                         withTimeout(TEST_TIMEOUT) { pending.await() }
                             .exceptionOrNull() as? GatewayRpcException
