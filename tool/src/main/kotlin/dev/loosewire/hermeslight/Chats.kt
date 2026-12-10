@@ -39,6 +39,51 @@ internal fun moveChatBot(
     return order.toMutableList().apply { add(target, removeAt(source)) }
 }
 
+/** The transient order-mode list. Nothing is persisted until the owner drops the lifted bot. */
+internal data class ChatOrderDraft(
+    val order: List<String>,
+    val focus: Int = 0,
+    val lifted: Boolean = false,
+) {
+    /** Touch or wheel focus; a lifted bot follows the tapped row so a tap drops it there. */
+    fun focusOn(index: Int): ChatOrderDraft {
+        if (order.isEmpty()) return this
+        val target = index.coerceIn(0, order.lastIndex)
+        return if (lifted && target != focus) {
+            copy(order = moveChatBot(order, focus, target), focus = target)
+        } else {
+            copy(focus = target)
+        }
+    }
+
+    fun up(): ChatOrderDraft =
+        when {
+            order.isEmpty() || focus <= 0 -> this
+            lifted -> copy(order = moveChatBot(order, focus, focus - 1), focus = focus - 1)
+            else -> copy(focus = focus - 1)
+        }
+
+    fun down(): ChatOrderDraft =
+        when {
+            order.isEmpty() || focus >= order.lastIndex -> this
+            lifted -> copy(order = moveChatBot(order, focus, focus + 1), focus = focus + 1)
+            else -> copy(focus = focus + 1)
+        }
+
+    /** A click lifts the focused bot; a second click drops it and yields the order to save. */
+    fun click(): ChatOrderClick = if (lifted) ChatOrderClick.Dropped(order) else ChatOrderClick.Lifted(copy(lifted = true))
+}
+
+internal sealed interface ChatOrderClick {
+    data class Lifted(
+        val draft: ChatOrderDraft,
+    ) : ChatOrderClick
+
+    data class Dropped(
+        val order: List<String>,
+    ) : ChatOrderClick
+}
+
 /** A row titled exactly `Bot Chat` is the bot's own placeholder, never a listed conversation. */
 internal fun SessionSummary.isBotChatPlaceholder(): Boolean = (rawTitle ?: title) == BOT_CHAT_TITLE
 

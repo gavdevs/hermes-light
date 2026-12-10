@@ -75,6 +75,23 @@ data class ChatBotUi(
     val chats: List<SessionRowUi> = emptyList(),
 )
 
+/**
+ * The bot whose next page a wheel step down from flattened focus [index] requests: the focused
+ * bot's header when no chat is loaded, or its last loaded chat, provided the bot still has more and
+ * is expanded. Every other row moves focus normally; a collapsed bot never pages from its header.
+ */
+internal fun List<ChatBotUi>.pagingBotAt(index: Int): String? {
+    var row = 0
+    for (bot in this) {
+        val last = row + if (bot.collapsed) 0 else bot.chats.size
+        if (index in row..last) {
+            return bot.profile.takeIf { !bot.collapsed && bot.hasMore && index == last }
+        }
+        row = last + 1
+    }
+    return null
+}
+
 enum class SessionActionMode {
     Actions,
     Rename,

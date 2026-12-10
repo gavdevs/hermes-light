@@ -30,7 +30,8 @@ import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightTapAndLongPress
 import com.thelightphone.sdk.ui.verticalGridUnitsAsDp
-import dev.loosewire.hermeslight.moveChatBot
+import dev.loosewire.hermeslight.ChatOrderClick
+import dev.loosewire.hermeslight.ChatOrderDraft
 import dev.loosewire.hermeslight.ui.common.FocusRow
 import dev.loosewire.hermeslight.ui.common.HintLine
 import dev.loosewire.hermeslight.ui.common.StatusLine
@@ -99,10 +100,8 @@ fun SessionsScreen(
     var initialApplied by remember(state.profileId, entryRevision) { mutableStateOf(false) }
     var lastPagingAt by remember(state.profileId) { mutableStateOf(0L) }
 
-    var ordering by remember(state.profileId) { mutableStateOf(false) }
-    var orderProfiles by remember(state.profileId) { mutableStateOf<List<String>>(emptyList()) }
-    var orderFocus by remember(state.profileId) { mutableIntStateOf(0) }
-    var lifted by remember(state.profileId) { mutableStateOf(false) }
+    var orderDraft by remember(state.profileId) { mutableStateOf<ChatOrderDraft?>(null) }
+    val ordering = orderDraft != null
 
     val footerIndex = rows.size
     val visibleChatCount = state.bots.sumOf { it.chats.size }
@@ -131,49 +130,26 @@ fun SessionsScreen(
     }
 
     fun enterOrderMode() {
-        orderProfiles = state.bots.map { it.profile }
-        orderFocus = 0
-        lifted = false
-        ordering = true
+        orderDraft = ChatOrderDraft(state.bots.map { it.profile })
     }
 
     fun cancelOrderMode() {
-        ordering = false
-        lifted = false
-    }
-
-    fun orderUp() {
-        when {
-            orderFocus <= 0 -> Unit
-            lifted -> {
-                orderProfiles = moveChatBot(orderProfiles, orderFocus, orderFocus - 1)
-                orderFocus--
-            }
-
-            else -> orderFocus--
-        }
-    }
-
-    fun orderDown() {
-        when {
-            orderFocus >= orderProfiles.lastIndex -> Unit
-            lifted -> {
-                orderProfiles = moveChatBot(orderProfiles, orderFocus, orderFocus + 1)
-                orderFocus++
-            }
-
-            else -> orderFocus++
-        }
+        // Back discards the draft; the persisted order is only written on a drop.
+        orderDraft = null
     }
 
     fun dropOrLift() {
-        if (lifted) {
-            actions.onSaveBotOrder(orderProfiles)
-            ordering = false
-            lifted = false
-        } else {
-            lifted = true
+        when (val click = orderDraft?.click() ?: return) {
+            is ChatOrderClick.Lifted -> orderDraft = click.draft
+            is ChatOrderClick.Dropped -> {
+                actions.onSaveBotOrder(click.order)
+                orderDraft = null
+            }
         }
+    }
+
+    fun moveOrderFocus(index: Int) {
+        orderDraft = orderDraft?.focusOn(index)
     }
 
     fun requestPage(botProfile: String) {
@@ -264,9 +240,10 @@ fun SessionsScreen(
     }
 
     if (ordering) {
+        val draft = orderDraft ?: return
         WheelScroll(
-            onUp = ::orderUp,
-            onDown = ::orderDown,
+            onUp = { orderDraft = orderDraft?.up() },
+            onDown = { orderDraft = orderDraft?.down() },
             onClick = ::dropOrLift,
             onBack = ::cancelOrderMode,
             onLongBack = actions.onLongBack,
@@ -293,7 +270,7 @@ fun SessionsScreen(
                 )
                 StatusLine(status = state.status)
                 HintLine(
-                    if (lifted) {
+                    if (draft.lifted) {
                         "wheel moves · click drops · back cancels"
                     } else {
                         "click a bot to lift it · wheel moves · click drops"
@@ -305,11 +282,14 @@ fun SessionsScreen(
                             .weight(1f)
                             .fillMaxWidth(),
                 ) {
-                    itemsIndexed(items = orderProfiles, key = { _, profile -> profile }) { index, profile ->
+                    itemsIndexed(items = draft.order, key = { _, profile -> profile }) { index, profile ->
                         val bot = state.bots.firstOrNull { it.profile == profile } ?: return@itemsIndexed
                         FocusRow(
-                            focused = orderFocus == index,
-                            onClick = ::dropOrLift,
+                            focused = draft.focus == index,
+                            onClick = {
+                                moveOrderFocus(index)
+                                dropOrLift()
+                            },
                         ) {
                             LightText(
                                 text = "${index + 1}. ${bot.name}",
@@ -322,7 +302,7 @@ fun SessionsScreen(
                                     buildString {
                                         append(bot.chatCount)
                                         append(if (bot.chatCount == 1) " chat" else " chats")
-                                        if (lifted && orderFocus == index) append(" · moving")
+                                        if (draft.lifted && draft.focus == index) append(" · moving")
                                     },
                                 variant = LightTextVariant.Superfine,
                                 maxLines = 1,
@@ -338,18 +318,12 @@ fun SessionsScreen(
     WheelScroll(
         onUp = { moveFocus(wheelRowBefore(focusRow, firstRow = SEARCH_ROW)) },
         onDown = {
-            val last = rows.lastIndex
+            // Passing a bot's last loaded chat (or a header with no chats) pages that bot in place.
+            val pagingBot = currentState.bots.pagingBotAt(focusRow)
             when {
-                focusRow < last -> moveFocus(wheelRowAfter(focusRow, last))
-                focusRow == last -> {
-                    val bot = rows.getOrNull(last)?.bot
-                    if (bot != null && bot.hasMore) {
-                        requestPage(bot.profile)
-                    } else {
-                        moveFocus(wheelRowAfter(focusRow, footerIndex))
-                    }
-                }
-
+                pagingBot != null -> requestPage(pagingBot)
+                rows.isEmpty() -> Unit
+                focusRow < footerIndex -> moveFocus(wheelRowAfter(focusRow, footerIndex))
                 else -> Unit
             }
         },
@@ -389,14 +363,13 @@ fun SessionsScreen(
                     LightTopBarCenter.Text(
                         when {
                             state.query.isNotEmpty() -> "$visibleChatCount of ${state.totalCount}"
-                            else -> "Chats · ORDER"
+                            else -> "Chats"
                         },
-                        onClick = if (state.query.isEmpty()) ::enterOrderMode else null,
                     ),
                 rightButton =
                     LightBarButton.Text(
-                        text = if (focusRow == SEARCH_ROW) "› SEARCH" else "SEARCH",
-                        onClick = { searching = true },
+                        text = "ORDER",
+                        onClick = ::enterOrderMode,
                     ),
                 modifier = Modifier.padding(bottom = 0.4f.verticalGridUnitsAsDp()),
             )
