@@ -199,6 +199,7 @@ internal class AppController(
     private val eventRevisions = mutableMapOf<String, Long>()
     private val activityRevisions = mutableMapOf<String, Long>()
     private val queuedChecks = mutableMapOf<String, Job>()
+
     /** Latest canonical prompt/replay fence per stored session, learned from resume/session.info. */
     private val executionGenerations = mutableMapOf<String, Int>()
     private val refreshJobs = mutableMapOf<String, Job>()

@@ -9,6 +9,10 @@ package dev.loosewire.hermeslight.net
 
 import android.util.Log
 import dev.loosewire.hermeslight.DiagnosticsBuffer
+import dev.loosewire.hermeslight.net.contract.CanonicalMethods
+import dev.loosewire.hermeslight.net.contract.CanonicalWire
+import dev.loosewire.hermeslight.net.contract.ClientCapabilitiesParams
+import dev.loosewire.hermeslight.net.contract.RuntimeDescribeResult
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +36,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.util.UUID
 import kotlin.coroutines.resumeWithException
 import kotlin.math.ceil
 import kotlin.math.ln

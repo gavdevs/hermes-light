@@ -5,6 +5,8 @@
  */
 package dev.loosewire.hermeslight.net
 
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -287,8 +289,16 @@ internal class TestWebSocket private constructor(
                 if (line.isEmpty()) break
                 val separator = line.indexOf(':')
                 require(separator > 0) { "Malformed handshake header" }
-                if (line.substring(0, separator).equals("Sec-WebSocket-Key", ignoreCase = true)) {
-                    key = line.substring(separator + 1).trim()
+                when {
+                    line.substring(0, separator).equals("Sec-WebSocket-Key", ignoreCase = true) ->
+                        key = line.substring(separator + 1).trim()
+                    line.substring(0, separator).equals("Sec-WebSocket-Protocol", ignoreCase = true) && negotiateProtocol ->
+                        protocol =
+                            line
+                                .substring(separator + 1)
+                                .trim()
+                                .substringBefore(',')
+                                .trim()
                 }
             }
             val accept =

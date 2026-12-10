@@ -8,6 +8,8 @@ package dev.loosewire.hermeslight.net
 
 import dev.loosewire.hermeslight.net.contract.ApprovalRespondParams
 import dev.loosewire.hermeslight.net.contract.ApprovalRespondResult
+import dev.loosewire.hermeslight.net.contract.CanonicalSamples
+import dev.loosewire.hermeslight.net.contract.CanonicalWire
 import dev.loosewire.hermeslight.net.contract.ClarifyRespondParams
 import dev.loosewire.hermeslight.net.contract.ClarifyRespondResult
 import dev.loosewire.hermeslight.net.contract.ClientCapabilitiesParams
