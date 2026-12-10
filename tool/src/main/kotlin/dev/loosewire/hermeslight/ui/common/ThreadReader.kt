@@ -715,12 +715,15 @@ private fun ThreadMessageRowContent(
         }
 
         ThreadMessageKind.Approval -> {
-            LightText(text = "APPROVAL", variant = LightTextVariant.Superfine)
-            LightText(
-                text = message.body,
-                variant = LightTextVariant.Detail,
-            )
-            message.origin?.let { LightText(text = it, variant = LightTextVariant.Superfine) }
+            // The request reads as one card above its answer buttons, like a clarify prompt.
+            FramedBlock(borderColor = colors.content, focused = focused) {
+                LightText(text = "APPROVAL", variant = LightTextVariant.Superfine)
+                LightText(
+                    text = message.body,
+                    variant = LightTextVariant.Detail,
+                )
+                message.origin?.let { LightText(text = it, variant = LightTextVariant.Superfine) }
+            }
         }
 
         ThreadMessageKind.Error -> {
@@ -737,10 +740,16 @@ private fun ThreadMessageRowContent(
         }
 
         ThreadMessageKind.System -> {
-            LightText(
-                text = if (message.decisionOption) message.body else "· ${message.body}",
-                variant = LightTextVariant.Detail,
-            )
+            if (message.decisionOption) {
+                // An answer to a question the agent asked is a button, not a transcript line.
+                DecisionButtonRow(
+                    label = message.body,
+                    focused = focused,
+                    enabled = message.action != null,
+                )
+            } else {
+                LightText(text = "· ${message.body}", variant = LightTextVariant.Detail)
+            }
         }
 
         ThreadMessageKind.User,

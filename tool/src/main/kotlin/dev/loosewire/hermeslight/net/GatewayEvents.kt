@@ -400,6 +400,11 @@ object GatewayEventParser {
                 !it.requestId.isNullOrBlank() && !it.promptId.isNullOrBlank() && it.executionGeneration != null
             }
 
+        // Alternate representations of the same waiting prompt; each is kept only when the payload
+        // still carries both answer fences.
+        result.objectOrNull("pending_approval")?.let { payload ->
+            recover(payload)?.let { return listOf(it) }
+        }
         val open =
             (result["open_requests"] as? JsonArray).orEmpty().mapNotNull { item ->
                 val request = item as? JsonObject ?: return@mapNotNull null

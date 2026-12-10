@@ -234,6 +234,28 @@ class ApprovalSnapshotTest {
     }
 
     @Test
+    fun `a legacy pending_approval alias is recovered only with both fences`() {
+        val snapshot =
+            hermesJson.parseToJsonElement(
+                """{"pending_approval":{"request_id":"r1","prompt_id":"r1","execution_generation":4,
+                    "command":"rm -rf build","description":"recursive delete","choices":["once","deny"]}}""",
+            ) as kotlinx.serialization.json.JsonObject
+        val fenced = GatewayEventParser.recoveredApprovals(snapshot, "runtime").single()
+        assertEquals("r1", fenced.promptId)
+        assertEquals(4, fenced.executionGeneration)
+
+        // The legacy TUI projection sends the same object without fences: nothing to answer with.
+        val sparse =
+            GatewayEventParser.recoveredApprovals(
+                hermesJson.parseToJsonElement(
+                    """{"pending_approval":{"request_id":"r1","command":"rm -rf build","choices":["once","deny"]}}""",
+                ) as kotlinx.serialization.json.JsonObject,
+                "runtime",
+            )
+        assertTrue(sparse.isEmpty())
+    }
+
+    @Test
     fun `a resume prompt without both fences is not recovered`() {
         for (raw in listOf(
             """{"prompts":[{"kind":"approval","prompt_id":"p","command":"ls","choices":["once","deny"]}]}""",

@@ -197,7 +197,9 @@ class ApprovalSweepTest {
         /** Resume returns the canonical fences for the waiting approval, as a real gateway does. */
         val fenced = AtomicReference(false)
         val respondParams = CopyOnWriteArrayList<JsonObject>()
+
         suspend fun drain() = awaitSweep()
+
         private val socket =
             TestWebSocketServer(connections = 2) { ws, _ ->
                 ws.sendText("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{}}}""")
