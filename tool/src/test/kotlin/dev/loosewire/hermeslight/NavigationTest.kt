@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 class NavigationTest {
     @Test
     fun `thread leading control is Menu on every arrival path while Back returns to Sessions`() {
-        for (arrival in listOf(Route.Home, Route.Sessions, Route.Bots, Route.Menu)) {
+        for (arrival in listOf(Route.Home, Route.Sessions, Route.Menu)) {
             val stack = mutableListOf(Route.Home)
             stack.open(arrival)
             stack.open(Route.Thread)
@@ -50,9 +50,9 @@ class NavigationTest {
     }
 
     @Test
-    fun `bot canonical chat opens a thread directly with Sessions as hardware Back parent`() {
+    fun `a chat opened from Chats keeps Sessions as hardware Back parent`() {
         val stack = mutableListOf(Route.Home)
-        stack.open(Route.Bots)
+        stack.open(Route.Sessions)
         stack.open(Route.Thread)
         assertEquals(listOf(Route.Home, Route.Menu, Route.Sessions, Route.Thread), stack)
         stack.removeAt(stack.lastIndex)

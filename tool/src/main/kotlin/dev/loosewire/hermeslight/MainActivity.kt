@@ -31,9 +31,6 @@ import dev.loosewire.hermeslight.net.Endpoint
 import dev.loosewire.hermeslight.ui.AttachmentSheet
 import dev.loosewire.hermeslight.ui.AuthModeUi
 import dev.loosewire.hermeslight.ui.BotRowUi
-import dev.loosewire.hermeslight.ui.BotsActions
-import dev.loosewire.hermeslight.ui.BotsScreen
-import dev.loosewire.hermeslight.ui.BotsUi
 import dev.loosewire.hermeslight.ui.ComposerEditor
 import dev.loosewire.hermeslight.ui.DiagnosticsScreen
 import dev.loosewire.hermeslight.ui.HomeActions
@@ -157,7 +154,6 @@ private class DestinationScreen(
         controller.cancelVoice()
         if (route == Route.Menu) controller.menuHidden()
         if (route == Route.Thread) controller.threadHidden()
-        if (route == Route.Bots) controller.botsHidden()
         if (route == Route.Settings) controller.settingsHidden()
     }
 
@@ -182,7 +178,6 @@ private fun SimpleLightScreen<Unit>.open(
         from = from,
         back = { goBack() },
         forward = { destination ->
-            if (destination == Route.Bots) controller.loadBots()
             navigateTo({ DestinationScreen(it, controller, destination, voice) })
         },
     )
@@ -580,7 +575,6 @@ private fun SimpleLightScreen<Unit>.Surface(
                                 if (state.selectedBot != null) controller.showSessions()
                                 open(controller, route, Route.Sessions, voice)
                             },
-                            onBots = { open(controller, route, Route.Bots, voice) },
                             onSettings = { open(controller, route, Route.Settings, voice) },
                             onOpenSession = {
                                 if (state.selectedBot != null) controller.showSessions()
@@ -622,7 +616,6 @@ private fun SimpleLightScreen<Unit>.Surface(
                                     open(controller, route, Route.Thread, voice)
                                 }
                             },
-                            onOpenBots = { open(controller, route, Route.Bots, voice) },
                             onLoadMore = controller::loadMoreBot,
                             onToggleBot = controller::toggleChatBot,
                             onSaveBotOrder = controller::saveChatBotOrder,
@@ -643,37 +636,6 @@ private fun SimpleLightScreen<Unit>.Surface(
                     )
                 }
                 route == Route.Thread -> ThreadScreen(thread, threadActions, conversationFocus)
-                route == Route.Bots ->
-                    BotsScreen(
-                        BotsUi(
-                            bots =
-                                state.bots.map {
-                                    BotRowUi(
-                                        id = it.id,
-                                        name = it.name,
-                                        source = it.source ?: "profile",
-                                        profileId = it.profile,
-                                        detail = botDetail(it.model, it.gatewayRunning, it.description),
-                                        error = state.botErrors[it.id],
-                                    )
-                                },
-                            selectedBotId = state.selectedBot,
-                            loading = state.botsLoading,
-                            openingBotId = state.openingBot,
-                            loadError = state.operationError?.takeIf { state.botErrors.isEmpty() },
-                            status = state.statusUi(),
-                        ),
-                        BotsActions(
-                            onOpenBotSessions = {
-                                controller.openBotSessions(it)
-                                open(controller, route, Route.Sessions, voice)
-                            },
-                            onLoadBots = controller::loadBots,
-                            onBack = back,
-                            onLongBack = setup,
-                        ),
-                        entryRevision = position.shownRevision,
-                    )
             }
         }
     }

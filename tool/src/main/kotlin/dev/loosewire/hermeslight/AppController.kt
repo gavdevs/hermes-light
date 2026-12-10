@@ -1201,17 +1201,17 @@ internal class AppController(
         createSession(onOpened = onOpened)
     }
 
-    /** Collapsing a bot writes its profile key to the phone's persisted collapse set. */
+    /** Expanding a bot records its profile key in the phone's expanded set; absent means collapsed. */
     fun toggleChatBot(botProfile: String) {
         if (botProfile.isBlank()) return
         val current = mutable.value.prefs
-        val collapsed =
-            if (botProfile in current.chatCollapsedBots) {
-                current.chatCollapsedBots - botProfile
+        val expanded =
+            if (botProfile in current.chatExpandedBots) {
+                current.chatExpandedBots - botProfile
             } else {
-                current.chatCollapsedBots + botProfile
+                current.chatExpandedBots + botProfile
             }
-        val prefs = current.copy(chatCollapsedBots = collapsed)
+        val prefs = current.copy(chatExpandedBots = expanded)
         persist { it.copy(prefs = prefs) }
         mutable.update { it.copy(prefs = prefs) }
     }

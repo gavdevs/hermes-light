@@ -199,22 +199,31 @@ class BotProfileRoutingTest {
         }
 
     @Test
-    fun `collapsing a bot persists through the controller`() =
+    fun `expanding a bot persists through the controller`() =
         runBlocking {
             Fixture().use { fixture ->
                 fixture.aggregate = Fixture.Aggregate.Ok
                 fixture.start()
                 fixture.awaitChats { it.sessions.size == 2 }
 
-                fixture.call { toggleChatBot("forge") }
-                val collapsed = fixture.awaitChats { "forge" in it.prefs.chatCollapsedBots }
-                assertTrue(collapsed.chatBotGroups().first { it.profile == "forge" }.collapsed)
-                assertEquals(listOf("forge"), fixture.persistedPrefs().chatCollapsedBots)
+                // Unseen means collapsed, which is the default the list now starts from.
+                assertTrue(
+                    fixture
+                        .awaitChats { true }
+                        .chatBotGroups()
+                        .first { it.profile == "forge" }
+                        .collapsed,
+                )
 
                 fixture.call { toggleChatBot("forge") }
-                val expanded = fixture.awaitChats { "forge" !in it.prefs.chatCollapsedBots }
+                val expanded = fixture.awaitChats { "forge" in it.prefs.chatExpandedBots }
                 assertFalse(expanded.chatBotGroups().first { it.profile == "forge" }.collapsed)
-                assertEquals(emptyList(), fixture.persistedPrefs().chatCollapsedBots)
+                assertEquals(listOf("forge"), fixture.persistedPrefs().chatExpandedBots)
+
+                fixture.call { toggleChatBot("forge") }
+                val collapsed = fixture.awaitChats { "forge" !in it.prefs.chatExpandedBots }
+                assertTrue(collapsed.chatBotGroups().first { it.profile == "forge" }.collapsed)
+                assertEquals(emptyList(), fixture.persistedPrefs().chatExpandedBots)
             }
         }
 

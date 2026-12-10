@@ -7,7 +7,6 @@ internal enum class Route(
     Menu(Home),
     Sessions(Menu),
     Thread(Sessions),
-    Bots(Menu),
     Settings(Menu),
     Setup(Menu),
     ;

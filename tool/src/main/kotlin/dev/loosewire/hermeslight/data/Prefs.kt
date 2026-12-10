@@ -25,8 +25,8 @@ data class Prefs(
     val usageFetchedAt: Long = 0L,
     /** Phone-owned bot order for Chats, by dashboard profile key. Unknown names draw nothing. */
     val chatBotOrder: List<String> = emptyList(),
-    /** Chats whose bot header the owner collapsed; persists across visits. */
-    val chatCollapsedBots: List<String> = emptyList(),
+    /** Agents the owner expanded in Chats; absent therefore means collapsed, which is the default. */
+    val chatExpandedBots: List<String> = emptyList(),
 ) {
     val startupMode: StartupMode
         get() = StartupMode.entries.firstOrNull { it.value == startupDestination } ?: StartupMode.SessionsList

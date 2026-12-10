@@ -4,9 +4,11 @@ import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
@@ -18,9 +20,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import com.thelightphone.sdk.ui.LightBarButton
+import com.thelightphone.sdk.ui.LightIcon
 import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
@@ -28,6 +32,7 @@ import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
+import com.thelightphone.sdk.ui.lightClickable
 import com.thelightphone.sdk.ui.lightTapAndLongPress
 import com.thelightphone.sdk.ui.verticalGridUnitsAsDp
 import dev.loosewire.hermeslight.ChatOrderClick
@@ -71,6 +76,9 @@ fun SessionsScreen(
 
     var orderDraft by remember(state.profileId) { mutableStateOf<ChatOrderDraft?>(null) }
     val ordering = orderDraft != null
+    // The agent a new chat belongs to: set by focusing or tapping a header, kept for this visit.
+    var agentInContext by remember(state.profileId, entryRevision) { mutableStateOf<String?>(null) }
+    var orderSaved by remember(state.profileId) { mutableStateOf(false) }
 
     val visibleChatCount = state.bots.sumOf { it.chats.size }
     val nestedContentPadding =
@@ -85,35 +93,40 @@ fun SessionsScreen(
         when (stop) {
             ChatsFocusStop.Search -> "search"
             ChatsFocusStop.NewChat -> "new-chat"
-            ChatsFocusStop.BotsFooter -> "footer"
             is ChatsFocusStop.Bot -> rows.getOrNull(stop.row)?.key() ?: "row:${stop.row}"
         }
 
-    fun moveFocus(stop: ChatsFocusStop) {
-        focus = stop
-        focusKey = stopKey(stop)
-    }
-
-    fun stopIndex(stop: ChatsFocusStop): Int = stops.indexOf(stop).takeIf { it >= 0 } ?: 0
-
-    fun focusedBotProfile(): String? =
-        (focus as? ChatsFocusStop.Bot)
+    fun botAt(stop: ChatsFocusStop): String? =
+        (stop as? ChatsFocusStop.Bot)
             ?.let { rows.getOrNull(it.row) }
             ?.bot
             ?.profile
             ?.takeIf { it.isNotBlank() }
+
+    fun agentLabel(profile: String): String = state.bots.firstOrNull { it.profile == profile }?.name ?: profile
+
+    fun moveFocus(stop: ChatsFocusStop) {
+        focus = stop
+        focusKey = stopKey(stop)
+        // Remembering the agent is what makes New chat land somewhere specific instead of defaulting.
+        botAt(stop)?.let { agentInContext = it }
+    }
+
+    fun stopIndex(stop: ChatsFocusStop): Int = stops.indexOf(stop).takeIf { it >= 0 } ?: 0
 
     fun back() {
         if (state.query.isNotEmpty()) actions.onQueryChange("") else actions.onBack()
     }
 
     fun enterOrderMode() {
+        orderSaved = false
         orderDraft = ChatOrderDraft(state.bots.map { it.profile })
     }
 
     fun cancelOrderMode() {
-        // Back discards the draft; the persisted order is only written on a drop.
+        // Every drop has already been saved, so leaving the mode discards nothing.
         orderDraft = null
+        orderSaved = false
     }
 
     fun dropOrLift() {
@@ -121,7 +134,9 @@ fun SessionsScreen(
             is ChatOrderClick.Lifted -> orderDraft = click.draft
             is ChatOrderClick.Dropped -> {
                 actions.onSaveBotOrder(click.order)
-                orderDraft = null
+                // Stay in the mode on the order just saved: ordering several agents is one visit.
+                orderDraft = (orderDraft ?: return).afterDrop()
+                orderSaved = true
             }
         }
     }
@@ -242,17 +257,17 @@ fun SessionsScreen(
                     center = LightTopBarCenter.Text("Order bots"),
                     rightButton =
                         LightBarButton.Text(
-                            text = "CANCEL",
+                            text = "DONE",
                             onClick = ::cancelOrderMode,
                         ),
                     modifier = Modifier.padding(bottom = 0.4f.verticalGridUnitsAsDp()),
                 )
                 StatusLine(status = state.status)
                 HintLine(
-                    if (draft.lifted) {
-                        "wheel moves · click drops · back cancels"
-                    } else {
-                        "click a bot to lift it · wheel moves · click drops"
+                    when {
+                        draft.lifted -> "wheel moves · click drops · stays open"
+                        orderSaved -> "saved · click another bot to keep reordering"
+                        else -> "click a bot to lift it · wheel moves · click drops"
                     },
                 )
                 LazyColumn(
@@ -313,10 +328,9 @@ fun SessionsScreen(
             val botRow = (focus as? ChatsFocusStop.Bot)?.let { rows.getOrNull(it.row) }
             when (focus.action(rows)) {
                 ChatsRowAction.Search -> searching = true
-                ChatsRowAction.NewChat -> if (!state.creating) actions.onNewSession(focusedBotProfile())
+                ChatsRowAction.NewChat -> if (!state.creating) actions.onNewSession(agentInContext)
                 ChatsRowAction.ToggleBot -> botRow?.let { actions.onToggleBot(it.bot.profile) }
                 ChatsRowAction.OpenChat -> (botRow as? ChatRow.Chat)?.let { actions.onOpenSession(it.chat.id) }
-                ChatsRowAction.Bots -> actions.onOpenBots()
                 ChatsRowAction.None -> Unit
             }
         },
@@ -370,10 +384,15 @@ fun SessionsScreen(
             FocusRow(
                 focused = focus == ChatsFocusStop.NewChat,
                 enabled = !state.creating,
-                onClick = { actions.onNewSession(focusedBotProfile()) },
+                onClick = { if (!state.creating) actions.onNewSession(agentInContext) },
             ) {
                 LightText(
-                    text = if (state.creating) "creating chat…" else "New chat",
+                    text =
+                        when {
+                            state.creating -> "creating chat…"
+                            agentInContext != null -> "New chat in ${agentLabel(agentInContext!!)}"
+                            else -> "New chat"
+                        },
                     variant = LightTextVariant.Copy,
                     maxLines = 1,
                 )
@@ -398,24 +417,52 @@ fun SessionsScreen(
                         is ChatRow.Header ->
                             FocusRow(
                                 focused = focus == ChatsFocusStop.Bot(index),
-                                onClick = { actions.onToggleBot(row.bot.profile) },
+                                onClick = {
+                                    row.bot.profile
+                                        .takeIf { it.isNotBlank() }
+                                        ?.let { agentInContext = it }
+                                    actions.onToggleBot(row.bot.profile)
+                                },
                             ) {
-                                LightText(
-                                    text = row.bot.name,
-                                    variant = LightTextVariant.Copy,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                LightText(
-                                    text =
-                                        buildString {
-                                            append(row.bot.chatCount)
-                                            append(if (row.bot.chatCount == 1) " chat" else " chats")
-                                            if (row.bot.collapsed) append(" · collapsed")
-                                        },
-                                    variant = LightTextVariant.Superfine,
-                                    maxLines = 1,
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        LightText(
+                                            text = row.bot.name,
+                                            variant = LightTextVariant.Copy,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        LightText(
+                                            text =
+                                                buildString {
+                                                    append(row.bot.chatCount)
+                                                    append(if (row.bot.chatCount == 1) " chat" else " chats")
+                                                    if (row.bot.collapsed) append(" · collapsed")
+                                                },
+                                            variant = LightTextVariant.Superfine,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    // The agent's own add control: a chat lands on THIS agent, never on
+                                    // whatever the default profile happens to be. The header's click
+                                    // still only toggles, so the two gestures cannot fight.
+                                    LightIcon(
+                                        icon = LightIcons.ADD,
+                                        modifier =
+                                            Modifier
+                                                .padding(start = 0.6f.gridUnitsAsDp())
+                                                .size(1.2f.gridUnitsAsDp())
+                                                .lightClickable {
+                                                    val target = row.bot.profile.takeIf { it.isNotBlank() }
+                                                    agentInContext = target
+                                                    if (!state.creating) actions.onNewSession(target)
+                                                },
+                                        contentDescription = "New chat in ${row.bot.name}",
+                                    )
+                                }
                             }
 
                         is ChatRow.Chat -> {
@@ -455,22 +502,6 @@ fun SessionsScreen(
                                 )
                             }
                         }
-                    }
-                }
-
-                item(key = "chats-bots-footer") {
-                    FocusRow(
-                        focused = focus == ChatsFocusStop.BotsFooter,
-                        onClick = actions.onOpenBots,
-                    ) {
-                        LightText(
-                            text = "Bots",
-                            variant = LightTextVariant.Copy,
-                        )
-                        LightText(
-                            text = "profiles and chat counts",
-                            variant = LightTextVariant.Superfine,
-                        )
                     }
                 }
             }

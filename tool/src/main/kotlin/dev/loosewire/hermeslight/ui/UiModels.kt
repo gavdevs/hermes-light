@@ -130,17 +130,14 @@ internal sealed interface ChatsFocusStop {
     data class Bot(
         val row: Int,
     ) : ChatsFocusStop
-
-    data object BotsFooter : ChatsFocusStop
 }
 
-/** Search first, then New chat, every bot row, and the Bots footer last. */
+/** Search first, then New chat, then every bot row. Agents are headers here and nowhere else. */
 internal fun chatsFocusStops(rows: List<ChatRow>): List<ChatsFocusStop> =
     buildList {
         add(ChatsFocusStop.Search)
         add(ChatsFocusStop.NewChat)
         rows.indices.forEach { add(ChatsFocusStop.Bot(it)) }
-        add(ChatsFocusStop.BotsFooter)
     }
 
 /** What activating a focus stop does. */
@@ -149,7 +146,6 @@ internal enum class ChatsRowAction {
     NewChat,
     ToggleBot,
     OpenChat,
-    Bots,
     None,
 }
 
@@ -157,7 +153,6 @@ internal fun ChatsFocusStop.action(rows: List<ChatRow>): ChatsRowAction =
     when (this) {
         ChatsFocusStop.Search -> ChatsRowAction.Search
         ChatsFocusStop.NewChat -> ChatsRowAction.NewChat
-        ChatsFocusStop.BotsFooter -> ChatsRowAction.Bots
         is ChatsFocusStop.Bot ->
             when (rows.getOrNull(row)) {
                 is ChatRow.Header -> ChatsRowAction.ToggleBot
@@ -200,10 +195,9 @@ data class SessionsUi(
 
 data class SessionsActions(
     val onOpenSession: (String) -> Unit = {},
-    val onOpenBots: () -> Unit = {},
     /** Loads the next page for one bot; the app layer scopes the request to that profile. */
     val onLoadMore: (String) -> Unit = {},
-    /** Creates a chat on [profile] when one is focused, else on the selected profile. */
+    /** Creates a chat on [profile] when one is named, else on the selected profile. */
     val onNewSession: (String?) -> Unit = {},
     val onToggleBot: (String) -> Unit = {},
     val onSaveBotOrder: (List<String>) -> Unit = {},
@@ -408,24 +402,6 @@ data class BotRowUi(
     val profileId: String? = null,
     val detail: String? = null,
     val error: String? = null,
-)
-
-data class BotsUi(
-    val bots: List<BotRowUi> = emptyList(),
-    val profileId: String? = null,
-    val selectedBotId: String? = null,
-    val loading: Boolean = false,
-    val openingBotId: String? = null,
-    val loadError: String? = null,
-    val emptyText: String = "No bots yet.",
-    val status: StatusLineModel = StatusLineModel(""),
-)
-
-data class BotsActions(
-    val onOpenBotSessions: (String) -> Unit = {},
-    val onLoadBots: () -> Unit = {},
-    val onBack: () -> Unit = {},
-    val onLongBack: () -> Unit = {},
 )
 
 // -- Setup ----------------------------------------------------------------------------------------

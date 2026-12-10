@@ -3,7 +3,6 @@ package dev.loosewire.hermeslight
 import dev.loosewire.hermeslight.hw.ThreadWheelViewModel
 import dev.loosewire.hermeslight.hw.WheelScheduler
 import dev.loosewire.hermeslight.hw.WheelTimeout
-import dev.loosewire.hermeslight.ui.IGNORE_BOT_HOLD
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -22,7 +21,8 @@ class BotRowInputTest {
             }
         val wheel = ThreadWheelViewModel(scheduler)
         val opened = mutableListOf<String>()
-        wheel.bind(onClick = { opened += "profile:chef" }, onHoldStart = IGNORE_BOT_HOLD)
+        // A hold is consumed by a no-op so a release can never turn into a tap.
+        wheel.bind(onClick = { opened += "profile:chef" }, onHoldStart = {})
         try {
             wheel.dispatch(319, down = true)
             requireNotNull(pending).invoke()

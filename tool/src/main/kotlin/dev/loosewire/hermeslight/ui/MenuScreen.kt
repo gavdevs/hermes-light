@@ -54,14 +54,13 @@ data class MenuUi(
 
 data class MenuActions(
     val onSessions: () -> Unit = {},
-    val onBots: () -> Unit = {},
     val onSettings: () -> Unit = {},
     val onOpenSession: (String) -> Unit = {},
     val onBack: () -> Unit = {},
     val onReconnect: () -> Unit = {},
 )
 
-private const val DESTINATION_ROWS = 6
+private const val DESTINATION_ROWS = 5
 
 private enum class MenuExpansion { Cron, About }
 
@@ -100,11 +99,10 @@ fun MenuScreen(
         onClick = {
             when {
                 focusRow == 0 -> actions.onSessions()
-                focusRow == 1 -> actions.onBots()
-                focusRow == 2 -> expansion = expansion.toggle(MenuExpansion.Cron)
-                focusRow == 3 -> actions.onSettings()
-                focusRow == 4 -> expansion = expansion.toggle(MenuExpansion.About)
-                focusRow == 5 -> actions.onReconnect()
+                focusRow == 1 -> expansion = expansion.toggle(MenuExpansion.Cron)
+                focusRow == 2 -> actions.onSettings()
+                focusRow == 3 -> expansion = expansion.toggle(MenuExpansion.About)
+                focusRow == 4 -> actions.onReconnect()
                 else -> Unit
             }
         },
@@ -164,18 +162,10 @@ fun MenuScreen(
                         onClick = actions.onSessions,
                     )
                 }
-                item(key = "menu-bots") {
-                    MenuRow(
-                        focused = focusRow == 1,
-                        title = "Bots",
-                        detail = menuDetail(botsText, "profiles and session counts"),
-                        onClick = actions.onBots,
-                    )
-                }
                 item(key = "menu-cron") {
                     Column {
                         MenuRow(
-                            focused = focusRow == 2,
+                            focused = focusRow == 1,
                             title = "Cron",
                             detail =
                                 if (expansion == MenuExpansion.Cron) {
@@ -192,7 +182,7 @@ fun MenuScreen(
                 }
                 item(key = "menu-settings") {
                     MenuRow(
-                        focused = focusRow == 3,
+                        focused = focusRow == 2,
                         title = "Settings",
                         detail = "${countText(state.providerCount, "provider")} · startup and connection",
                         onClick = actions.onSettings,
@@ -201,7 +191,7 @@ fun MenuScreen(
                 item(key = "menu-about") {
                     Column {
                         MenuRow(
-                            focused = focusRow == 4,
+                            focused = focusRow == 3,
                             title = "About",
                             detail =
                                 if (expansion == MenuExpansion.About) {
@@ -222,7 +212,7 @@ fun MenuScreen(
                 }
                 item(key = "menu-reconnect") {
                     MenuRow(
-                        focused = focusRow == 5,
+                        focused = focusRow == 4,
                         title = "Reconnect",
                         detail = "Retry the saved dashboard connection",
                         onClick = actions.onReconnect,

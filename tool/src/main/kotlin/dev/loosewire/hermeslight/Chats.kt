@@ -72,6 +72,12 @@ internal data class ChatOrderDraft(
 
     /** A click lifts the focused bot; a second click drops it and yields the order to save. */
     fun click(): ChatOrderClick = if (lifted) ChatOrderClick.Dropped(order) else ChatOrderClick.Lifted(copy(lifted = true))
+
+    /**
+     * After a drop the mode stays open on the order just saved, so one visit can move several
+     * agents: the draft keeps the order and the focus and only loses the lift.
+     */
+    fun afterDrop(): ChatOrderDraft = copy(lifted = false)
 }
 
 internal sealed interface ChatOrderClick {
@@ -97,7 +103,8 @@ internal fun SessionSummary.isBotChatPlaceholder(): Boolean = (rawTitle ?: title
 internal fun AppState.chatBotGroups(): List<ChatBotGroup> {
     val searching = sessionsSearch != null || sessionsQuery.isNotBlank()
     val visible = visibleSessions().filterNot { it.isBotChatPlaceholder() }
-    val collapsed = prefs.chatCollapsedBots.toSet()
+    // An allow list, not a deny list: an agent nobody expanded is collapsed, which is the default.
+    val expanded = prefs.chatExpandedBots.toSet()
     val selectedKey = selectedBot?.takeIf { it.startsWith("profile:") }?.removePrefix("profile:")
     val names = bots.mapNotNull { bot -> bot.profile?.let { it to bot.name } }.toMap()
 
@@ -111,7 +118,7 @@ internal fun AppState.chatBotGroups(): List<ChatBotGroup> {
                 profile = key,
                 name = name,
                 chats = visible.orderedSessions(),
-                collapsed = key.isNotEmpty() && key in collapsed,
+                collapsed = key.isNotEmpty() && key !in expanded,
                 hasMore = sessionsHaveMore,
             ),
         )
@@ -132,7 +139,7 @@ internal fun AppState.chatBotGroups(): List<ChatBotGroup> {
                 profile = profile,
                 name = names[profile] ?: profileDisplayName(profile),
                 chats = chats,
-                collapsed = profile in collapsed,
+                collapsed = profile !in expanded,
                 hasMore = !searching && total != null && total > rawLoaded,
             )
         }

@@ -65,9 +65,10 @@ class ChatsTest {
                 prefs =
                     Prefs(
                         chatBotOrder = listOf("chef", "ghost", "forge"),
-                        chatCollapsedBots = listOf("chef"),
+                        chatExpandedBots = listOf("forge"),
                     ),
             ).chatBotGroups().let { groups ->
+                assertFalse(groups.first { it.profile == "forge" }.collapsed)
                 assertTrue(groups.first { it.profile == "chef" }.collapsed)
                 groups.map { it.profile }
             },
@@ -143,24 +144,22 @@ class ChatsTest {
                 ChatsFocusStop.NewChat,
                 ChatsFocusStop.Bot(0),
                 ChatsFocusStop.Bot(1),
-                ChatsFocusStop.BotsFooter,
             ),
             stops,
         )
         assertEquals(ChatsRowAction.Search, stops.first().action(rows))
         assertEquals(
-            listOf(ChatsFocusStop.Search, ChatsFocusStop.NewChat, ChatsFocusStop.BotsFooter),
+            listOf(ChatsFocusStop.Search, ChatsFocusStop.NewChat),
             chatsFocusStops(emptyList()),
         )
     }
 
     @Test
-    fun `bot rows activate their header or chat and the footer opens Bots`() {
+    fun `bot rows activate their header or chat and nothing else`() {
         val rows = listOf(bot("forge", hasMore = false, chats = listOf("f1"))).focusRows()
 
         assertEquals(ChatsRowAction.ToggleBot, ChatsFocusStop.Bot(0).action(rows))
         assertEquals(ChatsRowAction.OpenChat, ChatsFocusStop.Bot(1).action(rows))
-        assertEquals(ChatsRowAction.Bots, ChatsFocusStop.BotsFooter.action(rows))
         assertEquals(ChatsRowAction.None, ChatsFocusStop.Bot(2).action(rows))
     }
 
@@ -242,4 +241,35 @@ class ChatsTest {
         pinned = false,
         archived = false,
     )
+
+    @Test
+    fun `an agent nobody expanded is collapsed until the owner opens it`() {
+        val fresh = AppState(bots = listOf(forge, chef), sessions = emptyList()).chatBotGroups()
+        assertTrue(fresh.all { it.collapsed })
+
+        val opened =
+            AppState(
+                bots = listOf(forge, chef),
+                prefs = Prefs(chatExpandedBots = listOf("chef")),
+            ).chatBotGroups()
+        assertTrue(opened.first { it.profile == "forge" }.collapsed)
+        assertFalse(opened.first { it.profile == "chef" }.collapsed)
+    }
+
+    @Test
+    fun `a drop leaves the order mode open on the order it just saved`() {
+        val draft = ChatOrderDraft(order = listOf("a", "b", "c"), focus = 0)
+        val lifted = draft.click() as ChatOrderClick.Lifted
+        val moved = lifted.draft.down()
+        val dropped = (moved.click() as ChatOrderClick.Dropped).order
+
+        assertEquals(listOf("b", "a", "c"), dropped)
+        val staying = moved.afterDrop()
+        assertFalse(staying.lifted)
+        assertEquals(dropped, staying.order)
+        // The next lift starts from the saved order, not from the pre-drop draft.
+        val second = (staying.focusOn(0).click() as ChatOrderClick.Lifted).draft
+        assertEquals(listOf("b", "a", "c"), second.order)
+        assertEquals(0, second.focus)
+    }
 }
