@@ -514,7 +514,7 @@ class SessionResolverTest {
                         resolver.create(endpoint, "provisional")
                     }
                 assertContains(failure.message.orEmpty(), "provisional")
-                assertContains(failure.message.orEmpty(), "reopen from Sessions or create a new chat")
+                assertContains(failure.message.orEmpty(), "reopen from Chats or create a new chat")
                 assertEquals(404, failure.httpCode)
                 assertEquals(ApiErrorKind.HTTP, failure.kind)
                 assertEquals(1, messageCalls.get())

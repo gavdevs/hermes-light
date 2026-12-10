@@ -112,6 +112,11 @@ internal data class AppState(
     val sessions: List<SessionSummary> = emptyList(),
     val sessionsLoading: Boolean = false,
     val sessionsHaveMore: Boolean = false,
+    /** Per-profile totals from the aggregate; absent totals never invent a load-more row. */
+    val sessionsBotTotals: Map<String, Int> = emptyMap(),
+    /** True when the aggregate was refused or unsupported and the single-profile list answered. */
+    val sessionsFallback: Boolean = false,
+    val sessionsFallbackProfile: String? = null,
     val sessionsRefreshRevision: Int = 0,
     val sessionsQuery: String = "",
     val sessionsSearch: SessionPage? = null,
@@ -183,13 +188,9 @@ internal class AppController(
     private var settingsVisible = false
     private var positionSaveJob: Job? = null
     private var sessionsOffset = 0
+    private val botSessionOffsets = mutableMapOf<String, Int>()
+    private var botPageJob: Job? = null
 
-    /**
-     * Profile filter for the session list itself. Unlike [AppState.selectedBot], it is only set
-     * when the user explicitly opens a profile's session picker, so ordinary bot-thread startup
-     * still performs the unscoped list lookup.
-     */
-    private var sessionsBotProfile: String? = null
     private var connectionEpoch = 0
     private var historyJob: Job? = null
     private var sessionsSearchJob: Job? = null
@@ -261,18 +262,7 @@ internal class AppController(
                 val saved = profile ?: error("Not connected to the dashboard")
                 api.deleteSession(Endpoint.parse(saved.endpoint), id)
             },
-            searchRequest = { query ->
-                val saved = profile ?: error("Not connected to the dashboard")
-                val botProfile =
-                    mutable.value.selectedBot
-                        ?.takeIf { it.startsWith("profile:") }
-                        ?.removePrefix("profile:")
-                api.searchSessions(
-                    endpoint = Endpoint.parse(saved.endpoint),
-                    query = query,
-                    profile = botProfile,
-                )
-            },
+            searchRequest = ::searchChats,
             onChanged = { sessionListRevision += 1 },
             onDeleted = ::sessionDeleted,
             current = { historyEpoch == connectionEpoch },
@@ -959,7 +949,7 @@ internal class AppController(
                         throw error
                     } catch (error: Exception) {
                         if (epoch == connectionEpoch) {
-                            mutable.update { it.copy(menuError = "Sessions refresh failed — ${error.message ?: "unavailable"}") }
+                            mutable.update { it.copy(menuError = "Chats refresh failed — ${error.message ?: "unavailable"}") }
                         }
                     }
                     try {
@@ -1015,38 +1005,57 @@ internal class AppController(
     ) {
         val saved = profile ?: return
         if (mutable.value.sessionsLoading && !reset) return
+        if (!reset && !mutable.value.sessionsFallback) return
         sessionsJob?.cancel()
-        val bot = mutable.value.selectedBot
-        val botProfile = sessionsBotProfile
+        botPageJob?.cancel()
         val epoch = connectionEpoch
         val revision = sessionListRevision
-        if (!reset && !mutable.value.sessionsHaveMore) return
-        if (reset) sessionsOffset = 0
+        if (reset) {
+            sessionsOffset = 0
+            botSessionOffsets.clear()
+        }
         val offset = sessionsOffset
+        val fallbackProfile =
+            mutable.value.selectedBot
+                ?.takeIf { it.startsWith("profile:") }
+                ?.removePrefix("profile:")
+                ?.takeIf { it.isNotBlank() }
         mutable.update {
             it.copy(
                 sessionsLoading = true,
-                sessionsHaveMore = if (reset) true else it.sessionsHaveMore,
+                sessionsHaveMore = if (reset) false else it.sessionsHaveMore,
                 operationError = if (clearError) null else it.operationError,
             )
         }
         sessionsJob =
             scope.launch {
                 try {
-                    val page =
-                        api.sessions(
-                            Endpoint.parse(saved.endpoint),
-                            offset = offset,
-                            profile = botProfile,
-                        )
-                    if (epoch != connectionEpoch || revision != sessionListRevision || mutable.value.selectedBot != bot) return@launch
+                    val endpoint = Endpoint.parse(saved.endpoint)
+                    val loaded =
+                        if (reset) {
+                            loadChatFirstPage(endpoint, fallbackProfile)
+                        } else {
+                            loadChatFallbackPage(endpoint, fallbackProfile, offset)
+                        }
+                    if (epoch != connectionEpoch || revision != sessionListRevision) return@launch
                     diagnostics.page("history")
-                    sessionsOffset = offset + page.sessions.size
+                    if (reset) {
+                        botSessionOffsets.clear()
+                        loaded.rows.groupingBy { it.profile.orEmpty() }.eachCount().forEach { (key, count) ->
+                            botSessionOffsets[key] = count
+                        }
+                        if (loaded.fallback) sessionsOffset = loaded.rows.size
+                    } else {
+                        sessionsOffset = offset + loaded.rows.size
+                    }
                     mutable.update {
                         it.copy(
-                            sessions = mergeSessionPage(if (reset) emptyList() else it.sessions, page.sessions),
+                            sessions = mergeSessionPage(if (reset) emptyList() else it.sessions, loaded.rows),
+                            sessionsBotTotals = loaded.totals,
+                            sessionsFallback = loaded.fallback,
+                            sessionsFallbackProfile = loaded.fallbackProfile,
                             sessionsRefreshRevision = it.sessionsRefreshRevision + if (reset) 1 else 0,
-                            sessionsHaveMore = page.hasMore,
+                            sessionsHaveMore = loaded.hasMore,
                         )
                     }
                 } catch (error: CancellationException) {
@@ -1061,11 +1070,158 @@ internal class AppController(
             }
     }
 
+    private data class ChatPageLoad(
+        val rows: List<SessionSummary>,
+        val totals: Map<String, Int>,
+        val fallback: Boolean,
+        val fallbackProfile: String?,
+        val hasMore: Boolean,
+    )
+
+    /**
+     * The aggregate answers every bot's first page in one request. Any ordinary failure (route
+     * missing, refused, unexpected shape) falls back to the single-profile list rather than showing
+     * an error; only a second failure surfaces as a load error.
+     */
+    private suspend fun loadChatFirstPage(
+        endpoint: Endpoint,
+        fallbackProfile: String?,
+    ): ChatPageLoad =
+        try {
+            val page = api.crossProfileSessions(endpoint, limit = Api.CHAT_PAGE_SIZE)
+            ChatPageLoad(
+                rows = page.sessions,
+                totals = page.profileTotals,
+                fallback = false,
+                fallbackProfile = null,
+                hasMore = false,
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            loadChatFallbackPage(endpoint, fallbackProfile, offset = 0)
+        }
+
+    private suspend fun loadChatFallbackPage(
+        endpoint: Endpoint,
+        profile: String?,
+        offset: Int,
+    ): ChatPageLoad {
+        val page = api.sessions(endpoint, offset = offset, profile = profile)
+        return ChatPageLoad(
+            rows = page.sessions,
+            totals = emptyMap(),
+            fallback = true,
+            fallbackProfile = profile ?: page.sessions.firstNotNullOfOrNull { it.profile?.takeIf(String::isNotBlank) },
+            hasMore = page.hasMore,
+        )
+    }
+
+    /**
+     * Loads one bot's next page. The request names that bot's profile, so no other bot's rows move;
+     * only the requested profile's deduplicated rows are merged into the list.
+     */
+    fun loadMoreBot(botProfile: String) {
+        val saved = profile ?: return
+        if (botProfile.isBlank() || botPageJob?.isActive == true) return
+        val epoch = connectionEpoch
+        val fallback = mutable.value.sessionsFallback
+        val offset = if (fallback) sessionsOffset else botSessionOffsets[botProfile] ?: 0
+        mutable.update { it.copy(sessionsLoading = true) }
+        botPageJob =
+            scope.launch {
+                try {
+                    val endpoint = Endpoint.parse(saved.endpoint)
+                    val rows: List<SessionSummary>
+                    val hasMore: Boolean
+                    if (fallback) {
+                        val page = api.sessions(endpoint, offset = offset, profile = botProfile.ifBlank { null })
+                        rows = page.sessions
+                        hasMore = page.hasMore
+                        sessionsOffset = offset + page.sessions.size
+                    } else {
+                        val page =
+                            api.crossProfileSessions(
+                                endpoint,
+                                limit = Api.CHAT_PAGE_SIZE,
+                                offset = offset,
+                                profile = botProfile,
+                            )
+                        rows = page.sessions
+                        hasMore = page.hasMore
+                        botSessionOffsets[botProfile] = offset + page.sessions.size
+                    }
+                    if (epoch != connectionEpoch) return@launch
+                    diagnostics.page("history")
+                    mutable.update {
+                        val loadedAfter = it.sessions.count { row -> row.profile == botProfile }
+                        val totals =
+                            when {
+                                rows.isEmpty() || !hasMore -> it.sessionsBotTotals + (botProfile to loadedAfter)
+                                else -> it.sessionsBotTotals
+                            }
+                        it.copy(
+                            sessions = mergeSessionPage(it.sessions, rows),
+                            sessionsBotTotals = totals,
+                            sessionsHaveMore = if (fallback) hasMore else it.sessionsHaveMore,
+                        )
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (epoch == connectionEpoch) operationFailure(error)
+                } finally {
+                    if (epoch == connectionEpoch && currentCoroutineContext().isActive) {
+                        mutable.update { it.copy(sessionsLoading = false) }
+                    }
+                }
+            }
+    }
+
     fun createSession(
         title: String? = null,
         onOpened: (String) -> Unit = {},
     ) {
         launchSessionCreation(title = title, onOpened = onOpened)
+    }
+
+    /** New chat from a focused bot header: select that profile, then create there. */
+    fun createChatSession(
+        profileKey: String?,
+        onOpened: (String) -> Unit = {},
+    ) {
+        val key = profileKey?.trim()?.takeIf { it.isNotEmpty() }
+        if (key != null) {
+            val source = "profile:$key"
+            if (mutable.value.selectedBot != source) {
+                persist { it.copy(botProfile = source) }
+                mutable.update { it.copy(selectedBot = source, connectionProfile = key) }
+            }
+        }
+        createSession(onOpened = onOpened)
+    }
+
+    /** Collapsing a bot writes its profile key to the phone's persisted collapse set. */
+    fun toggleChatBot(botProfile: String) {
+        if (botProfile.isBlank()) return
+        val current = mutable.value.prefs
+        val collapsed =
+            if (botProfile in current.chatCollapsedBots) {
+                current.chatCollapsedBots - botProfile
+            } else {
+                current.chatCollapsedBots + botProfile
+            }
+        val prefs = current.copy(chatCollapsedBots = collapsed)
+        persist { it.copy(prefs = prefs) }
+        mutable.update { it.copy(prefs = prefs) }
+    }
+
+    /** Drops a completed order-mode sequence into the phone's persisted bot order. */
+    fun saveChatBotOrder(order: List<String>) {
+        if (mutable.value.sessionsFallback) return
+        val prefs = mutable.value.prefs.copy(chatBotOrder = order.filter { it.isNotBlank() })
+        persist { it.copy(prefs = prefs) }
+        mutable.update { it.copy(prefs = prefs) }
     }
 
     private fun launchSessionCreation(
@@ -1125,6 +1281,29 @@ internal class AppController(
         cancelVoice()
         val saved = profile ?: return
         sessionProfile(id)
+        // The chat's own profile becomes the selected bot before the thread opens, so the composer,
+        // model picker and New chat cannot act on the bot that happened to be selected before.
+        val owner =
+            (
+                mutable.value.sessions
+                    .firstOrNull { it.id == id }
+                    ?.profile
+                    ?: mutable.value.menuSessions
+                        .firstOrNull { it.id == id }
+                        ?.profile
+                    ?: mutable.value.sessionsSearch
+                        ?.sessions
+                        ?.firstOrNull { it.id == id }
+                        ?.profile
+            )?.takeIf { it.isNotBlank() }
+        if (owner != null) {
+            sessionProfiles[id] = owner
+            val source = "profile:$owner"
+            if (mutable.value.selectedBot != source) {
+                persist { it.copy(botProfile = source) }
+                mutable.update { it.copy(selectedBot = source, connectionProfile = owner) }
+            }
+        }
         val runtime = sessionRuntime
         val epoch = connectionEpoch
         threadJob?.cancel()
@@ -1329,19 +1508,16 @@ internal class AppController(
 
     fun showSessions() {
         selectBot(null)
-        sessionsBotProfile = null
         loadSessions(reset = true)
     }
 
     /**
-     * Opening a bot from the roster shows that profile's own session list; it does not resolve or
-     * create the canonical Bot Chat here. The list is the picker, and New chat still creates on the
-     * selected profile.
+     * Opening a bot from the roster selects it and opens Chats. The aggregate still draws every
+     * bot; the selected profile is what New chat and a dashboard without the aggregate fall back to.
      */
     fun openBotSessions(source: String) {
         if (mutable.value.bots.none { it.id == source }) return
         selectBot(source)
-        sessionsBotProfile = source.removePrefix("profile:")
         loadSessions(reset = true)
     }
 
@@ -1372,7 +1548,10 @@ internal class AppController(
                 selectedSession = sessionId,
                 sessions = emptyList(),
                 sessionsLoading = false,
-                sessionsHaveMore = true,
+                sessionsHaveMore = false,
+                sessionsBotTotals = emptyMap(),
+                sessionsFallback = false,
+                sessionsFallbackProfile = null,
                 messages = emptyList(),
                 sessionsQuery = "",
                 sessionsSearch = null,
@@ -1824,6 +2003,23 @@ internal class AppController(
         loadSessions(reset = true)
         val query = mutable.value.sessionsQuery
         if (query.isNotEmpty()) searchSessions(query)
+    }
+
+    /** Server search across bots: the aggregate in aggregate mode, the single profile in fallback. */
+    private suspend fun searchChats(query: String): SessionPage {
+        val saved = profile ?: error("Not connected to the dashboard")
+        val endpoint = Endpoint.parse(saved.endpoint)
+        if (mutable.value.sessionsFallback) {
+            return api.searchSessions(endpoint, query, profile = mutable.value.sessionsFallbackProfile)
+        }
+        val page = api.crossProfileSessions(endpoint, limit = Api.CHAT_PAGE_SIZE, search = query)
+        return SessionPage(
+            sessions = page.sessions,
+            total = page.sessions.size,
+            limit = Api.CHAT_PAGE_SIZE,
+            offset = 0,
+            hasMore = page.hasMore,
+        )
     }
 
     fun searchSessions(query: String) {
@@ -3271,7 +3467,7 @@ internal class AppController(
         val id = sessionResolver.create(Endpoint.parse(saved.endpoint), provisionalId, selectedProfile(saved))
         check(epoch == connectionEpoch && foreground) { "Connection changed — session creation outcome unknown" }
         check(sessionResolver.verifiedMessages(id) != null) {
-            "Session $id not found on the dashboard — reopen from Sessions or create a new chat"
+            "Session $id not found on the dashboard — reopen from Chats or create a new chat"
         }
         return id
     }
@@ -3317,7 +3513,7 @@ internal class AppController(
         } catch (error: GatewayRpcException) {
             if (error.kind != RpcFailureKind.REJECTED || error.code != 404) throw error
             throw GatewayRpcException(
-                "Session $target not found on the dashboard (404) — reopen from Sessions or create a new chat",
+                "Session $target not found on the dashboard (404) — reopen from Chats or create a new chat",
                 error.kind,
                 error.code,
                 error,

@@ -159,7 +159,7 @@ fun MenuScreen(
                 item(key = "menu-sessions") {
                     MenuRow(
                         focused = focusRow == 0,
-                        title = "Sessions",
+                        title = "Chats",
                         detail = menuDetail(sessionsText, "every bot"),
                         onClick = actions.onSessions,
                     )
@@ -214,7 +214,7 @@ fun MenuScreen(
                         if (expansion == MenuExpansion.About) {
                             HintLine("Hermes Light ${state.version} — a wheel-first Hermes client for the Light Phone III.")
                             HintLine(
-                                "Sessions, streaming, approvals and sends use the Hermes gateway; " +
+                                "Chats, streaming, approvals and sends use the Hermes gateway; " +
                                     "the desktop dashboard remains the control room.",
                             )
                         }

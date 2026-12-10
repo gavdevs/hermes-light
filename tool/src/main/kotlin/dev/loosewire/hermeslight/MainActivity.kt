@@ -592,21 +592,17 @@ private fun SimpleLightScreen<Unit>.Surface(
                         ),
                     )
                 route == Route.Sessions -> {
-                    val rows =
-                        remember(state.sessions, state.sessionsQuery, state.sessionsSearch, state.liveSessions) {
-                            state.sessionRows(System.currentTimeMillis(), state.visibleSessions())
-                        }
+                    val bots = remember(state) { state.chatBotsUi(System.currentTimeMillis()) }
                     SessionsScreen(
                         SessionsUi(
-                            sessions = rows,
+                            bots = bots,
                             profileId = state.selectedBot,
                             selectedSessionId = state.selectedSession,
-                            hasMore = state.sessionsSearch == null && state.sessionsHaveMore,
                             loading = state.sessionsSearchLoading || (state.sessionsSearch == null && state.sessionsLoading),
                             loadError = state.operationError,
                             creating = state.creatingSession,
                             query = state.sessionsQuery,
-                            totalCount = state.sessionSearchTotal(),
+                            totalCount = state.chatTotalCount(),
                             action = state.historyAction,
                             actionBusy = state.historyBusy,
                             actionError = state.historyError,
@@ -621,13 +617,15 @@ private fun SimpleLightScreen<Unit>.Surface(
                                 controller.openSession(it)
                                 open(controller, route, Route.Thread, voice)
                             },
-                            onNewSession = {
-                                controller.createSession {
+                            onNewSession = { profile ->
+                                controller.createChatSession(profile) {
                                     open(controller, route, Route.Thread, voice)
                                 }
                             },
                             onOpenBots = { open(controller, route, Route.Bots, voice) },
-                            onLoadMore = { controller.loadSessions(reset = state.sessions.isEmpty()) },
+                            onLoadMore = controller::loadMoreBot,
+                            onToggleBot = controller::toggleChatBot,
+                            onSaveBotOrder = controller::saveChatBotOrder,
                             onQueryChange = controller::searchSessions,
                             onShowActions = controller::showSessionActions,
                             onBeginRename = controller::beginSessionRename,

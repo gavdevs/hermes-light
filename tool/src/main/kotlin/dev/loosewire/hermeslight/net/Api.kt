@@ -7,6 +7,7 @@
  */
 package dev.loosewire.hermeslight.net
 
+import dev.loosewire.hermeslight.data.CrossProfileSessionPage
 import dev.loosewire.hermeslight.data.MessagePage
 import dev.loosewire.hermeslight.data.MessageWindow
 import dev.loosewire.hermeslight.data.SessionDetail
@@ -44,7 +45,8 @@ data class CronJobSummary(
 /**
  * One dashboard profile as listed by `GET api/profiles`.
  *
- * [name] is the profile's stable key and its fallback display name; [isDefault] marks the
+ * [name] is the profile's stable key and its fallback display name; [title] is the dashboard's own
+ * agent name from `ui_meta["hermes-bots"].title` when it supplies one. [isDefault] marks the
  * dashboard's active profile; [gatewayRunning] reports whether that profile's gateway is up, which
  * lets the Bots roster separate reachable bots from configured-but-idle ones. [description] is the
  * profile's self-description, and [canonicalSession] is the chat session the dashboard names as
@@ -57,6 +59,7 @@ data class DashboardProfile(
     val gatewayRunning: Boolean = false,
     val description: String? = null,
     val canonicalSession: String? = null,
+    val title: String? = null,
 )
 
 /** Owner counters a session-authority mutation must quote: revision, plus the execution generation. */
@@ -98,7 +101,7 @@ internal fun sessionNotFound(
             ?.let { " (tried $it)" }
             .orEmpty()
     return ApiException(
-        message = "Session $attemptedId$tried was not found on the dashboard — reopen from Sessions or create a new chat",
+        message = "Session $attemptedId$tried was not found on the dashboard — reopen from Chats or create a new chat",
         kind = cause?.kind ?: ApiErrorKind.HTTP,
         httpCode = cause?.httpCode ?: 404,
         cause = cause,
@@ -228,8 +231,58 @@ class Api(
                 gatewayRunning = profile.gateway_running.asLenientBooleanOrNull() ?: false,
                 description = profile.description?.takeIf { it.isNotBlank() },
                 canonicalSession = profile.canonical_session.canonicalSessionIdOrNull(),
+                title = profile.ui_meta.hermesBotTitle(),
             )
         }
+    }
+
+    /**
+     * Cross-profile session aggregate: `GET api/profiles/sessions`. With [profile] `all` one call
+     * answers every dashboard profile's first page, each row stamped with its owning profile.
+     * A concrete [profile] scopes the call to one bot's paging window. `min_messages` and the
+     * excluded sources match the single-profile list so both paths show the same chats.
+     */
+    suspend fun crossProfileSessions(
+        endpoint: Endpoint,
+        limit: Int = CHAT_PAGE_SIZE,
+        offset: Int = 0,
+        profile: String = "all",
+        search: String? = null,
+        excludeSources: String? = SESSION_LIST_EXCLUDE_SOURCES,
+    ): CrossProfileSessionPage {
+        require(limit in 1..MAX_PAGE_SIZE) { "limit must be between 1 and $MAX_PAGE_SIZE" }
+        require(offset >= 0) { "offset must not be negative" }
+        require(profile.isNotBlank()) { "profile must not be blank" }
+        val body =
+            getJson(
+                endpoint,
+                emptyList(),
+                mapOf(
+                    "profile" to profile,
+                    "limit" to limit.toString(),
+                    "offset" to offset.toString(),
+                    "min_messages" to "1",
+                    "order" to "recent",
+                    "exclude_sources" to excludeSources,
+                    "search" to search?.takeIf { it.isNotBlank() },
+                ),
+                basePath = "api/profiles/sessions",
+            )
+        val wire = decode<SessionListWire>(body)
+        val sessions = sessionRows(wire)
+        val total = wire.total ?: sessions.size
+        val pageLimit = wire.limit ?: limit
+        val pageOffset = wire.offset ?: offset
+        return CrossProfileSessionPage(
+            sessions = sessions,
+            profileTotals =
+                wire.profile_totals
+                    .orEmpty()
+                    .mapNotNull { (key, value) ->
+                        value.asIntOrNull()?.let { key to it }
+                    }.toMap(),
+            hasMore = sessionHasMore(wire, total, pageOffset, sessions.size, pageLimit),
+        )
     }
 
     /**
@@ -973,6 +1026,13 @@ class Api(
         return listOf(id)
     }
 
+    /** The dashboard's own agent name; absent or malformed `ui_meta` falls back to the key. */
+    private fun JsonElement?.hermesBotTitle(): String? {
+        val meta = this as? JsonObject ?: return null
+        val bots = meta["hermes-bots"] as? JsonObject ?: return null
+        return bots.stringOrNull("title")?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
     private fun toTranscriptMessage(
         message: MessageWire,
         syntheticBase: Int,
@@ -1079,6 +1139,9 @@ class Api(
         const val DEFAULT_PAGE_SIZE: Int = 50
         const val MAX_PAGE_SIZE: Int = 500
 
+        /** First Chats page across every profile; the aggregate route accepts up to 500. */
+        const val CHAT_PAGE_SIZE: Int = 100
+
         /**
          * `GET /api/sessions` is bounded at `le=100` by the dashboard; a larger page is an HTTP 422.
          * Other transcript routes allow up to [MAX_PAGE_SIZE], so keep this separate.
@@ -1159,6 +1222,7 @@ private data class ProfileWire(
     val gateway_running: JsonElement? = null,
     val description: String? = null,
     val canonical_session: JsonElement? = null,
+    val ui_meta: JsonElement? = null,
 )
 
 @Serializable
@@ -1173,6 +1237,7 @@ private data class SessionListWire(
     val cursor: String? = null,
     val next_offset: JsonElement? = null,
     val pagination: SessionPaginationWire? = null,
+    val profile_totals: Map<String, JsonElement>? = null,
 )
 
 @Serializable

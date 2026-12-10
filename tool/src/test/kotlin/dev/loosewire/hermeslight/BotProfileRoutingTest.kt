@@ -95,7 +95,69 @@ class BotProfileRoutingTest {
             }
         }
 
+    @Test
+    fun `aggregate first page files every row under its own bot`() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.aggregate = Fixture.Aggregate.Ok
+                fixture.start()
+                val state = fixture.awaitChats { !it.sessionsFallback && it.sessions.size == 2 }
+
+                assertEquals(setOf("forge", "chef"), state.sessions.mapNotNull { it.profile }.toSet())
+                assertEquals(mapOf("forge" to 2, "chef" to 1), state.sessionsBotTotals)
+                assertTrue(fixture.aggregateRequests.any { it.contains("profile=all") })
+            }
+        }
+
+    @Test
+    fun `unsupported aggregate falls back to one selected bot without an error`() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.start()
+                fixture.openBotSessions("chef")
+                val state =
+                    fixture.awaitChats { it.sessionsFallback && it.selectedBot == "profile:chef" && !it.sessionsLoading }
+
+                assertEquals(null, state.operationError)
+                assertEquals(listOf("chef"), state.chatBotGroups().map { it.profile })
+            }
+        }
+
+    @Test
+    fun `both aggregate and single-profile failures stay a load error`() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.aggregate = Fixture.Aggregate.Fail
+                fixture.sessionsFail = true
+                fixture.start()
+                val state = fixture.awaitChats { it.operationError != null && !it.sessionsLoading }
+
+                assertTrue(state.operationError.orEmpty().isNotEmpty())
+            }
+        }
+
+    @Test
+    fun `loading more for one bot leaves every other bot's rows untouched`() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.aggregate = Fixture.Aggregate.Ok
+                fixture.start()
+                fixture.awaitChats { state -> state.sessions.any { it.id == "c1" } }
+
+                fixture.call { loadMoreBot("forge") }
+                val state = fixture.awaitChats { it.sessions.any { row -> row.id == "f2" } }
+
+                assertEquals(listOf("c1"), state.sessions.filter { it.profile == "chef" }.map { it.id })
+                assertTrue(fixture.aggregateRequests.any { it.contains("profile=forge") })
+            }
+        }
+
     private class Fixture : AutoCloseable {
+        enum class Aggregate { Unsupported, Ok, Fail }
+
+        var aggregate = Aggregate.Unsupported
+        var sessionsFail = false
+        val aggregateRequests = CopyOnWriteArrayList<String>()
         val firstChefSubmit = CompletableDeferred<JsonObject>()
         val acceptedChef = CompletableDeferred<JsonObject>()
         val acceptedDefault = CompletableDeferred<JsonObject>()
@@ -178,14 +240,47 @@ class BotProfileRoutingTest {
                     path == "/" -> request.respondHtml(200, "<html></html>")
                     path == "/api/profiles" ->
                         request.respondJson(200, """{"profiles":[{"name":"default","is_default":true},{"name":"chef"}]}""")
-                    path == "/api/sessions" -> {
-                        val rows =
-                            when (profile) {
-                                "chef" -> session("chef")
-                                "default" -> session("default")
-                                else -> "${session("default")},${session("chef")}"
+                    path == "/api/profiles/sessions" -> {
+                        val query = request.requestURI.query.orEmpty()
+                        aggregateRequests += query
+                        when (aggregate) {
+                            Aggregate.Ok -> {
+                                val parameters =
+                                    query
+                                        .split('&')
+                                        .filter { it.contains('=') }
+                                        .associate { it.substringBefore('=') to it.substringAfter('=') }
+                                val perBot = parameters["profile"]?.takeIf { it != "all" }
+                                val offset = parameters["offset"]?.toIntOrNull() ?: 0
+                                val body =
+                                    if (perBot == "forge" && offset > 0) {
+                                        """{"sessions":[${chat("f2", "forge", "Second fence", 50)}],""" +
+                                            """"total":2,"limit":100,"offset":$offset,"has_more":false,""" +
+                                            """"profile_totals":{"forge":2,"chef":1}}"""
+                                    } else {
+                                        """{"sessions":[${chat("f1", "forge", "Fence", 40)},${chat("c1", "chef", "Dinner", 30)}],""" +
+                                            """"total":2,"limit":100,"offset":0,"has_more":false,""" +
+                                            """"profile_totals":{"forge":2,"chef":1}}"""
+                                    }
+                                request.respondJson(200, body)
                             }
-                        request.respondJson(200, """{"sessions":[$rows],"total":2,"has_more":false}""")
+
+                            Aggregate.Fail -> request.respondJson(503, "{}")
+                            Aggregate.Unsupported -> request.respondJson(200, "{}")
+                        }
+                    }
+                    path == "/api/sessions" -> {
+                        if (sessionsFail) {
+                            request.respondJson(503, "{}")
+                        } else {
+                            val rows =
+                                when (profile) {
+                                    "chef" -> session("chef")
+                                    "default" -> session("default")
+                                    else -> "${session("default")},${session("chef")}"
+                                }
+                            request.respondJson(200, """{"sessions":[$rows],"total":2,"has_more":false}""")
+                        }
                     }
                     path.startsWith("/api/sessions/") -> {
                         val id = path.removePrefix("/api/sessions/").substringBefore('/')
@@ -287,6 +382,8 @@ class BotProfileRoutingTest {
             }
         }
 
+        suspend fun awaitChats(predicate: (AppState) -> Boolean): AppState = withTimeout(2_000) { controller.state.first(predicate) }
+
         suspend fun call(action: AppController.() -> Unit) = withContext(dispatcher) { controller.action() }
 
         private suspend fun awaitThread(id: String) {
@@ -306,3 +403,10 @@ class BotProfileRoutingTest {
 
 private fun session(profile: String): String =
     """{"id":"$profile-main","title":"Bot Chat","profile":"$profile","message_count":1,"updated_at":100}"""
+
+private fun chat(
+    id: String,
+    profile: String,
+    title: String,
+    at: Long,
+): String = """{"id":"$id","title":"$title","profile":"$profile","message_count":2,"last_active":$at}"""

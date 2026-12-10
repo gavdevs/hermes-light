@@ -1248,12 +1248,14 @@ class ApiTest {
                               "is_default": 0,
                               "gateway_running": "false",
                               "description": "Chef bot",
-                              "canonical_session": {"session_id": "canon-chef"}
+                              "canonical_session": {"session_id": "canon-chef"},
+                              "ui_meta": {"hermes-bots": {"title": "Wayfinder", "sectionId": "sec-dev"}}
                             },
                             {
                               "name": "forge",
                               "canonical_session": {"id": "canon-forge"},
-                              "description": "   "
+                              "description": "   ",
+                              "ui_meta": "not-an-object"
                             },
                             {
                               "name": "tailor",
@@ -1287,6 +1289,7 @@ class ApiTest {
                             name = "chef",
                             description = "Chef bot",
                             canonicalSession = "canon-chef",
+                            title = "Wayfinder",
                         ),
                         DashboardProfile(
                             name = "forge",
@@ -1299,6 +1302,48 @@ class ApiTest {
             }
             assertEquals("/dash/api/profiles", observedPath)
             assertEquals("Bearer profile-token", authorization)
+        }
+
+    @Test
+    fun `cross-profile aggregate requests all profiles and files each row under its profile`() =
+        runBlocking {
+            var observedPath: String? = null
+            var observedQuery: Map<String, String> = emptyMap()
+            TestHttpServer { exchange ->
+                observedPath = exchange.requestURI.path
+                observedQuery = queryParameters(exchange.requestURI)
+                exchange.respondJson(
+                    200,
+                    """
+                    {
+                      "sessions": [
+                        {"id": "f1", "title": "Fence", "profile": "forge", "last_active": 300},
+                        {"id": "c1", "title": "Dinner", "profile": "chef", "last_active": 200}
+                      ],
+                      "total": 2,
+                      "limit": 100,
+                      "offset": 0,
+                      "has_more": false,
+                      "profile_totals": {"forge": 7, "chef": 2}
+                    }
+                    """.trimIndent(),
+                )
+            }.use { server ->
+                val page =
+                    Api(newHttpClient()).crossProfileSessions(
+                        Endpoint.parse("${server.baseUrl}dash/"),
+                        search = "fence",
+                    )
+                assertEquals(listOf("forge", "chef"), page.sessions.map { it.profile })
+                assertEquals(mapOf("forge" to 7, "chef" to 2), page.profileTotals)
+                assertFalse(page.hasMore)
+            }
+            assertEquals("/dash/api/profiles/sessions", observedPath)
+            assertEquals("all", observedQuery["profile"])
+            assertEquals("recent", observedQuery["order"])
+            assertEquals("1", observedQuery["min_messages"])
+            assertEquals("fence", observedQuery["search"])
+            assertEquals(Api.SESSION_LIST_EXCLUDE_SOURCES, observedQuery["exclude_sources"])
         }
 
     @Test

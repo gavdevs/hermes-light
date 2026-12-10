@@ -65,6 +65,16 @@ data class SessionRowUi(
     val detail: String? = null,
 )
 
+/** One bot header in Chats, with its chats nested beneath and its persisted collapse state. */
+data class ChatBotUi(
+    val profile: String,
+    val name: String,
+    val chatCount: Int,
+    val collapsed: Boolean = false,
+    val hasMore: Boolean = false,
+    val chats: List<SessionRowUi> = emptyList(),
+)
+
 enum class SessionActionMode {
     Actions,
     Rename,
@@ -78,15 +88,15 @@ data class SessionActionUi(
 )
 
 data class SessionsUi(
-    val sessions: List<SessionRowUi> = emptyList(),
+    /** Bot headers in the phone's order, each carrying the chats nested under it. */
+    val bots: List<ChatBotUi> = emptyList(),
     val profileId: String? = null,
     val selectedSessionId: String? = null,
-    val hasMore: Boolean = true,
     val loading: Boolean = false,
     val loadError: String? = null,
     val creating: Boolean = false,
     val query: String = "",
-    val totalCount: Int = sessions.size,
+    val totalCount: Int = 0,
     val action: SessionActionUi? = null,
     val actionBusy: Boolean = false,
     val actionError: String? = null,
@@ -100,8 +110,12 @@ data class SessionsUi(
 data class SessionsActions(
     val onOpenSession: (String) -> Unit = {},
     val onOpenBots: () -> Unit = {},
-    val onLoadMore: () -> Unit = {},
-    val onNewSession: () -> Unit = {},
+    /** Loads the next page for one bot; the app layer scopes the request to that profile. */
+    val onLoadMore: (String) -> Unit = {},
+    /** Creates a chat on [profile] when one is focused, else on the selected profile. */
+    val onNewSession: (String?) -> Unit = {},
+    val onToggleBot: (String) -> Unit = {},
+    val onSaveBotOrder: (List<String>) -> Unit = {},
     val onQueryChange: (String) -> Unit = {},
     val onShowActions: (String) -> Unit = {},
     val onBeginRename: () -> Unit = {},

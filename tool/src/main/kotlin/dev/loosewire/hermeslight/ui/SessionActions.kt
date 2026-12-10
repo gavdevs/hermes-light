@@ -197,7 +197,7 @@ internal fun SessionTextEditor(
             else -> {
                 state.voiceFeedback?.let { HintLine(it) }
                 state.actionError?.let { HintLine(it) }
-                if (search && state.query.isNotEmpty() && state.sessions.isEmpty()) HintLine("no sessions match")
+                if (search && state.query.isNotEmpty() && state.bots.all { it.chats.isEmpty() }) HintLine("no chats match")
                 LightTextInputEditor(
                     title = title,
                     state = text,
