@@ -519,6 +519,9 @@ class Gateway(
         }
         (result as? JsonObject)?.let(onSnapshot)
         for (event in GatewayEventParser.recoveredClarifications(result as JsonObject, runtimeId)) onRecoveredDecision(event)
+        // An approval learned only from `approval.pending` carries no answer fences; the resume
+        // snapshot is where they live, so a cold open recovers them the same way a clarify is.
+        for (event in GatewayEventParser.recoveredApprovals(result as JsonObject, runtimeId)) onRecoveredDecision(event)
         return runtimeId
     }
 

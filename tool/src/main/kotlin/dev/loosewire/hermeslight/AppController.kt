@@ -2705,8 +2705,20 @@ internal class AppController(
         approval: ApprovalDecision,
         choice: String,
     ) {
-        val params = approval.respondParams(choice, runtimeId(approval.request.sessionId ?: session)) ?: return
         val id = approval.request.requestId
+        val params = approval.respondParams(choice, runtimeId(approval.request.sessionId ?: session))
+        if (params == null) {
+            // A terminal or already-sending decision ignores the press. A still-pending one that
+            // holds no answer fences must say so: the authority refuses a fence-less frame, so
+            // sending one is a press that can never land. Opening the chat resumes the session,
+            // which is what recovers the fences.
+            if (approval.status == DecisionStatus.PENDING) {
+                updateConversation(session) {
+                    it.markApprovalError(id, "Answer unavailable — reopen this chat to reload the approval")
+                }
+            }
+            return
+        }
         updateConversation(session) { it.markApprovalSending(id, choice) }
         scope.launch {
             try {

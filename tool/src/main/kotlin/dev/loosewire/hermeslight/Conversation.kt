@@ -572,6 +572,9 @@ fun ApprovalDecision.allowedChoices(): List<String> {
  * `execution_generation`, `prompt_id`, `choice` — because the authority dispatcher refuses any
  * unknown key with `4001 invalid_params`, and the fences make a stale id unable to resolve
  * another pending decision. `Always` is never a blanket `all:true`.
+ *
+ * Both fences are required: a frame without them is refused by the dispatcher, so a decision that
+ * holds neither returns null and the caller says why instead of sending a press that cannot land.
  */
 fun ApprovalDecision.respondParams(
     choice: String,
@@ -582,15 +585,13 @@ fun ApprovalDecision.respondParams(
     val normalized = choice.trim().lowercase()
     if (normalized !in allowedChoices()) return null
     val session = sessionId?.takeIf { it.isNotBlank() } ?: return null
+    val generation = request.executionGeneration ?: return null
+    val promptId = request.promptId ?: return null
 
-    val generation = request.executionGeneration
-    val promptId = request.promptId
     return buildJsonObject {
         put("session_id", session)
-        if (generation != null && promptId != null) {
-            put("execution_generation", generation)
-            put("prompt_id", promptId)
-        }
+        put("execution_generation", generation)
+        put("prompt_id", promptId)
         put("choice", normalized)
     }
 }
@@ -968,12 +969,27 @@ private fun Conversation.addApproval(request: GatewayEvent.ApprovalRequested): C
     if (existing.status == DecisionStatus.SETTLED || existing.status == DecisionStatus.EXPIRED) {
         return this
     }
+    // Generations only move forward: a stale replay must not roll a newer prompt back.
+    if (request.executionGeneration != null &&
+        existing.request.executionGeneration != null &&
+        request.executionGeneration < existing.request.executionGeneration
+    ) {
+        return this
+    }
     // Same request, refreshed payload: keep the decision's own progress (pending/sending, the
-    // chosen token, acknowledgement, error) instead of stacking a duplicate row.
+    // chosen token, acknowledgement, error) instead of stacking a duplicate row — and keep the
+    // canonical fences a sparse replay (`approval.pending`) omits, or the card could never be
+    // answered again.
+    val merged =
+        request.copy(
+            requestId = request.requestId ?: existing.request.requestId,
+            promptId = request.promptId ?: existing.request.promptId,
+            executionGeneration = request.executionGeneration ?: existing.request.executionGeneration,
+        )
     return copy(
         approvals =
             approvals.mapIndexed { position, decision ->
-                if (position == index) decision.copy(request = request) else decision
+                if (position == index) decision.copy(request = merged) else decision
             },
     )
 }

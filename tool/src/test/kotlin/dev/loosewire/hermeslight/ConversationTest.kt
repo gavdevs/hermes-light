@@ -616,7 +616,13 @@ class ConversationTest {
     fun `approval respond params always gate all and permission`() {
         val permitted =
             ApprovalDecision(
-                approval(requestId = "req-1", choices = listOf("once", "always", "deny"), allowAll = true),
+                approval(
+                    requestId = "req-1",
+                    choices = listOf("once", "always", "deny"),
+                    allowAll = true,
+                    promptId = "p-1",
+                    executionGeneration = 4,
+                ),
             )
         val always = permitted.respondParams("always")
         assertNotNull(always)
@@ -645,12 +651,24 @@ class ConversationTest {
 
     @Test
     fun `approval without permission cannot respond always or invent an id`() {
-        val decision = ApprovalDecision(approval(requestId = null, choices = listOf("once", "deny")))
+        val decision =
+            ApprovalDecision(
+                approval(
+                    requestId = null,
+                    choices = listOf("once", "deny"),
+                    promptId = "p-1",
+                    executionGeneration = 4,
+                ),
+            )
         assertNull(decision.respondParams("always"))
         val params = decision.respondParams("deny")
         assertNotNull(params)
         assertNull(params["request_id"])
         assertFalse("all" in params)
+
+        // A decision holding no fences cannot be answered at all: the authority refuses a
+        // fence-less frame, so the press must not send one.
+        assertNull(ApprovalDecision(approval(requestId = "a1", choices = listOf("once", "deny"))).respondParams("once"))
 
         val placeholder = ApprovalDecision(approval(choices = emptyList()))
         assertTrue(placeholder.allowedChoices().isEmpty())
@@ -666,6 +684,32 @@ class ConversationTest {
             )
         assertTrue(noContext.allowedChoices().isEmpty())
         assertNull(noContext.respondParams("once"))
+    }
+
+    @Test
+    fun `a sparse replay keeps the approval fences it omits`() {
+        val fenced =
+            approval(
+                requestId = "a1",
+                choices = listOf("once", "deny"),
+                promptId = "p-1",
+                executionGeneration = 4,
+            )
+        val sparse = approval(requestId = "a1", choices = listOf("once", "deny"))
+
+        val once = Conversation().reduce(fenced)
+        val replayed = once.reduce(sparse)
+        val decision = replayed.approvals.single()
+        assertEquals("p-1", decision.request.promptId)
+        assertEquals(4, decision.request.executionGeneration)
+        assertNotNull(decision.respondParams("once"))
+
+        // A lower generation never replaces a newer prompt, and the newer one still answers.
+        val newer = once.reduce(fenced.copy(executionGeneration = 6, promptId = "p-2"))
+        val rolled = newer.reduce(sparse.copy(executionGeneration = 3))
+        val rolledDecision = rolled.approvals.single()
+        assertEquals(6, rolledDecision.request.executionGeneration)
+        assertEquals("p-2", rolledDecision.request.promptId)
     }
 
     @Test

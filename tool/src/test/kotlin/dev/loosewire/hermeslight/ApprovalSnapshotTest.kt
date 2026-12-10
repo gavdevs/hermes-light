@@ -1,10 +1,12 @@
 package dev.loosewire.hermeslight
 
+import dev.loosewire.hermeslight.net.ApprovalKind
 import dev.loosewire.hermeslight.net.GatewayEvent
 import dev.loosewire.hermeslight.net.GatewayEventParser
 import dev.loosewire.hermeslight.net.ParsedFrame
 import dev.loosewire.hermeslight.net.hermesJson
 import dev.loosewire.hermeslight.ui.readerRows
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -190,5 +192,107 @@ class ApprovalSnapshotTest {
         for (raw in listOf("{}", """{"approvals":[null]}""", """{"approvals":[{}]}""")) {
             assertFailsWith<IllegalStateException> { pendingApprovals("s", hermesJson.parseToJsonElement(raw)) }
         }
+    }
+
+    // ── The fences a snapshot omits ──────────────────────────────────────
+
+    @Test
+    fun `cold resume recovers an approval with the fences its answer needs`() {
+        val payloads =
+            listOf(
+                """{"prompts":[{"kind":"approval","prompt_id":"3d000a50","execution_generation":4,
+                    "command":"rm -rf /home/gav/Projects/BrightHermes","description":"recursive delete",
+                    "choices":["once","deny"],"timeout_s":3600}]}""",
+                """{"open_requests":[{"id":"srq-1","method":"approval","params":{"session_id":"runtime",
+                    "prompt_id":"3d000a50","execution_generation":4,"request_id":"3d000a50",
+                    "command":"rm -rf /home/gav/Projects/BrightHermes","description":"recursive delete",
+                    "choices":["once","deny"]}}]}""",
+            )
+        for (payload in payloads) {
+            val snapshot = hermesJson.parseToJsonElement(payload) as kotlinx.serialization.json.JsonObject
+            val request = GatewayEventParser.recoveredApprovals(snapshot, "runtime").single()
+            assertEquals("3d000a50", request.requestId)
+            assertEquals("3d000a50", request.promptId)
+            assertEquals(4, request.executionGeneration)
+
+            var state = AppState(selectedSession = "stored")
+            repeat(2) { state = reduceGatewayEvent(state, request, "stored") }
+            val conversation = state.conversations.getValue("stored")
+            val decision = conversation.approvals.single()
+            assertEquals(DecisionStatus.PENDING, decision.status)
+            val params = decision.respondParams("once", sessionId = "runtime")
+            assertTrue(params != null)
+            assertEquals(
+                setOf("session_id", "execution_generation", "prompt_id", "choice"),
+                params.keys,
+            )
+            assertEquals("3d000a50", params["prompt_id"]?.jsonPrimitive?.content)
+            assertEquals("4", params["execution_generation"]?.jsonPrimitive?.content)
+            val row = state.threadUi().messages.single()
+            assertEquals(listOf("Yes", "No"), row.actions.map { it.label })
+        }
+    }
+
+    @Test
+    fun `a resume prompt without both fences is not recovered`() {
+        for (raw in listOf(
+            """{"prompts":[{"kind":"approval","prompt_id":"p","command":"ls","choices":["once","deny"]}]}""",
+            """{"prompts":[{"kind":"approval","execution_generation":4,"command":"ls","choices":["once","deny"]}]}""",
+            """{"prompts":[{"kind":"clarify","prompt_id":"c1","execution_generation":1,"question":"Which?"}]}""",
+        )) {
+            val snapshot = hermesJson.parseToJsonElement(raw) as kotlinx.serialization.json.JsonObject
+            val recovered = GatewayEventParser.recoveredApprovals(snapshot, "runtime")
+            assertTrue(recovered.isEmpty())
+        }
+    }
+
+    @Test
+    fun `a sparse sweep projection never erases the recovered fences`() {
+        val snapshot =
+            hermesJson.parseToJsonElement(
+                """{"prompts":[{"kind":"approval","prompt_id":"3d000a50","execution_generation":4,
+                    "command":"rm -rf build","description":"recursive delete","choices":["once","deny"]}]}""",
+            ) as kotlinx.serialization.json.JsonObject
+        val recovered = GatewayEventParser.recoveredApprovals(snapshot, "runtime").single()
+        var state = reduceGatewayEvent(AppState(selectedSession = "s"), recovered, "s")
+        // `approval.pending` names the same request and carries no fences.
+        state =
+            state.reconcileApprovals(
+                "s",
+                pendingApprovals(
+                    "s",
+                    hermesJson.parseToJsonElement(
+                        """{"approvals":[{"request_id":"3d000a50","command":"rm -rf build","description":"recursive delete","choices":["once","deny"]}]}""",
+                    ),
+                ),
+            )
+        val conversation = state.conversations.getValue("s")
+        val decision = conversation.approvals.single()
+        assertEquals(DecisionStatus.PENDING, decision.status)
+        assertEquals("3d000a50", decision.request.promptId)
+        assertEquals(4, decision.request.executionGeneration)
+        assertTrue(decision.respondParams("deny", sessionId = "runtime") != null)
+    }
+
+    @Test
+    fun `a fence-less approval refuses the press instead of sending`() {
+        val decision =
+            ApprovalDecision(
+                GatewayEvent.ApprovalRequested(
+                    requestId = "req",
+                    kind = ApprovalKind.COMMAND,
+                    command = "rm -rf build",
+                    description = "recursive delete",
+                    path = null,
+                    host = null,
+                    label = null,
+                    risk = null,
+                    choices = listOf("once", "deny"),
+                    sessionId = "s",
+                ),
+            )
+        assertEquals(listOf("once", "deny"), decision.allowedChoices())
+        assertNull(decision.respondParams("once", sessionId = "runtime"))
+        assertNull(decision.respondParams("deny", sessionId = "runtime"))
     }
 }
