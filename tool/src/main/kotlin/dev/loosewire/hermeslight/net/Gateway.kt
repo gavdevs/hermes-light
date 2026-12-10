@@ -609,10 +609,15 @@ class Gateway(
                 profile?.takeIf { it.isNotBlank() }?.let { put("profile", JsonPrimitive(it)) }
                 if (hidden) put("hidden", JsonPrimitive(true))
             }
+        // `profile` routes the command to the profile that will own the session; it is the same
+        // authority envelope every other verb carries, not an optional create field. The dashboard
+        // advertises its legacy create-field allowlist in `session_create.parameters`, which omits
+        // it — trusting that list drops the route and mints the chat on the connection's own
+        // profile, so the new chat is then unreadable under the profile the phone recorded.
         val params =
             JsonObject(
                 requested.filterKeys { key ->
-                    key in setOf("source", "request_id") || declared.isEmpty() || key in declared
+                    key in setOf("source", "request_id", "profile") || declared.isEmpty() || key in declared
                 },
             )
         val result = request(CanonicalMethods.SESSION_CREATE, params)

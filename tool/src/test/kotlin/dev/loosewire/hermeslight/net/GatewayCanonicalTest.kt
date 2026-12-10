@@ -70,6 +70,54 @@ class GatewayCanonicalTest {
         }
 
     @Test
+    fun `a create routes to the agent profile even when the dashboard omits profile from its declared fields`() =
+        runBlocking {
+            // The dashboard's `session_create.parameters` is its legacy create-field allowlist and
+            // leaves out `profile`, which is the authority route every verb carries. Trusting that
+            // list mints the chat on the connection's own profile, and the phone then cannot read
+            // the chat back under the profile it recorded — the failure the owner hit on the add icon.
+            val created = LinkedBlockingQueue<JsonObject>()
+            val server =
+                TestWebSocketServer { ws, _ ->
+                    ws.disableAutoNegotiate()
+                    ws.sendText(READY)
+                    val describe = ws.awaitText() ?: error("missing describe")
+                    ws.sendText(
+                        """{"jsonrpc":"2.0","id":"${idOf(describe)}","result":{
+                            "instance_id":"i","profile_id":"forge","authority_epoch":3,
+                            "capabilities":[],
+                            "session_create":{"sources":["gui"],"parameters":["title"]}}}""",
+                    )
+                    val capabilities = ws.awaitText() ?: error("missing capabilities")
+                    ws.sendText("""{"jsonrpc":"2.0","id":"${idOf(capabilities)}","result":{}}""")
+                    val create = ws.awaitText() ?: error("missing create")
+                    created.put(parse(create).getValue("params").jsonObject)
+                    ws.sendText(
+                        """{"jsonrpc":"2.0","id":"${idOf(create)}","result":{
+                            "session_id":"local-1","stored_session_id":"local-1","message_count":0,
+                            "messages":[],"info":{}}}""",
+                    )
+                    ws.stayOpen()
+                }
+            val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+            try {
+                server.use {
+                    val listener = TestListener()
+                    val gateway = Gateway(scope, listener, newHttpClient(), FAST)
+                    gateway.connect(connection(server))
+                    listener.awaitConnected()
+                    assertEquals("local-1", gateway.createSession(title = "Ask Coach", profile = "coach"))
+                    val params = created.poll(2, TimeUnit.SECONDS) ?: error("no create")
+                    assertEquals("coach", params.getValue("profile").jsonPrimitive.content)
+                    assertEquals("Ask Coach", params.getValue("title").jsonPrimitive.content)
+                    assertFalse("hidden" in params, "hidden is not a create field and must stay filtered")
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
     fun `a dashboard without the subprotocol is refused in one line and never dialed again`() =
         runBlocking {
             val server =
