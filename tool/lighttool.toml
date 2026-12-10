@@ -1,7 +1,7 @@
 [tool]
 id = "dev.loosewire.hermeslight"
 label = "Hermes Light"
-versionCode = 136
+versionCode = 137
 versionName = "0.7.0"
 permissions = ["android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.RECORD_AUDIO"]
 capabilities = ["cleartext-http", "app-access"]
