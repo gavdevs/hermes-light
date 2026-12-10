@@ -383,7 +383,7 @@ fun SessionsScreen(
                 state.loading && rows.isEmpty() -> HintLine("loading chats…")
                 state.query.isNotEmpty() && rows.isEmpty() -> HintLine("no chats match")
                 state.loadError != null -> HintLine(state.loadError)
-                rows.isEmpty() -> HintLine("No chats yet · turn up for New chat")
+                rows.isEmpty() -> HintLine("No chats yet · turn down for New chat")
             }
 
             LazyColumn(
