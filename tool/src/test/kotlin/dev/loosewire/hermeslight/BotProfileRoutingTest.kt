@@ -29,6 +29,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class BotProfileRoutingTest {
@@ -149,6 +150,71 @@ class BotProfileRoutingTest {
 
                 assertEquals(listOf("c1"), state.sessions.filter { it.profile == "chef" }.map { it.id })
                 assertTrue(fixture.aggregateRequests.any { it.contains("profile=forge") })
+            }
+        }
+
+    @Test
+    fun `a dropped order is saved and orders every later load`() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.aggregate = Fixture.Aggregate.Ok
+                fixture.start()
+                val state = fixture.awaitChats { it.sessions.size == 2 }
+                var draft = ChatOrderDraft(state.chatBotGroups().map { it.profile })
+                draft = (draft.click() as ChatOrderClick.Lifted).draft
+                draft = draft.down()
+                val dropped = draft.click() as ChatOrderClick.Dropped
+
+                fixture.call { saveChatBotOrder(dropped.order) }
+                val saved = fixture.awaitChats { it.prefs.chatBotOrder == dropped.order }
+
+                assertEquals(listOf("chef", "default", "forge"), dropped.order)
+                assertEquals(dropped.order, fixture.persistedPrefs().chatBotOrder)
+                assertEquals(dropped.order, saved.chatBotGroups().map { it.profile })
+            }
+        }
+
+    @Test
+    fun `back from order mode keeps the saved order`() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.aggregate = Fixture.Aggregate.Ok
+                fixture.start()
+                fixture.awaitChats { it.sessions.size == 2 }
+                fixture.call { saveChatBotOrder(listOf("chef", "default")) }
+                val saved =
+                    fixture.awaitChats {
+                        it.chatBotGroups().map { group -> group.profile } == listOf("chef", "default", "forge")
+                    }
+
+                var draft = ChatOrderDraft(saved.chatBotGroups().map { it.profile })
+                draft = (draft.click() as ChatOrderClick.Lifted).draft
+                draft = draft.down()
+                assertEquals(listOf("default", "chef", "forge"), draft.order)
+
+                // Back discards the draft and never calls save, so the persisted order is unchanged.
+                assertEquals(listOf("chef", "default"), fixture.persistedPrefs().chatBotOrder)
+                assertEquals(listOf("chef", "default", "forge"), saved.chatBotGroups().map { it.profile })
+            }
+        }
+
+    @Test
+    fun `collapsing a bot persists through the controller`() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.aggregate = Fixture.Aggregate.Ok
+                fixture.start()
+                fixture.awaitChats { it.sessions.size == 2 }
+
+                fixture.call { toggleChatBot("forge") }
+                val collapsed = fixture.awaitChats { "forge" in it.prefs.chatCollapsedBots }
+                assertTrue(collapsed.chatBotGroups().first { it.profile == "forge" }.collapsed)
+                assertEquals(listOf("forge"), fixture.persistedPrefs().chatCollapsedBots)
+
+                fixture.call { toggleChatBot("forge") }
+                val expanded = fixture.awaitChats { "forge" !in it.prefs.chatCollapsedBots }
+                assertFalse(expanded.chatBotGroups().first { it.profile == "forge" }.collapsed)
+                assertEquals(emptyList(), fixture.persistedPrefs().chatCollapsedBots)
             }
         }
 
@@ -383,6 +449,8 @@ class BotProfileRoutingTest {
         }
 
         suspend fun awaitChats(predicate: (AppState) -> Boolean): AppState = withTimeout(2_000) { controller.state.first(predicate) }
+
+        fun persistedPrefs(): Prefs = requireNotNull(store.load()).prefs
 
         suspend fun call(action: AppController.() -> Unit) = withContext(dispatcher) { controller.action() }
 

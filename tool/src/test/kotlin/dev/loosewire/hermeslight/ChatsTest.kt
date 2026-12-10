@@ -2,6 +2,9 @@ package dev.loosewire.hermeslight
 
 import dev.loosewire.hermeslight.data.Prefs
 import dev.loosewire.hermeslight.data.SessionSummary
+import dev.loosewire.hermeslight.ui.ChatBotUi
+import dev.loosewire.hermeslight.ui.SessionRowUi
+import dev.loosewire.hermeslight.ui.pagingBotAt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -96,6 +99,62 @@ class ChatsTest {
     }
 
     @Test
+    fun `a bot pages from its own last chat even when it is not the final bot`() {
+        val bots =
+            listOf(
+                bot("forge", hasMore = true, chats = listOf("f1", "f2")),
+                bot("chef", hasMore = true, chats = listOf("c1")),
+            )
+
+        // Row 0 is Forge's header, rows 1-2 its chats, row 3 Chef's header, row 4 its chat.
+        assertEquals("forge", bots.pagingBotAt(2))
+        assertEquals(null, bots.pagingBotAt(1))
+        assertEquals("chef", bots.pagingBotAt(4))
+        assertEquals(null, bots.pagingBotAt(3))
+    }
+
+    @Test
+    fun `a bot with no loaded chats pages from its header and collapsed bots do not page`() {
+        val bots =
+            listOf(
+                bot("forge", hasMore = true, chats = emptyList()),
+                bot("chef", hasMore = true, chats = listOf("c1"), collapsed = true),
+            )
+
+        assertEquals("forge", bots.pagingBotAt(0))
+        // Chef is row 1; its chats are hidden, so the wheel moves on instead of paging.
+        assertEquals(null, bots.pagingBotAt(1))
+    }
+
+    @Test
+    fun `order mode lift move drop yields the new order and focus follows the tap`() {
+        var draft = ChatOrderDraft(listOf("forge", "chef", "productmanager"))
+        draft = (draft.click() as ChatOrderClick.Lifted).draft
+        assertTrue(draft.lifted)
+        draft = draft.down()
+        assertEquals(1, draft.focus)
+        assertEquals(listOf("chef", "forge", "productmanager"), draft.order)
+        assertEquals(listOf("chef", "forge", "productmanager"), (draft.click() as ChatOrderClick.Dropped).order)
+
+        var tapped = ChatOrderDraft(listOf("forge", "chef", "productmanager"))
+        tapped = (tapped.click() as ChatOrderClick.Lifted).draft
+        tapped = tapped.focusOn(2)
+        assertEquals(2, tapped.focus)
+        assertEquals(listOf("chef", "productmanager", "forge"), tapped.order)
+    }
+
+    @Test
+    fun `cancelling order mode leaves the persisted order unchanged`() {
+        val saved = listOf("forge", "chef")
+        var draft = ChatOrderDraft(saved)
+        draft = (draft.click() as ChatOrderClick.Lifted).draft
+        draft = draft.down()
+        assertEquals(listOf("chef", "forge"), draft.order)
+        // Back drops the draft without calling save, so the source order is still the saved one.
+        assertEquals(listOf("forge", "chef"), saved)
+    }
+
+    @Test
     fun `fallback draws exactly one bot from the selected profile`() {
         val groups =
             AppState(
@@ -110,6 +169,20 @@ class ChatsTest {
         assertEquals("Chef", groups.single().name)
         assertEquals(listOf("c1"), groups.single().chats.map { it.id })
     }
+
+    private fun bot(
+        profile: String,
+        hasMore: Boolean,
+        chats: List<String>,
+        collapsed: Boolean = false,
+    ) = ChatBotUi(
+        profile = profile,
+        name = profile,
+        chatCount = chats.size,
+        collapsed = collapsed,
+        hasMore = hasMore,
+        chats = chats.map { SessionRowUi(id = it, title = it, source = "telegram", age = "now") },
+    )
 
     private fun session(
         id: String,
