@@ -1,6 +1,6 @@
 # Gateway transport
 
-
+## Requirements
 
 ### Requirement: The app speaks the canonical gateway protocol
 
