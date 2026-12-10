@@ -3467,7 +3467,8 @@ internal class AppController(
         val id = sessionResolver.create(Endpoint.parse(saved.endpoint), provisionalId, selectedProfile(saved))
         check(epoch == connectionEpoch && foreground) { "Connection changed — session creation outcome unknown" }
         check(sessionResolver.verifiedMessages(id) != null) {
-            "Session $id not found on the dashboard — reopen from Chats or create a new chat"
+            val where = selectedProfile(saved)?.let { " on profile $it" }.orEmpty()
+            "Session $id was created but is not readable$where — reopen from Chats or create again"
         }
         return id
     }

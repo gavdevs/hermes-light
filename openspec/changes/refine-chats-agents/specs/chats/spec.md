@@ -47,23 +47,23 @@ and no profile SHALL be hidden by a stale entry.
 - **WHEN** the dashboard lists a profile absent from the saved order
 - **THEN** it is drawn after the known bots, not dropped
 
-### Requirement: Search, new chat and row actions keep working
+### Requirement: Search and row actions keep working
 
 Search SHALL keep filtering across every bot's chats and SHALL be reachable from a visible `Search
-chats` row that is the first row and the first wheel stop. New chat SHALL create on the agent the
-owner last focused or tapped, and its row SHALL name that agent; with no agent in context it SHALL
-create on the default agent and say so. Rename/delete SHALL remain reachable from a chat row by
-long-press and wheel hold.
+chats` row that is the first row and the first wheel stop. There SHALL be no separate New chat row:
+a chat is created only from an agent's own add control, which SHALL create on that agent. When
+creation fails, the error SHALL name the agent whose profile was tried. Rename/delete SHALL remain
+reachable from a chat row by long-press and wheel hold.
 
 #### Scenario: Tapping the header's add icon
 
 - **WHEN** the owner taps the `ADD` icon on a bot header
 - **THEN** a chat is created on that agent's profile and opened
 
-#### Scenario: New chat names its agent
+#### Scenario: A failed create names the agent
 
-- **WHEN** a bot header has been focused or tapped and the owner wheels to the New chat row
-- **THEN** the row reads `New chat in <agent>` and creates there
+- **WHEN** creation on an agent's profile cannot be verified
+- **THEN** the error says which profile was tried, not that creation simply failed
 
 #### Scenario: Search from the wheel or from touch
 

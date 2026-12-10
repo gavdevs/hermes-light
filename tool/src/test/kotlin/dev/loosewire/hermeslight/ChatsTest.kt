@@ -133,7 +133,7 @@ class ChatsTest {
     }
 
     @Test
-    fun `search chats is the first focusable row and activating it enters search`() {
+    fun `search chats is the only chrome row before the agents`() {
         val rows = listOf(bot("forge", hasMore = false, chats = listOf("f1"))).focusRows()
         val stops = chatsFocusStops(rows)
 
@@ -141,7 +141,6 @@ class ChatsTest {
         assertEquals(
             listOf(
                 ChatsFocusStop.Search,
-                ChatsFocusStop.NewChat,
                 ChatsFocusStop.Bot(0),
                 ChatsFocusStop.Bot(1),
             ),
@@ -149,7 +148,7 @@ class ChatsTest {
         )
         assertEquals(ChatsRowAction.Search, stops.first().action(rows))
         assertEquals(
-            listOf(ChatsFocusStop.Search, ChatsFocusStop.NewChat),
+            listOf(ChatsFocusStop.Search),
             chatsFocusStops(emptyList()),
         )
     }

@@ -124,26 +124,25 @@ internal fun ChatRow.key(): String =
 internal sealed interface ChatsFocusStop {
     data object Search : ChatsFocusStop
 
-    data object NewChat : ChatsFocusStop
-
     /** A bot row addressed by its index in the flattened header/chat list. */
     data class Bot(
         val row: Int,
     ) : ChatsFocusStop
 }
 
-/** Search first, then New chat, then every bot row. Agents are headers here and nowhere else. */
+/**
+ * Search first, then every bot row. Creating a chat belongs to the agent's own add icon, so there is
+ * no separate New chat row to focus — an agent row is the only place a chat is born.
+ */
 internal fun chatsFocusStops(rows: List<ChatRow>): List<ChatsFocusStop> =
     buildList {
         add(ChatsFocusStop.Search)
-        add(ChatsFocusStop.NewChat)
         rows.indices.forEach { add(ChatsFocusStop.Bot(it)) }
     }
 
 /** What activating a focus stop does. */
 internal enum class ChatsRowAction {
     Search,
-    NewChat,
     ToggleBot,
     OpenChat,
     None,
@@ -152,7 +151,6 @@ internal enum class ChatsRowAction {
 internal fun ChatsFocusStop.action(rows: List<ChatRow>): ChatsRowAction =
     when (this) {
         ChatsFocusStop.Search -> ChatsRowAction.Search
-        ChatsFocusStop.NewChat -> ChatsRowAction.NewChat
         is ChatsFocusStop.Bot ->
             when (rows.getOrNull(row)) {
                 is ChatRow.Header -> ChatsRowAction.ToggleBot

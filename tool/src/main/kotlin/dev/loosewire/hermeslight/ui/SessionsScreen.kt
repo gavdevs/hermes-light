@@ -76,8 +76,6 @@ fun SessionsScreen(
 
     var orderDraft by remember(state.profileId) { mutableStateOf<ChatOrderDraft?>(null) }
     val ordering = orderDraft != null
-    // The agent a new chat belongs to: set by focusing or tapping a header, kept for this visit.
-    var agentInContext by remember(state.profileId, entryRevision) { mutableStateOf<String?>(null) }
     var orderSaved by remember(state.profileId) { mutableStateOf(false) }
 
     val visibleChatCount = state.bots.sumOf { it.chats.size }
@@ -92,24 +90,12 @@ fun SessionsScreen(
     fun stopKey(stop: ChatsFocusStop): String =
         when (stop) {
             ChatsFocusStop.Search -> "search"
-            ChatsFocusStop.NewChat -> "new-chat"
             is ChatsFocusStop.Bot -> rows.getOrNull(stop.row)?.key() ?: "row:${stop.row}"
         }
-
-    fun botAt(stop: ChatsFocusStop): String? =
-        (stop as? ChatsFocusStop.Bot)
-            ?.let { rows.getOrNull(it.row) }
-            ?.bot
-            ?.profile
-            ?.takeIf { it.isNotBlank() }
-
-    fun agentLabel(profile: String): String = state.bots.firstOrNull { it.profile == profile }?.name ?: profile
 
     fun moveFocus(stop: ChatsFocusStop) {
         focus = stop
         focusKey = stopKey(stop)
-        // Remembering the agent is what makes New chat land somewhere specific instead of defaulting.
-        botAt(stop)?.let { agentInContext = it }
     }
 
     fun stopIndex(stop: ChatsFocusStop): Int = stops.indexOf(stop).takeIf { it >= 0 } ?: 0
@@ -328,7 +314,6 @@ fun SessionsScreen(
             val botRow = (focus as? ChatsFocusStop.Bot)?.let { rows.getOrNull(it.row) }
             when (focus.action(rows)) {
                 ChatsRowAction.Search -> searching = true
-                ChatsRowAction.NewChat -> if (!state.creating) actions.onNewSession(agentInContext)
                 ChatsRowAction.ToggleBot -> botRow?.let { actions.onToggleBot(it.bot.profile) }
                 ChatsRowAction.OpenChat -> (botRow as? ChatRow.Chat)?.let { actions.onOpenSession(it.chat.id) }
                 ChatsRowAction.None -> Unit
@@ -381,28 +366,11 @@ fun SessionsScreen(
                 )
             }
 
-            FocusRow(
-                focused = focus == ChatsFocusStop.NewChat,
-                enabled = !state.creating,
-                onClick = { if (!state.creating) actions.onNewSession(agentInContext) },
-            ) {
-                LightText(
-                    text =
-                        when {
-                            state.creating -> "creating chat…"
-                            agentInContext != null -> "New chat in ${agentLabel(agentInContext!!)}"
-                            else -> "New chat"
-                        },
-                    variant = LightTextVariant.Copy,
-                    maxLines = 1,
-                )
-            }
-
             when {
                 state.loading && rows.isEmpty() -> HintLine("loading chats…")
                 state.query.isNotEmpty() && rows.isEmpty() -> HintLine("no chats match")
                 state.loadError != null -> HintLine(state.loadError)
-                rows.isEmpty() -> HintLine("No chats yet · turn down for New chat")
+                rows.isEmpty() -> HintLine("No chats yet · tap an agent's add icon")
             }
 
             LazyColumn(
@@ -417,12 +385,7 @@ fun SessionsScreen(
                         is ChatRow.Header ->
                             FocusRow(
                                 focused = focus == ChatsFocusStop.Bot(index),
-                                onClick = {
-                                    row.bot.profile
-                                        .takeIf { it.isNotBlank() }
-                                        ?.let { agentInContext = it }
-                                    actions.onToggleBot(row.bot.profile)
-                                },
+                                onClick = { actions.onToggleBot(row.bot.profile) },
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -453,13 +416,14 @@ fun SessionsScreen(
                                         icon = LightIcons.ADD,
                                         modifier =
                                             Modifier
-                                                .padding(start = 0.6f.gridUnitsAsDp())
-                                                .size(1.2f.gridUnitsAsDp())
+                                                // A full two-unit hit area: a miss here used to fall
+                                                // through to the row and silently toggle the agent.
+                                                .size(2f.gridUnitsAsDp())
                                                 .lightClickable {
-                                                    val target = row.bot.profile.takeIf { it.isNotBlank() }
-                                                    agentInContext = target
-                                                    if (!state.creating) actions.onNewSession(target)
-                                                },
+                                                    if (!state.creating) {
+                                                        actions.onNewSession(row.bot.profile.takeIf { it.isNotBlank() })
+                                                    }
+                                                }.padding(0.4f.gridUnitsAsDp()),
                                         contentDescription = "New chat in ${row.bot.name}",
                                     )
                                 }
