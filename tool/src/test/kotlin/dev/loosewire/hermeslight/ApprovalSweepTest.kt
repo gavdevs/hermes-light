@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -150,11 +151,53 @@ class ApprovalSweepTest {
             }
         }
 
+    @Test
+    fun `a restored approval answers with the four canonical keys`() =
+        runBlocking {
+            Fixture().use { fixture ->
+                fixture.fenced.set(true)
+                fixture.start()
+                fixture.open("s")
+                val decision =
+                    fixture.state.conversations
+                        .getValue("s")
+                        .approvals
+                        .single()
+                assertEquals(DecisionStatus.PENDING, decision.status)
+                // The sweep that runs after the resume lists the same request without fences; the
+                // recovered pair must survive it.
+                assertEquals("req-s-runtime", decision.request.promptId)
+                assertEquals(4, decision.request.executionGeneration)
+
+                fixture.call { activate("s", "approval:req-s-runtime:once") {} }
+                fixture.drain()
+
+                val params = fixture.respondParams.single()
+                assertEquals(setOf("session_id", "execution_generation", "prompt_id", "choice"), params.keys)
+                assertEquals("req-s-runtime", params.getValue("prompt_id").jsonPrimitive.content)
+                assertEquals("4", params.getValue("execution_generation").jsonPrimitive.content)
+                assertEquals("once", params.getValue("choice").jsonPrimitive.content)
+                assertEquals(
+                    DecisionStatus.SETTLED,
+                    fixture.state.conversations
+                        .getValue("s")
+                        .approvals
+                        .single()
+                        .status,
+                )
+            }
+        }
+
     private class Fixture : AutoCloseable {
         val active = AtomicReference<List<Pair<String, String>>>(emptyList())
         val rejection = AtomicReference<Pair<Int, String>?>(null)
         val asked = CopyOnWriteArrayList<String>()
         val methods = CopyOnWriteArrayList<String>()
+
+        /** Resume returns the canonical fences for the waiting approval, as a real gateway does. */
+        val fenced = AtomicReference(false)
+        val respondParams = CopyOnWriteArrayList<JsonObject>()
+        suspend fun drain() = awaitSweep()
         private val socket =
             TestWebSocketServer(connections = 2) { ws, _ ->
                 ws.sendText("""{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{}}}""")
@@ -171,7 +214,15 @@ class ApprovalSweepTest {
                     methods += method
                     val result =
                         when (method) {
-                            "session.resume" -> """{"session_id":"$session-runtime"}"""
+                            "session.resume" ->
+                                if (fenced.get()) {
+                                    """{"session_id":"$session-runtime","prompts":[{"kind":"approval",
+                                        "prompt_id":"req-$session-runtime","execution_generation":4,
+                                        "command":"rm -rf build","description":"recursive delete",
+                                        "choices":["once","deny"]}]}"""
+                                } else {
+                                    """{"session_id":"$session-runtime"}"""
+                                }
                             "session.active_list" -> {
                                 val rows =
                                     active.get().joinToString(",") { (key, status) ->
@@ -189,6 +240,10 @@ class ApprovalSweepTest {
                                     continue
                                 }
                                 """{"approvals":[{"request_id":"req-$session","description":"Proceed?","choices":["once","deny"]}]}"""
+                            }
+                            "approval.respond" -> {
+                                respondParams += root.getValue("params").jsonObject
+                                """{"status":"resolved"}"""
                             }
                             else -> "{}"
                         }

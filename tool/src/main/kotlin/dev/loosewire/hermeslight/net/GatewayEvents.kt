@@ -379,6 +379,44 @@ object GatewayEventParser {
         }
     }
 
+    /**
+     * Recover a waiting approval from a `session.resume` snapshot.
+     *
+     * `approval.pending` names an approval but carries none of the fences the canonical
+     * `approval.respond` frame needs, so an approval learned only from that projection can never be
+     * answered. The resume snapshot is the surface that still holds them: its `prompts` array and
+     * an `open_requests` entry carry `prompt_id` with `execution_generation`, the same pair the
+     * clarify recovery above reads. A payload missing either fence is not recovered — the card
+     * stays, and the press states why it cannot be answered.
+     */
+    internal fun recoveredApprovals(
+        result: JsonObject,
+        sessionId: String?,
+    ): List<GatewayEvent.ApprovalRequested> {
+        if (sessionId.isNullOrBlank()) return emptyList()
+
+        fun recover(payload: JsonObject): GatewayEvent.ApprovalRequested? =
+            parseApprovalRequested(payload, sessionId).takeIf {
+                !it.requestId.isNullOrBlank() && !it.promptId.isNullOrBlank() && it.executionGeneration != null
+            }
+
+        val open =
+            (result["open_requests"] as? JsonArray).orEmpty().mapNotNull { item ->
+                val request = item as? JsonObject ?: return@mapNotNull null
+                val method = request.stringOrNull("method")
+                if (method != "approval" && method != "approval.request") return@mapNotNull null
+                val payload = request.objectOrNull("params") ?: return@mapNotNull null
+                if (payload.stringOrNull("session_id") != sessionId) return@mapNotNull null
+                recover(payload)
+            }
+        if (open.isNotEmpty()) return open
+        return (result["prompts"] as? JsonArray).orEmpty().mapNotNull { item ->
+            val prompt = item as? JsonObject ?: return@mapNotNull null
+            if (prompt.stringOrNull("kind") != "approval") return@mapNotNull null
+            recover(prompt)
+        }
+    }
+
     private fun parseFrame(
         raw: String,
         json: Json,
