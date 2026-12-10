@@ -193,6 +193,23 @@ sealed interface GatewayEvent {
         override val sessionId: String?,
     ) : GatewayEvent
 
+    /**
+     * `request.cancel`: the owner withdrew one open server→client request. Only the prompt with
+     * this frame id closes; every other question stays answerable.
+     */
+    data class RequestCancelled(
+        val requestId: String,
+        val method: String?,
+        val reason: String?,
+        override val sessionId: String?,
+    ) : GatewayEvent
+
+    /** The owner's replay window could not cover the gap; the caller resumes for a snapshot. */
+    data class ReplayGap(
+        val latestSequence: Long?,
+        override val sessionId: String?,
+    ) : GatewayEvent
+
     data class Process(
         val type: String,
         val payload: JsonObject,
@@ -422,6 +439,80 @@ object GatewayEventParser {
         }
     }
 
+    /** One `session.events.since` answer: the missed events and any prompts still open. */
+    data class ReplayWindow(
+        val events: List<GatewayEvent>,
+        val openRequests: List<GatewayEvent>,
+        val latestSequence: Long,
+        val truncated: Boolean,
+        val snapshotRequired: Boolean,
+    )
+
+    internal fun replayWindow(
+        result: JsonObject,
+        sessionId: String,
+    ): ReplayWindow {
+        val events =
+            (result["events"] as? JsonArray).orEmpty().mapNotNull { item ->
+                val event = item as? JsonObject ?: return@mapNotNull null
+                val type = event.stringOrNull("type") ?: return@mapNotNull null
+                parseEvent(type, event, event.toString())
+            }
+        val open =
+            (result["open_requests"] as? JsonArray).orEmpty().mapNotNull { item ->
+                val request = item as? JsonObject ?: return@mapNotNull null
+                val method = request.stringOrNull("method") ?: return@mapNotNull null
+                if (method !in setOf("approval", "clarify")) return@mapNotNull null
+                val id = request.stringOrNull("id") ?: return@mapNotNull null
+                val params = request.objectOrNull("params") ?: JsonObject(emptyMap())
+                projectServerRequestEvent(method, params, request.toString(), id)
+            }
+        val truncated = result.booleanOrNull("truncated") ?: false
+        val snapshotRequired = result.booleanOrNull("snapshot_required") ?: false
+        val latest = result.longOrNull("latest_seq") ?: 0L
+        val eventsWithGap = events + if (truncated || snapshotRequired) listOf(GatewayEvent.ReplayGap(latest, sessionId)) else emptyList()
+        return ReplayWindow(eventsWithGap, open, latest, truncated, snapshotRequired)
+    }
+
+    /**
+     * The live turn a resume snapshot carries, projected as the events that rebuild its bubbles.
+     * The user row comes from the persisted transcript; only assistant text is emitted, so a
+     * reconnect cannot duplicate the prompt. A non-human `display_kind` is not shown at all.
+     */
+    internal fun inflightEvents(
+        snapshot: JsonObject,
+        sessionId: String?,
+    ): List<GatewayEvent> {
+        if (sessionId.isNullOrBlank()) return emptyList()
+        val inflight = snapshot.objectOrNull("inflight")
+        if (inflight != null) {
+            val displayKind = inflight.stringOrNull("display_kind")
+            if (displayKind == "hidden") return emptyList()
+            val assistant = inflight.stringOrNull("assistant").orEmpty()
+            val user = inflight.stringOrNull("user").orEmpty()
+            val streaming = inflight.booleanOrNull("streaming") ?: false
+            val error = inflight.stringOrNull("error")
+            val result = mutableListOf<GatewayEvent>()
+            if (user.isNotBlank() || assistant.isNotBlank()) {
+                result += GatewayEvent.MessageStart(turnId = null, sessionId = sessionId)
+                if (assistant.isNotBlank()) result += GatewayEvent.MessageDelta(assistant, sessionId)
+            }
+            if (!streaming) {
+                when {
+                    error != null -> result += GatewayEvent.Failure(error, sessionId)
+                    result.isNotEmpty() -> result += GatewayEvent.Done(sessionId)
+                }
+            }
+            return result
+        }
+        val started =
+            (snapshot["pending"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.any {
+                it.stringOrNull("status") == "started"
+            }
+        if (!started) return emptyList()
+        return listOf(GatewayEvent.MessageStart(turnId = null, sessionId = sessionId))
+    }
+
     private fun parseFrame(
         raw: String,
         json: Json,
@@ -528,6 +619,14 @@ object GatewayEventParser {
                     executionGeneration = payload.intOrNull("execution_generation"),
                 )
             }
+
+            "request.cancel" ->
+                GatewayEvent.RequestCancelled(
+                    requestId = payload.stringOrNull("id") ?: return GatewayEvent.Unknown(type, raw),
+                    method = payload.stringOrNull("method"),
+                    reason = payload.stringOrNull("reason"),
+                    sessionId = sessionId,
+                )
 
             "session.status" -> {
                 val status = payload.stringOrNull("status")

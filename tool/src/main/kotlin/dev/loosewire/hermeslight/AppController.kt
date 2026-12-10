@@ -199,6 +199,9 @@ internal class AppController(
     private val eventRevisions = mutableMapOf<String, Long>()
     private val activityRevisions = mutableMapOf<String, Long>()
     private val queuedChecks = mutableMapOf<String, Job>()
+
+    /** Latest canonical prompt/replay fence per stored session, learned from resume/session.info. */
+    private val executionGenerations = mutableMapOf<String, Int>()
     private val refreshJobs = mutableMapOf<String, Job>()
     private var attentionJob: Job? = null
     private var missingApprovalSessions = mutableSetOf<String>()
@@ -304,6 +307,9 @@ internal class AppController(
                                 resumeQueuedChecks()
                                 refreshAttention()
                             }
+                        }
+                        is GatewayState.Unsupported -> {
+                            handshake?.completeExceptionally(IllegalStateException(state.message))
                         }
                         else -> Unit
                     }
@@ -672,7 +678,13 @@ internal class AppController(
                                     owner,
                                     onSnapshot = { snapshot ->
                                         if (epoch == connectionEpoch) {
-                                            adoptModelSnapshot(storedId(target), snapshot)
+                                            val stored = storedId(target)
+                                            (snapshot["execution_generation"] as? JsonPrimitive)
+                                                ?.content
+                                                ?.toIntOrNull()
+                                                ?.let { executionGenerations[stored] = it }
+                                            adoptModelSnapshot(stored, snapshot)
+                                            adoptResumeMessages(stored, snapshot)
                                         }
                                     },
                                 ) { event ->
@@ -2653,7 +2665,14 @@ internal class AppController(
                 resume = { stored -> runtime.resume(stored) },
                 interrupt = { id ->
                     check(epoch == connectionEpoch) { "Dashboard connection changed before the turn was stopped" }
-                    sessionRequest("session.interrupt", buildJsonObject { put("session_id", id) })
+                    val generation = executionGenerations[storedId(id)]
+                    sessionRequest(
+                        "session.interrupt",
+                        buildJsonObject {
+                            put("session_id", id)
+                            generation?.let { put("execution_generation", it) }
+                        },
+                    )
                 },
                 pollRunning = {
                     check(epoch == connectionEpoch) { "Dashboard connection changed before live state was checked" }
@@ -2706,6 +2725,30 @@ internal class AppController(
         choice: String,
     ) {
         val id = approval.request.requestId
+        val normalized = choice.trim().lowercase()
+        // Canonical owners ask with a JSON-RPC request and expect the answer on the same id:
+        // `ApprovalResult {choice}` carries no session/prompt fences because the id is the fence.
+        val directId = id?.takeIf(gateway::hasServerRequest)
+        if (directId != null && normalized in approval.allowedChoices()) {
+            updateConversation(session) { it.markApprovalSending(id, normalized) }
+            scope.launch {
+                try {
+                    val delivered =
+                        gateway.respondToRequest(
+                            directId,
+                            buildJsonObject { put("choice", normalized) },
+                        )
+                    if (!delivered) error("Approval response could not be delivered")
+                    mutable.update { it.settleApproval(session, id) }
+                    refreshAttention()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    updateConversation(session) { it.markApprovalError(id, error.message ?: "Approval response failed") }
+                }
+            }
+            return
+        }
         val params = approval.respondParams(choice, runtimeId(approval.request.sessionId ?: session))
         if (params == null) {
             // A terminal or already-sending decision ignores the press. A still-pending one that
@@ -2951,6 +2994,76 @@ internal class AppController(
     ) {
         val answers = clarify.answerMap() + supplied
         val target = clarify.request.sessionId ?: session
+        val directId = clarify.request.clarifyId?.takeIf(gateway::hasServerRequest)
+        if (directId != null) {
+            val unanswered = clarify.questions().filter { it.id !in clarify.lockedAnswers }
+            if (unanswered.isEmpty() || unanswered.any { answers[it.id].isNullOrBlank() }) return
+            val key = clarify.rowKey()
+            val shown =
+                clarify
+                    .questions()
+                    .mapNotNull { question ->
+                        answers[question.id]?.let { question.id to if (question.secure) "•••• sent" else it }
+                    }.toMap()
+            updateConversation(session) {
+                it.copy(
+                    clarifications =
+                        it.clarifications.map { row ->
+                            if (row.rowKey() == key) row.copy(status = DecisionStatus.SENDING, settledAnswers = shown) else row
+                        },
+                )
+            }
+            val epoch = connectionEpoch
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    val payload =
+                        buildJsonObject {
+                            put(
+                                "answers",
+                                buildJsonObject {
+                                    unanswered.forEach { question ->
+                                        put(question.id, answers.getValue(question.id))
+                                    }
+                                },
+                            )
+                        }
+                    if (!gateway.respondToRequest(directId, payload)) error("Answer could not be delivered")
+                    if (epoch != connectionEpoch) return@launch
+                    updateConversation(session) {
+                        it.copy(
+                            clarifications =
+                                it.clarifications.map { row ->
+                                    if (row.rowKey() == key) {
+                                        row.copy(
+                                            status = DecisionStatus.SETTLED,
+                                            settledAnswers = shown,
+                                            selectedChoices = emptyMap(),
+                                            freeText = emptyMap(),
+                                            error = null,
+                                        )
+                                    } else {
+                                        row
+                                    }
+                                },
+                        )
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (epoch == connectionEpoch) {
+                        updateConversation(session) {
+                            it.copy(
+                                clarifications =
+                                    it.clarifications.map { row ->
+                                        if (row.rowKey() == key) row.copy(status = DecisionStatus.PENDING, error = error.message) else row
+                                    },
+                            )
+                        }
+                    }
+                }
+            }
+            return
+        }
         val calls = clarify.responseCalls(runtimeId(target), answers)
         val call = calls.singleOrNull() ?: return
         val epoch = connectionEpoch
@@ -3252,12 +3365,61 @@ internal class AppController(
         return selected
     }
 
+    /**
+     * A canonical resume carries the transcript projection itself (no REST bootstrap): the
+     * display rows when the owner sends them, otherwise the stored rows. Tool detail that only
+     * the REST projection carried is left for the paging read; the thread's own rows are never
+     * invented here.
+     */
+    private fun adoptResumeMessages(
+        storedSession: String,
+        snapshot: JsonObject,
+    ) {
+        val selected = mutable.value.selectedSession ?: return
+        if (storedId(selected) != storedSession) return
+        val rows =
+            (snapshot["display_messages"] as? kotlinx.serialization.json.JsonArray)
+                ?: (snapshot["messages"] as? kotlinx.serialization.json.JsonArray)
+                ?: return
+        val mapped =
+            rows.mapIndexedNotNull { index, element ->
+                val row = element as? JsonObject ?: return@mapIndexedNotNull null
+                val role = (row["role"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+                val text = (row["text"] as? JsonPrimitive)?.content.orEmpty()
+                if (text.isBlank() && role == "assistant") return@mapIndexedNotNull null
+                TranscriptMessage(
+                    rowId = (row["row_id"] as? JsonPrimitive)?.content?.toIntOrNull() ?: index,
+                    role = role,
+                    text = text,
+                    reasoning = (row["reasoning"] as? JsonPrimitive)?.content,
+                    type = (row["type"] as? JsonPrimitive)?.content,
+                    toolCallId = (row["tool_call_id"] as? JsonPrimitive)?.content,
+                    timestampEpochMs = (row["timestamp"] as? JsonPrimitive)?.content?.toLongOrNull(),
+                    displayKind = (row["display_kind"] as? JsonPrimitive)?.content,
+                    toolName = (row["name"] as? JsonPrimitive)?.content,
+                )
+            }
+        if (mapped.isEmpty()) return
+        mutable.update {
+            if (it.selectedSession == selected) {
+                it.copy(messages = mapped, threadHasOlder = false, threadHasNewer = false)
+            } else {
+                it
+            }
+        }
+    }
+
     private fun receive(
         event: GatewayEvent,
         session: String? = event.sessionId?.let(::storedId),
     ) {
         if (event is GatewayEvent.Failure) diagnostics.error("gateway")
-        if (event is GatewayEvent.SessionInfo) adoptModelEvent(event, session)
+        if (event is GatewayEvent.SessionInfo) {
+            adoptModelEvent(event, session)
+            event.executionGeneration?.let { generation ->
+                session?.let { executionGenerations[storedId(it)] = generation }
+            }
+        }
         if (menuVisible && event is GatewayEvent.Change) {
             if (event.type == "cron.changed" || event.type == "sessions.changed") loadMenu()
             if (event.type == "sessions.changed") loadBots()

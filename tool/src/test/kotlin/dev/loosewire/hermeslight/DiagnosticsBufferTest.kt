@@ -143,7 +143,11 @@ class DiagnosticsBufferTest {
 
         failures.forEach { buffer.rpc("session.resume", it) }
 
-        val lines = buffer.snapshot().map { it.line() }
+        val lines =
+            buffer
+                .snapshot()
+                .map { it.line() }
+                .filterNot { it.contains("method=runtime.describe") || it.contains("method=client.capabilities") }
         assertTrue(lines[0].contains("status=not-connected code=none message=not-sent"))
         assertTrue(lines[1].contains("status=timeout code=none message=outcome-unknown"))
         assertTrue(lines[2].contains("status=connection-lost code=none message=outcome-unknown"))
@@ -199,7 +203,11 @@ class DiagnosticsBufferTest {
         for (secret in secrets) {
             assertFalse(report.contains(secret), "sensitive value reached the report: $secret")
         }
-        val lines = buffer.snapshot().map { it.line() }
+        val lines =
+            buffer
+                .snapshot()
+                .map { it.line() }
+                .filterNot { it.contains("method=runtime.describe") || it.contains("method=client.capabilities") }
         assertTrue(lines[0].contains("method=prompt.submit"))
         assertTrue(lines[0].contains("code=4001"))
         assertTrue(lines[1].contains("method=invalid-method"))
@@ -266,7 +274,11 @@ class DiagnosticsBufferTest {
                         gateway.request("prompt.submit", params("""{"text":"private prompt body"}"""))
                     }
 
-                    val lines = buffer.snapshot().map { it.line() }
+                    val lines =
+                        buffer
+                            .snapshot()
+                            .map { it.line() }
+                            .filterNot { it.contains("method=runtime.describe") || it.contains("method=client.capabilities") }
                     assertEquals(2, lines.size)
                     assertTrue(lines[0].contains("method=session.create status=ok"))
                     assertTrue(lines[1].contains("method=prompt.submit status=rejected code=4001"))
@@ -307,7 +319,11 @@ class DiagnosticsBufferTest {
                     gateway.request("prompt.submit", params("""{"text":"never sent"}"""))
                 }
 
-                val lines = buffer.snapshot().map { it.line() }
+                val lines =
+                    buffer
+                        .snapshot()
+                        .map { it.line() }
+                        .filterNot { it.contains("method=runtime.describe") || it.contains("method=client.capabilities") }
                 assertEquals(1, lines.size)
                 assertTrue(lines.single().contains("method=prompt.submit status=not-connected"))
                 assertFalse(lines.single().contains("never sent"))

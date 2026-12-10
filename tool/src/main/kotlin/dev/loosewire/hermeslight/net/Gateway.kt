@@ -9,6 +9,10 @@ package dev.loosewire.hermeslight.net
 
 import android.util.Log
 import dev.loosewire.hermeslight.DiagnosticsBuffer
+import dev.loosewire.hermeslight.net.contract.CanonicalMethods
+import dev.loosewire.hermeslight.net.contract.CanonicalWire
+import dev.loosewire.hermeslight.net.contract.ClientCapabilitiesParams
+import dev.loosewire.hermeslight.net.contract.RuntimeDescribeResult
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +36,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.util.UUID
 import kotlin.coroutines.resumeWithException
 import kotlin.math.ceil
 import kotlin.math.ln
@@ -59,6 +64,14 @@ sealed interface GatewayState {
         val message: String,
         val attempt: Int = 1,
         val delayMillis: Long = 0L,
+    ) : GatewayState
+
+    /**
+     * The dashboard negotiated no `hermes-gateway-v1` subprotocol. This is terminal for the
+     * connection: the app states one line and never falls back to the legacy frame dialect.
+     */
+    data class Unsupported(
+        val message: String,
     ) : GatewayState
 }
 
@@ -306,6 +319,9 @@ class Gateway(
     private var manualDisconnect: Boolean = false
     private var requestSequence: Long = 0
     private val pendingCalls = mutableMapOf<String, PendingCall>()
+    private var runtime: RuntimeDescribeResult? = null
+    private var negotiatedProtocol: String? = null
+    private val openServerRequests = mutableSetOf<String>()
 
     fun connect(connection: GatewayConnection) {
         val previous: WebSocket?
@@ -326,6 +342,9 @@ class Gateway(
             dialJob?.cancel()
             dialJob = null
             capabilitiesSentGeneration = -1
+            runtime = null
+            negotiatedProtocol = null
+            openServerRequests.clear()
             outstanding = takePendingCallsLocked()
             previous = socket
             socket = null
@@ -398,6 +417,7 @@ class Gateway(
         method: String,
         params: JsonObject = JsonObject(emptyMap()),
         timeoutMillis: Long = DEFAULT_REQUEST_TIMEOUT_MILLIS,
+        duringHandshake: Boolean = false,
     ): JsonElement? {
         require(method.isNotBlank()) { "method must not be blank" }
         require(timeoutMillis > 0) { "timeoutMillis must be positive" }
@@ -406,7 +426,7 @@ class Gateway(
         val webSocket: WebSocket
         synchronized(lock) {
             val active = socket
-            if (!connected || !foreground || manualDisconnect || active == null) {
+            if ((!connected && !duringHandshake) || !foreground || manualDisconnect || active == null) {
                 throw rpcFailure(
                     method = method,
                     message = "Not connected to the dashboard — $method was not sent",
@@ -430,7 +450,7 @@ class Gateway(
                     val call = PendingCall(method, socketGeneration, params, continuation)
                     val registered =
                         synchronized(lock) {
-                            if (connected &&
+                            if ((connected || duringHandshake) &&
                                 foreground &&
                                 !manualDisconnect &&
                                 socketGeneration == generation &&
@@ -486,13 +506,14 @@ class Gateway(
     }
 
     /**
-     * Resume the stored session [storedTipId] as the Desktop surface and return the runtime
-     * session id the dashboard is now serving.
+     * Resume the stored session [storedTipId] on the canonical wire and return the runtime id the
+     * dashboard is now serving.
      *
-     * [storedTipId] is the stored latest descendant, not a runtime id. REST hydration supplies
-     * the transcript, so the resume reply omits messages. The dashboard may mint a runtime id
-     * that differs from [storedTipId]; callers must use the returned value and never fall back to
-     * the stored id. A reply without a nonblank string `session_id` is a failure.
+     * The canonical resume asks for the display projection, so the snapshot carries the rows the
+     * thread renders; [onSnapshot] receives it. Open prompts arrive both as `open_requests` and as
+     * `prompts`, and the live turn arrives as `inflight` (or as a started `pending` admission on
+     * owners that project it that way); both are emitted as events so the reopened thread shows
+     * exactly what the owner will persist.
      */
     suspend fun resumeSession(
         storedTipId: String,
@@ -504,31 +525,57 @@ class Gateway(
         val params =
             buildJsonObject {
                 put("session_id", storedTipId)
-                put("source", SESSION_SOURCE)
-                put("omit_messages", true)
+                put("display_projection", true)
                 profile?.takeIf { it.isNotBlank() }?.let { put("profile", it) }
             }
-        val result = request("session.resume", params)
-        val runtimeId = (result as? JsonObject)?.get("session_id").asStringOrNull()
+        val result = request(CanonicalMethods.SESSION_RESUME, params)
+        val snapshot = result as? JsonObject
+        val runtimeId = snapshot?.get("session_id").asStringOrNull()
         if (runtimeId.isNullOrBlank()) {
             throw rpcFailure(
-                method = "session.resume",
+                method = CanonicalMethods.SESSION_RESUME,
                 message = "Dashboard did not return a runtime session_id from session.resume",
                 kind = RpcFailureKind.REJECTED,
             )
         }
-        (result as? JsonObject)?.let(onSnapshot)
-        for (event in GatewayEventParser.recoveredClarifications(result as JsonObject, runtimeId)) onRecoveredDecision(event)
-        // An approval learned only from `approval.pending` carries no answer fences; the resume
-        // snapshot is where they live, so a cold open recovers them the same way a clarify is.
-        for (event in GatewayEventParser.recoveredApprovals(result as JsonObject, runtimeId)) onRecoveredDecision(event)
+        snapshot?.let(onSnapshot)
+        for (event in GatewayEventParser.recoveredClarifications(snapshot ?: JsonObject(emptyMap()), runtimeId)) onRecoveredDecision(event)
+        for (event in GatewayEventParser.recoveredApprovals(snapshot ?: JsonObject(emptyMap()), runtimeId)) onRecoveredDecision(event)
+        for (event in GatewayEventParser.inflightEvents(snapshot ?: JsonObject(emptyMap()), runtimeId)) onRecoveredDecision(event)
         return runtimeId
+    }
+
+    /**
+     * Replay the events missed while the socket was down and re-deliver any prompts still open.
+     * A truncated or epoch-changed window is reported as `session.replay_gap`, never patched with
+     * a guess; the caller resumes the session for a fresh snapshot.
+     */
+    suspend fun replaySession(
+        sessionId: String,
+        lastSequence: Long,
+        replayEpoch: String? = null,
+    ): GatewayEventParser.ReplayWindow {
+        require(sessionId.isNotBlank()) { "sessionId must not be blank" }
+        val params =
+            buildJsonObject {
+                put("session_id", sessionId)
+                put("last_sequence", lastSequence)
+                replayEpoch?.takeIf { it.isNotBlank() }?.let { put("replay_epoch", it) }
+            }
+        val result = request(CanonicalMethods.SESSION_EVENTS_SINCE, params) as? JsonObject ?: JsonObject(emptyMap())
+        val window = GatewayEventParser.replayWindow(result, sessionId)
+        for (event in window.events) emit(event, synchronized(lock) { generation })
+        for (event in window.openRequests) emit(event, synchronized(lock) { generation })
+        return window
     }
 
     /**
      * Create once and return the provisional runtime identity. The caller must verify the stored
      * transcript identity before opening; [onIdentity] also receives an optional stored-id hint.
      * [hidden] marks a bot chat as hidden; generic creation omits the flag entirely.
+     *
+     * The source is one the owner advertised in `runtime.describe`; a dashboard that offers none
+     * of this client's launch policies is refused locally, before any `session.create` is sent.
      */
     suspend fun createSession(
         title: String? = null,
@@ -536,23 +583,49 @@ class Gateway(
         hidden: Boolean = false,
         onIdentity: (provisionalId: String, storedId: String?) -> Unit = { _, _ -> },
     ): String {
-        val params =
-            buildJsonObject {
-                put("source", SESSION_SOURCE)
-                title?.takeIf { it.isNotBlank() }?.let { put("title", it) }
-                profile?.takeIf { it.isNotBlank() }?.let { put("profile", it) }
-                if (hidden) put("hidden", true)
+        val info =
+            runtimeInfo()
+                ?: throw rpcFailure(
+                    method = CanonicalMethods.SESSION_CREATE,
+                    message = "Dashboard negotiation is incomplete — session.create was not sent",
+                    kind = RpcFailureKind.NOT_CONNECTED,
+                )
+        val descriptor = info.sessionCreate as? JsonObject
+        val sources = (descriptor?.get("sources") as? JsonArray)?.mapNotNull { it.asStringOrNull() }.orEmpty()
+        val declared = (descriptor?.get("parameters") as? JsonArray)?.mapNotNull { it.asStringOrNull() }.orEmpty()
+        val source = listOf("gui", "tui", "cli").firstOrNull { it in sources }
+        if (source == null) {
+            throw rpcFailure(
+                method = CanonicalMethods.SESSION_CREATE,
+                message = "Dashboard offers no session source this client can use — create a chat on the desktop",
+                kind = RpcFailureKind.REJECTED,
+            )
+        }
+        val requested =
+            buildMap<String, JsonElement> {
+                put("source", JsonPrimitive(source))
+                put("request_id", JsonPrimitive("hl-" + UUID.randomUUID()))
+                title?.takeIf { it.isNotBlank() }?.let { put("title", JsonPrimitive(it)) }
+                profile?.takeIf { it.isNotBlank() }?.let { put("profile", JsonPrimitive(it)) }
+                if (hidden) put("hidden", JsonPrimitive(true))
             }
-        val result = request("session.create", params)
-        val sessionId = (result as? JsonObject)?.get("session_id").asStringOrNull()
+        val params =
+            JsonObject(
+                requested.filterKeys { key ->
+                    key in setOf("source", "request_id") || declared.isEmpty() || key in declared
+                },
+            )
+        val result = request(CanonicalMethods.SESSION_CREATE, params)
+        val object0 = result as? JsonObject
+        val sessionId = object0?.get("session_id").asStringOrNull()
         if (sessionId.isNullOrBlank()) {
             throw rpcFailure(
-                method = "session.create",
+                method = CanonicalMethods.SESSION_CREATE,
                 message = "Dashboard did not return a session_id from session.create",
                 kind = RpcFailureKind.REJECTED,
             )
         }
-        onIdentity(sessionId, (result as? JsonObject)?.get("stored_session_id").asStringOrNull()?.takeIf { it.isNotBlank() })
+        onIdentity(sessionId, object0?.get("stored_session_id").asStringOrNull()?.takeIf { it.isNotBlank() })
         return sessionId
     }
 
@@ -668,6 +741,7 @@ class Gateway(
             connection = target ?: return
             socketGeneration = ++generation
             connected = false
+            runtime = null
         }
         setState(GatewayState.Connecting)
         val job =
@@ -700,8 +774,18 @@ class Gateway(
                     return@launch
                 }
                 val url = connection.endpoint.webSocketUrl(connection.authParam, credential)
-                val newSocket =
-                    client.newWebSocket(Request.Builder().url(url).build(), SocketListener(socketGeneration))
+                val request =
+                    Request
+                        .Builder()
+                        .url(url)
+                        // Offer the canonical protocol with the single-use ticket in its own
+                        // subprotocol; a dashboard that speaks only the legacy dialect negotiates
+                        // neither and is refused below rather than silently downgraded.
+                        .header(
+                            "Sec-WebSocket-Protocol",
+                            "$PROTOCOL, hermes-gateway-ticket.$credential",
+                        ).build()
+                val newSocket = client.newWebSocket(request, SocketListener(socketGeneration))
                 val keep: Boolean
                 synchronized(lock) {
                     keep = socketGeneration == generation && !manualDisconnect
@@ -765,7 +849,12 @@ class Gateway(
         setState(GatewayState.Connected)
     }
 
-    private fun sendCapabilities(
+    /**
+     * The canonical handshake: `runtime.describe` first, then `client.capabilities` declaring
+     * `server_requests:true`. No command is emitted before this completes; a dashboard that answers
+     * neither is reported as too old instead of being probed with legacy frames.
+     */
+    private fun beginNegotiation(
         webSocket: WebSocket,
         socketGeneration: Int,
     ) {
@@ -773,26 +862,150 @@ class Gateway(
             if (socketGeneration != generation || capabilitiesSentGeneration == socketGeneration) return
             capabilitiesSentGeneration = socketGeneration
         }
-        val frame =
-            buildJsonObject {
-                put("jsonrpc", "2.0")
-                put("id", "capabilities-$socketGeneration")
-                put("method", "client.capabilities")
-                put(
-                    "params",
-                    buildJsonObject {
-                        put("server_requests", false)
-                        put(
-                            "client",
+        scope.launch {
+            try {
+                val described =
+                    request(
+                        CanonicalMethods.RUNTIME_DESCRIBE,
+                        JsonObject(emptyMap()),
+                        duringHandshake = true,
+                    ) ?: throw IllegalStateException("runtime.describe returned no result")
+                val info = CanonicalWire.json.decodeFromString<RuntimeDescribeResult>(described.toString())
+                synchronized(lock) {
+                    if (socketGeneration != generation || manualDisconnect) return@launch
+                    runtime = info
+                }
+                val capabilities =
+                    ClientCapabilitiesParams(
+                        serverRequests = true,
+                        client =
                             buildJsonObject {
                                 put("name", CLIENT_NAME)
                                 put("kind", "mobile")
                             },
-                        )
+                    )
+                request(
+                    CanonicalMethods.CLIENT_CAPABILITIES,
+                    CanonicalWire.encode(capabilities),
+                    duringHandshake = true,
+                )
+                markConnected(socketGeneration)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: GatewayRpcException) {
+                if (error.kind == RpcFailureKind.REJECTED && error.code == METHOD_NOT_FOUND) {
+                    failUnsupported(
+                        socketGeneration,
+                        "dashboard is older than this client — it does not serve $PROTOCOL",
+                    )
+                } else {
+                    handleTransportFailure(
+                        generation = socketGeneration,
+                        message = "Canonical handshake failed — ${error.message.orEmpty()}",
+                    )
+                }
+            } catch (error: Exception) {
+                failUnsupported(
+                    socketGeneration,
+                    "dashboard is older than this client — it does not serve $PROTOCOL",
+                )
+            }
+        }
+    }
+
+    /** The subprotocol the dashboard selected, or null before the handshake settles. */
+    fun negotiatedProtocol(): String? = synchronized(lock) { negotiatedProtocol }
+
+    /** The negotiated owner identity and capabilities from `runtime.describe`. */
+    fun runtimeInfo(): RuntimeDescribeResult? = synchronized(lock) { runtime }
+
+    /** True while the owner is awaiting a response to this server→client request id. */
+    fun hasServerRequest(id: String): Boolean = synchronized(lock) { id in openServerRequests }
+
+    /**
+     * Answer an owner request with a result bearing the frame's id. Returns false when the id is
+     * not an open request on this socket, so the caller can fall back to a catalog method.
+     */
+    suspend fun respondToRequest(
+        id: String,
+        result: JsonElement,
+    ): Boolean {
+        val webSocket: WebSocket
+        synchronized(lock) {
+            if (id !in openServerRequests) return false
+            openServerRequests.remove(id)
+            webSocket = socket ?: return false
+        }
+        return sendResponse(webSocket, id, result)
+    }
+
+    /** Decline an owner request with a JSON-RPC error and the same id. */
+    fun declineRequest(
+        id: String,
+        code: Int,
+        message: String,
+    ) {
+        val webSocket: WebSocket
+        synchronized(lock) {
+            openServerRequests.remove(id)
+            webSocket = socket ?: return
+        }
+        val frame =
+            buildJsonObject {
+                put("jsonrpc", "2.0")
+                put("id", id)
+                put(
+                    "error",
+                    buildJsonObject {
+                        put("code", code)
+                        put("message", message)
                     },
                 )
             }.toString()
         webSocket.send(frame)
+    }
+
+    private fun sendResponse(
+        webSocket: WebSocket,
+        id: String,
+        result: JsonElement,
+    ): Boolean {
+        val frame =
+            buildJsonObject {
+                put("jsonrpc", "2.0")
+                put("id", id)
+                put("result", result)
+            }.toString()
+        return webSocket.send(frame)
+    }
+
+    private fun failUnsupported(
+        socketGeneration: Int,
+        message: String,
+    ) {
+        val socketToClose: WebSocket?
+        val outstanding: List<PendingCall>
+        synchronized(lock) {
+            if (socketGeneration != generation) return
+            generation += 1
+            connected = false
+            manualDisconnect = true
+            runtime = null
+            negotiatedProtocol = null
+            openServerRequests.clear()
+            handshakeJob?.cancel()
+            handshakeJob = null
+            reconnectJob?.cancel()
+            reconnectJob = null
+            dialJob?.cancel()
+            dialJob = null
+            outstanding = takePendingCallsLocked()
+            socketToClose = socket
+            socket = null
+        }
+        failPendingCalls(outstanding, "an unsupported dashboard")
+        socketToClose?.close(CLOSE_NORMAL, "Unsupported protocol")
+        setState(GatewayState.Unsupported(message))
     }
 
     /**
@@ -1018,6 +1231,15 @@ class Gateway(
         ) {
             if (!isCurrent(socketGeneration)) {
                 webSocket.close(CLOSE_NORMAL, "Superseded")
+                return
+            }
+            val negotiated = response.header("Sec-WebSocket-Protocol")
+            synchronized(lock) { negotiatedProtocol = negotiated }
+            if (negotiated != PROTOCOL) {
+                failUnsupported(
+                    socketGeneration,
+                    "dashboard is older than this client — it does not speak $PROTOCOL",
+                )
             }
         }
 
@@ -1029,8 +1251,10 @@ class Gateway(
             when (val frame = GatewayEventParser.parse(text)) {
                 is ParsedFrame.Event -> {
                     if (frame.event is GatewayEvent.Ready) {
-                        sendCapabilities(webSocket, socketGeneration)
-                        markConnected(socketGeneration)
+                        beginNegotiation(webSocket, socketGeneration)
+                    }
+                    if (frame.event is GatewayEvent.RequestCancelled) {
+                        synchronized(lock) { openServerRequests.remove(frame.event.requestId) }
                     }
                     emit(frame.event, socketGeneration)
                     if (frame.event is GatewayEvent.SessionInfo) {
@@ -1043,11 +1267,16 @@ class Gateway(
                 is ParsedFrame.ResponseError -> completeError(frame.id, frame.error, socketGeneration)
 
                 is ParsedFrame.ServerRequest -> {
-                    // The client keeps server_requests:false and never answers a same-id request.
-                    // Approval/clarify prompts surface as events; the app answers them with an
-                    // explicit approval.respond / clarify.respond call through request().
-                    val event = frame.event ?: GatewayEvent.Unknown(frame.method, text)
-                    emit(event, socketGeneration)
+                    // `server_requests:true` means every owner question is answered with the same
+                    // frame id. approval/clarify have a card in the app; everything else the host
+                    // does not implement is refused with -32601 (never a silent drop).
+                    if (frame.method !in IMPLEMENTED_SERVER_REQUESTS) {
+                        declineRequest(frame.id, METHOD_NOT_FOUND, "Method not found: ${frame.method}")
+                    } else {
+                        synchronized(lock) { openServerRequests.add(frame.id) }
+                        val event = frame.event ?: GatewayEvent.Unknown(frame.method, text)
+                        emit(event, socketGeneration)
+                    }
                 }
 
                 is ParsedFrame.Invalid -> Unit
@@ -1118,6 +1347,9 @@ class Gateway(
 
     companion object {
         private const val CLIENT_NAME = "hermes-light"
+        private const val PROTOCOL = "hermes-gateway-v1"
+        private const val METHOD_NOT_FOUND = -32601
+        private val IMPLEMENTED_SERVER_REQUESTS = setOf("approval", "clarify", "clarify.request", "approval.request")
         private const val LOG_TAG = "HermesLightGateway"
         private const val CLOSE_NORMAL = 1000
 

@@ -5,6 +5,8 @@
  */
 package dev.loosewire.hermeslight.net
 
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -30,6 +32,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 internal class TestWebSocketServer(
     private val connections: Int = 1,
+    private val negotiateProtocol: Boolean = true,
     private val handler: (TestWebSocket, Int) -> Unit,
 ) : AutoCloseable {
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
@@ -59,7 +62,7 @@ internal class TestWebSocketServer(
                 workers.execute {
                     try {
                         socket.soTimeout = SOCKET_TIMEOUT_MILLIS
-                        TestWebSocket.handshake(socket).use { webSocket ->
+                        TestWebSocket.handshake(socket, negotiateProtocol).use { webSocket ->
                             if (index <= connections) {
                                 handler(webSocket, index)
                             } else {
@@ -99,6 +102,17 @@ internal class TestWebSocket private constructor(
     private val input: BufferedInputStream,
     private val output: OutputStream,
 ) : AutoCloseable {
+    /**
+     * Answer the canonical handshake automatically so a test scripts only the frames it cares
+     * about: `runtime.describe` is consumed, `client.capabilities` is answered and still returned
+     * (tests that assert it can send their own duplicate result, which the client ignores).
+     */
+    var autoNegotiate: Boolean = true
+
+    fun disableAutoNegotiate() {
+        autoNegotiate = false
+    }
+
     /** Read the next text message, answering pings, or null on close/timeout. */
     fun awaitText(timeoutMillis: Int = 2_000): String? {
         socket.soTimeout = timeoutMillis
@@ -130,7 +144,26 @@ internal class TestWebSocket private constructor(
 
                 else -> Unit
             }
-            if (started && frame.fin) return buffer.toString()
+            if (started && frame.fin) {
+                val text = buffer.toString()
+                if (autoNegotiate) {
+                    val request = runCatching { hermesJson.parseToJsonElement(text).jsonObject }.getOrNull()
+                    val method = request?.get("method")?.let { (it as? JsonPrimitive)?.content }
+                    val id = request?.get("id")?.let { (it as? JsonPrimitive)?.content }
+                    if (method == "runtime.describe" && id != null) {
+                        sendText(
+                            """{"jsonrpc":"2.0","id":"$id","result":{"instance_id":"test","profile_id":"test","authority_epoch":1,"capabilities":[],"session_create":{"sources":["tui","gui"],"parameters":["title","client","profile","hidden"]}}}""",
+                        )
+                        buffer.setLength(0)
+                        started = false
+                        continue
+                    }
+                    if (method == "client.capabilities" && id != null) {
+                        sendText("""{"jsonrpc":"2.0","id":"$id","result":{}}""")
+                    }
+                }
+                return text
+            }
         }
     }
 
@@ -242,18 +275,30 @@ internal class TestWebSocket private constructor(
         private const val HANDSHAKE_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
         private val EMPTY = ByteArray(0)
 
-        fun handshake(socket: Socket): TestWebSocket {
+        fun handshake(
+            socket: Socket,
+            negotiateProtocol: Boolean,
+        ): TestWebSocket {
             val input = BufferedInputStream(socket.getInputStream())
             val requestLine = readLine(input) ?: error("Missing WebSocket handshake")
             require(requestLine.startsWith("GET ")) { "Expected a WebSocket GET, got $requestLine" }
             var key: String? = null
+            var protocol: String? = null
             while (true) {
                 val line = readLine(input) ?: error("Truncated WebSocket handshake")
                 if (line.isEmpty()) break
                 val separator = line.indexOf(':')
                 require(separator > 0) { "Malformed handshake header" }
-                if (line.substring(0, separator).equals("Sec-WebSocket-Key", ignoreCase = true)) {
-                    key = line.substring(separator + 1).trim()
+                when {
+                    line.substring(0, separator).equals("Sec-WebSocket-Key", ignoreCase = true) ->
+                        key = line.substring(separator + 1).trim()
+                    line.substring(0, separator).equals("Sec-WebSocket-Protocol", ignoreCase = true) && negotiateProtocol ->
+                        protocol =
+                            line
+                                .substring(separator + 1)
+                                .trim()
+                                .substringBefore(',')
+                                .trim()
                 }
             }
             val accept =
@@ -268,7 +313,9 @@ internal class TestWebSocket private constructor(
                     "HTTP/1.1 101 Switching Protocols\r\n" +
                         "Upgrade: websocket\r\n" +
                         "Connection: Upgrade\r\n" +
-                        "Sec-WebSocket-Accept: $accept\r\n\r\n"
+                        "Sec-WebSocket-Accept: $accept\r\n" +
+                        (protocol?.takeIf { it.isNotEmpty() }?.let { "Sec-WebSocket-Protocol: $it\r\n" } ?: "") +
+                        "\r\n"
                 ).toByteArray(Charsets.ISO_8859_1),
             )
             output.flush()

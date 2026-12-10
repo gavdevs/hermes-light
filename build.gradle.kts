@@ -51,6 +51,14 @@ dependencies {
 val kotlinSources = fileTree("tool/src") { include("**/*.kt") }
 val kotlinScripts = files("settings.gradle.kts", "build.gradle.kts", "tool/build.gradle.kts")
 
+tasks.register<JavaExec>("ktlintFormat") {
+    group = "verification"
+    description = "Formats tool Kotlin and project build scripts with ktlint."
+    classpath = ktlint
+    mainClass.set("com.pinterest.ktlint.Main")
+    args(listOf("--format") + (kotlinSources.files + kotlinScripts.files).map { it.path })
+}
+
 tasks.register<JavaExec>("ktlintCheck") {
     group = "verification"
     description = "Checks tool Kotlin and project build scripts with ktlint."
@@ -74,4 +82,18 @@ tasks.register("checkColorLiterals") {
             }
         check(violations.isEmpty()) { "Use LightThemeTokens colors, not literals: ${violations.joinToString()}" }
     }
+}
+
+// The owner's OpenRPC catalog is pinned (see tool/src/main/resources/contract/PROVENANCE.md);
+// regeneration is an explicit task so a Hermes bump is a reviewed diff, not a runtime fetch.
+tasks.register<Exec>("genCanonicalModels") {
+    group = "verification"
+    description = "Regenerate canonical wire models from the pinned hermes-gateway-v1 catalog."
+    commandLine("python3", "scripts/gen-canonical-models.py")
+}
+
+tasks.register<Exec>("checkCanonicalModels") {
+    group = "verification"
+    description = "Fail when the committed canonical wire models are stale."
+    commandLine("python3", "scripts/gen-canonical-models.py", "--check")
 }

@@ -71,7 +71,7 @@ class SessionRuntimeTest {
                 )
                 assertEquals("hello", sent[0]["text"]?.jsonPrimitive?.content)
                 assertFalse("queued" in sent[0])
-                assertTrue(sent.all { !it["submission_id"]?.jsonPrimitive?.content.isNullOrBlank() })
+                assertTrue(sent.all { !it["input_id"]?.jsonPrimitive?.content.isNullOrBlank() })
                 assertEquals("true", sent[1]["queued"]?.jsonPrimitive?.content)
                 assertEquals("stored/root", runtime.storedId("runtime/current"))
                 assertEquals("runtime/current", runtime.runtimeId("stored/root"))
@@ -133,7 +133,7 @@ class SessionRuntimeTest {
             assertTrue(sent.all { it["text"]?.jsonPrimitive?.content == "next" && it["queued"]?.jsonPrimitive?.content == "true" })
             // The authority dispatcher refuses a submit without its own submission id (4001), and the
             // one re-resolve retry must reuse it so the admission stays the same one.
-            val submissionIds = sent.map { it["submission_id"]?.jsonPrimitive?.content }
+            val submissionIds = sent.map { it["input_id"]?.jsonPrimitive?.content }
             assertTrue(submissionIds.all { !it.isNullOrBlank() })
             assertEquals(1, submissionIds.distinct().size)
             assertEquals("new/runtime", runtime.runtimeId("stored/root"))
