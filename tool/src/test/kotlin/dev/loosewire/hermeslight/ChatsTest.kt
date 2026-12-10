@@ -3,7 +3,12 @@ package dev.loosewire.hermeslight
 import dev.loosewire.hermeslight.data.Prefs
 import dev.loosewire.hermeslight.data.SessionSummary
 import dev.loosewire.hermeslight.ui.ChatBotUi
+import dev.loosewire.hermeslight.ui.ChatsFocusStop
+import dev.loosewire.hermeslight.ui.ChatsRowAction
 import dev.loosewire.hermeslight.ui.SessionRowUi
+import dev.loosewire.hermeslight.ui.action
+import dev.loosewire.hermeslight.ui.chatsFocusStops
+import dev.loosewire.hermeslight.ui.focusRows
 import dev.loosewire.hermeslight.ui.pagingBotAt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -124,6 +129,39 @@ class ChatsTest {
         assertEquals("forge", bots.pagingBotAt(0))
         // Chef is row 1; its chats are hidden, so the wheel moves on instead of paging.
         assertEquals(null, bots.pagingBotAt(1))
+    }
+
+    @Test
+    fun `search chats is the first focusable row and activating it enters search`() {
+        val rows = listOf(bot("forge", hasMore = false, chats = listOf("f1"))).focusRows()
+        val stops = chatsFocusStops(rows)
+
+        assertEquals(ChatsFocusStop.Search, stops.first())
+        assertEquals(
+            listOf(
+                ChatsFocusStop.Search,
+                ChatsFocusStop.NewChat,
+                ChatsFocusStop.Bot(0),
+                ChatsFocusStop.Bot(1),
+                ChatsFocusStop.BotsFooter,
+            ),
+            stops,
+        )
+        assertEquals(ChatsRowAction.Search, stops.first().action(rows))
+        assertEquals(
+            listOf(ChatsFocusStop.Search, ChatsFocusStop.NewChat, ChatsFocusStop.BotsFooter),
+            chatsFocusStops(emptyList()),
+        )
+    }
+
+    @Test
+    fun `bot rows activate their header or chat and the footer opens Bots`() {
+        val rows = listOf(bot("forge", hasMore = false, chats = listOf("f1"))).focusRows()
+
+        assertEquals(ChatsRowAction.ToggleBot, ChatsFocusStop.Bot(0).action(rows))
+        assertEquals(ChatsRowAction.OpenChat, ChatsFocusStop.Bot(1).action(rows))
+        assertEquals(ChatsRowAction.Bots, ChatsFocusStop.BotsFooter.action(rows))
+        assertEquals(ChatsRowAction.None, ChatsFocusStop.Bot(2).action(rows))
     }
 
     @Test

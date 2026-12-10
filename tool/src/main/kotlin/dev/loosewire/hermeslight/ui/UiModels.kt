@@ -92,6 +92,80 @@ internal fun List<ChatBotUi>.pagingBotAt(index: Int): String? {
     return null
 }
 
+/** One focusable bot row; a header and the chats nested under it share the wheel list. */
+internal sealed interface ChatRow {
+    val bot: ChatBotUi
+
+    data class Header(
+        override val bot: ChatBotUi,
+    ) : ChatRow
+
+    data class Chat(
+        override val bot: ChatBotUi,
+        val chat: SessionRowUi,
+    ) : ChatRow
+}
+
+internal fun List<ChatBotUi>.focusRows(): List<ChatRow> =
+    buildList {
+        this@focusRows.forEach { bot ->
+            add(ChatRow.Header(bot))
+            if (!bot.collapsed) bot.chats.forEach { add(ChatRow.Chat(bot, it)) }
+        }
+    }
+
+internal fun ChatRow.key(): String =
+    when (this) {
+        is ChatRow.Header -> "bot:${bot.profile}"
+        is ChatRow.Chat -> "chat:${chat.id}"
+    }
+
+/** One focusable stop on Chats, in wheel order. */
+internal sealed interface ChatsFocusStop {
+    data object Search : ChatsFocusStop
+
+    data object NewChat : ChatsFocusStop
+
+    /** A bot row addressed by its index in the flattened header/chat list. */
+    data class Bot(
+        val row: Int,
+    ) : ChatsFocusStop
+
+    data object BotsFooter : ChatsFocusStop
+}
+
+/** Search first, then New chat, every bot row, and the Bots footer last. */
+internal fun chatsFocusStops(rows: List<ChatRow>): List<ChatsFocusStop> =
+    buildList {
+        add(ChatsFocusStop.Search)
+        add(ChatsFocusStop.NewChat)
+        rows.indices.forEach { add(ChatsFocusStop.Bot(it)) }
+        add(ChatsFocusStop.BotsFooter)
+    }
+
+/** What activating a focus stop does. */
+internal enum class ChatsRowAction {
+    Search,
+    NewChat,
+    ToggleBot,
+    OpenChat,
+    Bots,
+    None,
+}
+
+internal fun ChatsFocusStop.action(rows: List<ChatRow>): ChatsRowAction =
+    when (this) {
+        ChatsFocusStop.Search -> ChatsRowAction.Search
+        ChatsFocusStop.NewChat -> ChatsRowAction.NewChat
+        ChatsFocusStop.BotsFooter -> ChatsRowAction.Bots
+        is ChatsFocusStop.Bot ->
+            when (rows.getOrNull(row)) {
+                is ChatRow.Header -> ChatsRowAction.ToggleBot
+                is ChatRow.Chat -> ChatsRowAction.OpenChat
+                null -> ChatsRowAction.None
+            }
+    }
+
 enum class SessionActionMode {
     Actions,
     Rename,
