@@ -5,12 +5,15 @@ import dev.loosewire.hermeslight.net.DashboardProfile
 private const val FALLBACK_BOT_NAME = "Hermes"
 
 /**
- * The default profile is Hermes; other names are title-cased, and blank names fall back to Hermes.
+ * A dashboard title wins verbatim; otherwise the default profile is Hermes, other names are
+ * title-cased, and blank names fall back to Hermes.
  */
 internal fun profileDisplayName(
     name: String?,
     isDefault: Boolean = false,
+    title: String? = null,
 ): String {
+    title?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
     val value = name?.trim().orEmpty()
     if (value.isEmpty() || isDefault) return FALLBACK_BOT_NAME
     return value
@@ -32,7 +35,7 @@ internal fun profileBots(profiles: List<DashboardProfile>): List<BotSource> {
         if (key.isEmpty() || !seen.add(key)) return@mapNotNull null
         BotSource(
             id = "profile:$key",
-            name = profileDisplayName(key, profile.isDefault),
+            name = profileDisplayName(key, profile.isDefault, profile.title),
             source = "profile",
             profile = key,
             description = profile.description?.trim()?.takeIf { it.isNotEmpty() },

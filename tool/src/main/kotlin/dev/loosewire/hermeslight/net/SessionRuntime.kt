@@ -120,7 +120,7 @@ internal class SessionRuntime(
                 if (currentIds[canonical] == refreshed) currentIds.remove(canonical)
             }
             throw GatewayRpcException(
-                message = "Session ${canonicalStored(storedId)} not found after resuming again — reopen from Sessions or create a new chat",
+                message = "Session ${canonicalStored(storedId)} not found after resuming again — reopen from Chats or create a new chat",
                 kind = RpcFailureKind.REJECTED,
                 code = 4001,
                 cause = error,

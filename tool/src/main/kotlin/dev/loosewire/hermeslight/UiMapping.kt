@@ -1,6 +1,7 @@
 package dev.loosewire.hermeslight
 
 import dev.loosewire.hermeslight.data.SessionSummary
+import dev.loosewire.hermeslight.ui.ChatBotUi
 import dev.loosewire.hermeslight.ui.SessionRowUi
 import dev.loosewire.hermeslight.ui.StatusLineModel
 import dev.loosewire.hermeslight.ui.StatusStripUi
@@ -97,6 +98,19 @@ internal fun AppState.sessionRows(
             live = session.id in liveSessions,
             profileId = session.profile,
             detail = sessionErrors[session.id] ?: session.preview,
+        )
+    }
+
+/** Bot headers and their nested chat rows, already ordered by the phone's persisted bot order. */
+internal fun AppState.chatBotsUi(now: Long): List<ChatBotUi> =
+    chatBotGroups().map { group ->
+        ChatBotUi(
+            profile = group.profile,
+            name = group.name,
+            chatCount = group.chats.size,
+            collapsed = group.collapsed,
+            hasMore = group.hasMore,
+            chats = sessionRows(now, group.chats),
         )
     }
 

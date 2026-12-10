@@ -126,7 +126,7 @@ class MenuCountsTest {
                 fixture.openMenu()
                 val partial = fixture.finished()
                 assertCounts(partial, 825, 2, 0)
-                assertTrue(partial.menuError.orEmpty().startsWith("Sessions refresh failed"))
+                assertTrue(partial.menuError.orEmpty().startsWith("Chats refresh failed"))
             }
         }
 

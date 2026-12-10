@@ -255,7 +255,7 @@ class StartupRoutingTest {
                 assertEquals("true", lookup.getValue("include_hidden").jsonPrimitive.content)
                 assertEquals("200", lookup.getValue("limit").jsonPrimitive.content)
                 assertEquals(0, fixture.rpcCount("session.title", "session.set_hidden"))
-                assertTrue(fixture.sessionListQueries.none { it["profile"] == "chef" || it["title"] == "Bot Chat" })
+                assertTrue(fixture.sessionListQueries.none { it["title"] == "Bot Chat" })
                 assertTrue(fixture.sessionProfiles.any { it == "chef-old" to "chef" })
                 assertTrue(fixture.sessionProfiles.none { it.first == "chef-new" || it.first == "chef-empty" })
                 fixture.consumeStartup()
@@ -531,7 +531,7 @@ class StartupRoutingTest {
                 }
                 assertEquals(0, fixture.creates.get())
                 assertEquals(0, fixture.rpcCount("session.title", "session.set_hidden"))
-                assertTrue(fixture.sessionListQueries.none { it["profile"] == "chef" || it["title"] == "Bot Chat" })
+                assertTrue(fixture.sessionListQueries.none { it["title"] == "Bot Chat" })
                 assertTrue(fixture.sessionProfiles.none { it.first == "chef-new" })
             }
         }

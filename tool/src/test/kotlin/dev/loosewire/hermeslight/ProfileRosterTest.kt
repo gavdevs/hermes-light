@@ -45,6 +45,17 @@ class ProfileRosterTest {
     }
 
     @Test
+    fun `dashboard title wins over the title-cased profile key`() {
+        assertEquals("Wayfinder", profileDisplayName("productmanager", title = "Wayfinder"))
+        assertEquals("Wayfinder", profileDisplayName("productmanager", isDefault = true, title = "Wayfinder"))
+        assertEquals("Chef", profileDisplayName("chef", title = "   "))
+        val titled = profileBots(listOf(DashboardProfile("productmanager", title = "Wayfinder")))
+        assertEquals("Wayfinder", titled.single().name)
+        val untitled = profileBots(listOf(DashboardProfile("spellbreaker")))
+        assertEquals("Spellbreaker", untitled.single().name)
+    }
+
+    @Test
     fun `display names are default Hermes, title-cased profile, then Hermes`() {
         assertEquals("Hermes", profileDisplayName(null))
         assertEquals("Hermes", profileDisplayName("   "))

@@ -78,7 +78,7 @@ class SessionRecoveryTest {
                 assertEquals(404, failure.httpCode)
                 assertContains(failure.message.orEmpty(), "Session held")
                 assertContains(failure.message.orEmpty(), "tried tip")
-                assertContains(failure.message.orEmpty(), "reopen from Sessions or create a new chat")
+                assertContains(failure.message.orEmpty(), "reopen from Chats or create a new chat")
             }
         }
 
@@ -92,7 +92,7 @@ class SessionRecoveryTest {
                     }
                 assertEquals(404, failure.httpCode)
                 assertContains(failure.message.orEmpty(), "Session held")
-                assertContains(failure.message.orEmpty(), "reopen from Sessions or create a new chat")
+                assertContains(failure.message.orEmpty(), "reopen from Chats or create a new chat")
             }
         }
 

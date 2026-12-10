@@ -100,6 +100,18 @@ data class SessionPage(
     val hasMore: Boolean,
 )
 
+/**
+ * One page of the cross-profile aggregate `GET api/profiles/sessions`.
+ *
+ * [profileTotals] is the dashboard's per-profile total, used only to decide whether a bot still has
+ * older chats; absent totals never invent a "load more" affordance.
+ */
+data class CrossProfileSessionPage(
+    val sessions: List<SessionSummary>,
+    val profileTotals: Map<String, Int> = emptyMap(),
+    val hasMore: Boolean = false,
+)
+
 /** `GET api/sessions/{id}` fields the phone renders. */
 data class SessionDetail(
     val id: String,
