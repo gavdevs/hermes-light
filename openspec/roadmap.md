@@ -69,6 +69,13 @@ explicit pinned/activity/id ordering across merged Sessions pages, first-page re
 return and foreground Sessions, and fresh index-zero entry after replacement. Bots keep roster
 order. LP3 visual and physical-wheel acceptance remain excluded by the no-adb/no-emulator rule.
 
+`add-chats-by-bot` rebuilds Sessions as **Chats**: one ordered list of bots, each with its chats
+nested, names taken from `ui_meta["hermes-bots"].title`, the first page from one
+`GET api/profiles/sessions?profile=all` request with a single-profile fallback, `Bot Chat` rows
+filtered out, per-bot expansion, and a wheel-native ORDER mode persisted in `Prefs`. No folder
+sections: the desktop's sections are being removed and the phone reads none of them. Version bump
+happens at release; LP3 visual and physical-wheel acceptance remain pending.
+
 ## Standing constraints
 
 - Six screens maximum: Home (conditional strip + thread), Menu (status + destinations + recents),
