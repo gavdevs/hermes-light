@@ -12,6 +12,25 @@ Hermes Light is not a port. It is a small, purpose-built client:
 - **Thread below** — read and send in any session, streamed live. Voice runtime remains blocked (below).
 - **Wheel-first** — scroll, page, open, back; no chrome, no chip rows, no sheets that eat the screen.
 
+## Screenshots
+
+![Chats](docs/screenshots/01-chats.png)
+![A thread](docs/screenshots/02-thread.png)
+![Menu](docs/screenshots/03-menu.png)
+![About](docs/screenshots/04-about.png)
+
+Captured on the Light Phone III–shaped emulator (411×472dp) against a sanitized demo gateway.
+These are the BrightMarket listing images: `docs/screenshots/NN-name.png`, sorted by filename,
+`01` is the cover.
+
+## Listing
+
+BrightMarket (G-I-O-S) lists Hermes Light as `dev.loosewire.hermeslight` in `productivity`. The
+listing's name and summary live in
+[`gi-os/brightmarket-index/apps/dev.loosewire.hermeslight.yml`](https://github.com/gi-os/brightmarket-index/blob/main/apps/dev.loosewire.hermeslight.yml);
+the index reads the **newest non-prerelease release** (exactly one `.apk`), these screenshots, and
+the repo's own `docs/icon.png` when present. Full contract: `docs/brightmarket.md`.
+
 ## Lineage
 
 | | used for |

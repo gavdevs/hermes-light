@@ -38,6 +38,10 @@ export JAVA_HOME=$HOME/.local/opt/temurin21        # JVM 21 for all tool variant
 - JDK 21 for `lintVital`/release; portable adb at `~/.local/opt/platform-tools`.
 - Releases are built and signed **locally**, never in GitHub Actions (Actions stay disabled on the
   owner's forks; signing keys never leave the machine).
+- Versions are plain (owner instruction 2026-12-21): tag `vX.Y.Z`, `versionName = "X.Y.Z"` in
+  `tool/lighttool.toml`, `versionCode` +1 on every release — no `-alphaNN` suffix. BrightMarket reads
+  the newest **non-prerelease** release, so a release meant for the catalogue is never a prerelease
+  and carries exactly one `.apk` asset. The listing contract is `docs/brightmarket.md`.
 - Local debug signing: `~/keys/hermes-light/hermes-light-dev.jks`, alias `hermes-light-dev`,
   standard development password `android` (not a release key). Override the path with
   `-Phermes.signingStore=/path/to/hermes-light-dev.jks`. Never commit or upload this key.
@@ -56,8 +60,10 @@ contains only the trimmed character count, never clipboard contents.
 - LP3 AVD: `mealforge_lpi3_ui_test_v1` on `emulator-5584` (1080×1240 @ 420dpi = 411×472dp).
   Disable its HOME app while driving: `adb shell pm disable-user --user 0 com.mealforge.lightphone`
   (re-enable afterwards).
-- Screenshots: `adb exec-out screencap -p` → `~/Projects/light/hermes-light-audit/` (private; never
-  commit).
+- Screenshots: `adb exec-out screencap -p` → `~/Projects/light/hermes-light-audit/` (private QA
+  captures; never commit). The BrightMarket listing images are separate: `docs/screenshots/NN-name.png`,
+  committed, sorted by filename, captured on the LP3 AVD against the **sanitized demo gateway** only
+  (fake bots and chats — never the owner's real Hermes state, sessions or tokens).
 - Live gateway for manual testing: the owner's dashboard over Tailscale, or a loopback dashboard on
   the host reached via `adb reverse tcp:9121 tcp:9121` (token auto-extraction, no credentials).
 
